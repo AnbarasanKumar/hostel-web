@@ -140,11 +140,12 @@ export const router = createBrowserRouter([
       {
         path: "/announcements",
         element: (
-          <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
+          <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
             <AnnouncementPage />
           </ProtectedRoute>
         ),
       },
+
       {
         path: "/checkout",
         element: (

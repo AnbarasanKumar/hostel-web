@@ -13,9 +13,10 @@ import {
   deleteAnnouncement,
   shareAnnouncementWhatsApp,
   getUserRole,
+  fetchBranches,
 } from "@/lib/store";
 
-import { Announcement, AnnouncementRequest } from "@/lib/types";
+import { Announcement, AnnouncementRequest, Branch } from "@/lib/types";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +34,14 @@ import {
 } from "@/components/ui/dialog";
 
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -45,7 +54,7 @@ import {
 } from "@/components/ui/alert-dialog";
 
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, Send } from "lucide-react";
+import { Plus, Pencil, Trash2, Send, Megaphone } from "lucide-react";
 
 import { AgGridReact } from "ag-grid-react";
 import type { ColDef } from "ag-grid-community";
@@ -66,12 +75,15 @@ function formatDate(raw: string): string {
   }
 }
 
+const BROADCAST_VALUE = "all";
+
 /* ================= COMPONENT ================= */
 
 const AnnouncementPage = () => {
   /* ================= STATE ================= */
 
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(false);
   const [sharingId, setSharingId] = useState<number | null>(null);
 
@@ -81,6 +93,7 @@ const AnnouncementPage = () => {
     title: "",
     content: "",
     createdBy: "Admin",
+    branchId: undefined,
   });
 
   // Edit dialog
@@ -88,30 +101,36 @@ const AnnouncementPage = () => {
   const [editAnnouncement, setEditAnnouncement] = useState<Announcement | null>(null);
 
   const role = getUserRole()?.toUpperCase();
-  const hasAccess = role === "ADMIN" || role === "WARDEN";
+  const hasAccess = role === "ADMIN" || role === "WARDEN" || role === "SUPER_ADMIN";
+  const isSuperAdmin = role === "SUPER_ADMIN";
 
   const didLoad = useRef(false);
 
-
   /* ================= RESET HELPERS ================= */
 
-      const resetCreateForm = () => {
-        setForm({
-          title: "",
-          content: "",
-          createdBy: "Admin",
-        });
-      };
+  // Default the create form's branch to the user's first own branch so the
+  // dropdown always starts on a valid selection (Food Timetable does the same).
+  const defaultBranchId = (): number | undefined =>
+    !isSuperAdmin && branches.length > 0 ? branches[0].id : undefined;
 
-      const closeCreateDialog = () => {
-        setAddOpen(false);
-        resetCreateForm();
-      };
+  const resetCreateForm = () => {
+    setForm({
+      title: "",
+      content: "",
+      createdBy: "Admin",
+      branchId: defaultBranchId(),
+    });
+  };
 
-      const closeEditDialog = () => {
-        setEditOpen(false);
-        setEditAnnouncement(null);
-      };
+  const closeCreateDialog = () => {
+    setAddOpen(false);
+    resetCreateForm();
+  };
+
+  const closeEditDialog = () => {
+    setEditOpen(false);
+    setEditAnnouncement(null);
+  };
 
   /* ================= LOAD ================= */
 
@@ -125,6 +144,19 @@ const AnnouncementPage = () => {
     }
   }, []);
 
+  // fetchBranches() is already scoped server-side: SUPER_ADMIN gets every
+  // branch, ADMIN gets only the branch(es) they administer (e.g. Unit 1/2/3),
+  // WARDEN gets their single assigned branch — same source Food Timetable uses.
+  const loadBranches = useCallback(async () => {
+    try {
+      const res = await fetchBranches();
+      setBranches(res.content);
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to load branches");
+    }
+  }, []);
+
   /* ================= INIT ================= */
 
   useEffect(() => {
@@ -132,7 +164,17 @@ const AnnouncementPage = () => {
     didLoad.current = true;
 
     reload();
-  }, [reload]);
+    loadBranches();
+  }, [reload, loadBranches]);
+
+  // Once branches arrive, pre-select the first one for non-super-admins
+  // so the dropdown isn't blank on first open.
+  useEffect(() => {
+    if (!isSuperAdmin && branches.length > 0 && form.branchId === undefined) {
+      setForm((f) => ({ ...f, branchId: branches[0].id }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [branches, isSuperAdmin]);
 
   /* ================= CRUD ================= */
 
@@ -142,11 +184,20 @@ const AnnouncementPage = () => {
       return;
     }
 
+    if (!isSuperAdmin && !form.branchId) {
+      toast.error("Please select a branch");
+      return;
+    }
+
     try {
       setLoading(true);
       await createAnnouncement(form);
 
-      toast.success("Announcement created");
+      toast.success(
+        isSuperAdmin && !form.branchId
+          ? "Announcement broadcast to all branches"
+          : "Announcement created"
+      );
 
       closeCreateDialog();
 
@@ -166,12 +217,18 @@ const AnnouncementPage = () => {
       return;
     }
 
+    if (!isSuperAdmin && !editAnnouncement.branchId) {
+      toast.error("Please select a branch");
+      return;
+    }
+
     try {
       setLoading(true);
       await updateAnnouncement(editAnnouncement.id, {
         title: editAnnouncement.title,
         content: editAnnouncement.content,
         createdBy: editAnnouncement.createdBy,
+        branchId: editAnnouncement.branchId ?? undefined,
       } as AnnouncementRequest);
 
       toast.success("Announcement updated");
@@ -199,7 +256,7 @@ const AnnouncementPage = () => {
     }
   };
 
-  /* ================= SHARE (toast only — no navigation) ================= */
+  /* ================= SHARE (branch-scoped on backend) ================= */
 
   const handleShare = async (id: number) => {
     try {
@@ -233,6 +290,27 @@ const AnnouncementPage = () => {
         flex: 2,
       },
       {
+        headerName: "Branch",
+        field: "branchName",
+        filter: true,
+        valueFormatter: (params) => params.value ?? "All Branches",
+        cellRenderer: (params: { data: Announcement }) => {
+          const isBroadcast = !params.data.branchId;
+          return (
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium ${
+                isBroadcast
+                  ? "bg-indigo-100 text-indigo-700"
+                  : "bg-slate-100 text-slate-700"
+              }`}
+            >
+              {isBroadcast && <Megaphone className="h-3 w-3" />}
+              {params.data.branchName ?? "All Branches"}
+            </span>
+          );
+        },
+      },
+      {
         headerName: "Created By",
         field: "createdBy",
         filter: true,
@@ -254,26 +332,28 @@ const AnnouncementPage = () => {
 
                   {/* EDIT */}
                   <Button
-                  size="icon"
-                  className="h-9 w-9 rounded-xl bg-blue-500 hover:bg-blue-600 text-white"
-
+                    size="icon"
+                    className="h-9 w-9 rounded-xl bg-blue-500 hover:bg-blue-600 text-white"
                     title="Edit announcement"
                     onClick={() => {
                       setEditAnnouncement({ ...params.data });
                       setEditOpen(true);
                     }}
                   >
-                     <Pencil className="h-4 w-4" />
+                    <Pencil className="h-4 w-4" />
                   </Button>
 
                   {/* SHARE */}
                   <Button
-                  size="icon"
-                  className="h-9 w-9 rounded-xl bg-green-500 hover:bg-green-600 text-white"
-
+                    size="icon"
+                    className="h-9 w-9 rounded-xl bg-green-500 hover:bg-green-600 text-white"
                     disabled={sharingId === params.data.id}
                     onClick={() => handleShare(params.data.id)}
-                    title="Share via WhatsApp"
+                    title={
+                      params.data.branchId
+                        ? `Share via WhatsApp with ${params.data.branchName} tenants`
+                        : "Share via WhatsApp with all tenants"
+                    }
                   >
                     <Send className="h-4 w-4" />
                   </Button>
@@ -304,7 +384,6 @@ const AnnouncementPage = () => {
                         <AlertDialogAction
                           onClick={async (e) => {
                             e.preventDefault();
-
                             await handleDelete(params.data.id);
                           }}
                         >
@@ -352,15 +431,14 @@ const AnnouncementPage = () => {
 
         {hasAccess && (
           <Dialog
-                open={addOpen}
-                onOpenChange={(open) => {
-                  setAddOpen(open);
-
-                  if (!open) {
-                    resetCreateForm();
-                  }
-                }}
-              >
+            open={addOpen}
+            onOpenChange={(open) => {
+              setAddOpen(open);
+              if (!open) {
+                resetCreateForm();
+              }
+            }}
+          >
             <DialogTrigger asChild>
               <Button className="h-11 rounded-xl px-5 bg-blue-600 hover:bg-blue-700 shadow-md">
                 <Plus className="h-4 w-4 mr-2" />
@@ -380,6 +458,41 @@ const AnnouncementPage = () => {
               </DialogHeader>
 
               <div className="space-y-4">
+                {/* Branch selector — same clickable dropdown pattern as
+                    Food Timetable's "Unit 3 / Unit 2 / Unit 1" picker.
+                    SUPER_ADMIN additionally gets a broadcast option. */}
+                <Select
+                  value={
+                    form.branchId
+                      ? String(form.branchId)
+                      : isSuperAdmin
+                      ? BROADCAST_VALUE
+                      : undefined
+                  }
+                  onValueChange={(v) =>
+                    setForm({
+                      ...form,
+                      branchId: v === BROADCAST_VALUE ? null : Number(v),
+                    })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select branch" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {isSuperAdmin && (
+                      <SelectItem value={BROADCAST_VALUE}>
+                        📢 All Branches (Broadcast)
+                      </SelectItem>
+                    )}
+                    {branches.map((b) => (
+                      <SelectItem key={b.id} value={String(b.id)}>
+                        {b.unitName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
                 <Input
                   placeholder="Title"
                   value={form.title}
@@ -406,12 +519,9 @@ const AnnouncementPage = () => {
 
               <DialogFooter>
                 <DialogClose asChild>
-                  <Button
-                  variant="outline"
-                  onClick={closeCreateDialog}
-                >
-                  Cancel
-                </Button>
+                  <Button variant="outline" onClick={closeCreateDialog}>
+                    Cancel
+                  </Button>
                 </DialogClose>
 
                 <Button onClick={handleCreate} disabled={loading}>
@@ -427,15 +537,14 @@ const AnnouncementPage = () => {
 
       {/* EDIT DIALOG */}
       <Dialog
-            open={editOpen}
-            onOpenChange={(open) => {
-              setEditOpen(open);
-
-              if (!open) {
-                setEditAnnouncement(null);
-              }
-            }}
-          >
+        open={editOpen}
+        onOpenChange={(open) => {
+          setEditOpen(open);
+          if (!open) {
+            setEditAnnouncement(null);
+          }
+        }}
+      >
         <DialogContent className="rounded-3xl max-w-lg">
 
           <DialogHeader>
@@ -447,6 +556,44 @@ const AnnouncementPage = () => {
 
           {editAnnouncement && (
             <div className="space-y-4">
+              {/* Same clickable branch dropdown, pre-filled with the
+                  announcement's current branch. Everyone with access can
+                  re-target between their own branches; only SUPER_ADMIN
+                  can additionally choose the broadcast option. */}
+              <Select
+                value={
+                  editAnnouncement.branchId
+                    ? String(editAnnouncement.branchId)
+                    : BROADCAST_VALUE
+                }
+                onValueChange={(v) =>
+                  setEditAnnouncement({
+                    ...editAnnouncement,
+                    branchId: v === BROADCAST_VALUE ? null : Number(v),
+                    branchName:
+                      v === BROADCAST_VALUE
+                        ? "All Branches"
+                        : branches.find((b) => String(b.id) === v)?.unitName ?? null,
+                  })
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Select branch" />
+                </SelectTrigger>
+                <SelectContent>
+                  {isSuperAdmin && (
+                    <SelectItem value={BROADCAST_VALUE}>
+                      📢 All Branches (Broadcast)
+                    </SelectItem>
+                  )}
+                  {branches.map((b) => (
+                    <SelectItem key={b.id} value={String(b.id)}>
+                      {b.unitName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
               <Input
                 placeholder="Title"
                 value={editAnnouncement.title}
@@ -484,10 +631,7 @@ const AnnouncementPage = () => {
           )}
 
           <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={closeEditDialog}
-            >
+            <Button variant="outline" onClick={closeEditDialog}>
               Cancel
             </Button>
 
@@ -500,83 +644,83 @@ const AnnouncementPage = () => {
       </Dialog>
 
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
 
-    <div className="rounded-3xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white p-6 shadow-lg">
-      <div className="flex items-center justify-between">
+        <div className="rounded-3xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white p-6 shadow-lg">
+          <div className="flex items-center justify-between">
 
-        <div>
-          <p className="text-sm text-blue-100">
-            Total Announcements
+            <div>
+              <p className="text-sm text-blue-100">
+                Total Announcements
+              </p>
+
+              <h2 className="text-3xl font-bold mt-2">
+                {announcements.length}
+              </h2>
+            </div>
+
+            <div className="bg-white/20 p-3 rounded-2xl">
+              <Send className="h-7 w-7" />
+            </div>
+
+          </div>
+        </div>
+
+        <div className="rounded-3xl border bg-white p-6 shadow-sm">
+          <p className="text-sm text-slate-500">
+            Branch-Specific
           </p>
 
-          <h2 className="text-3xl font-bold mt-2">
-            {announcements.length}
+          <h2 className="text-3xl font-bold mt-2 text-slate-800">
+            {announcements.filter((a) => a.branchId).length}
           </h2>
         </div>
 
-        <div className="bg-white/20 p-3 rounded-2xl">
-          <Send className="h-7 w-7" />
+        <div className="rounded-3xl border bg-white p-6 shadow-sm">
+          <p className="text-sm text-slate-500">
+            Broadcast (All Branches)
+          </p>
+
+          <h2 className="text-3xl font-bold mt-2 text-indigo-600">
+            {announcements.filter((a) => !a.branchId).length}
+          </h2>
         </div>
 
       </div>
-    </div>
-
-    <div className="rounded-3xl border bg-white p-6 shadow-sm">
-      <p className="text-sm text-slate-500">
-        Active Users
-      </p>
-
-      <h2 className="text-3xl font-bold mt-2 text-slate-800">
-        {announcements.length}
-      </h2>
-    </div>
-
-    <div className="rounded-3xl border bg-white p-6 shadow-sm">
-      <p className="text-sm text-slate-500">
-        WhatsApp Share Enabled
-      </p>
-
-      <h2 className="text-3xl font-bold mt-2 text-green-600">
-        Yes
-      </h2>
-    </div>
-
-  </div>
 
       {/* GRID */}
       <div className="rounded-3xl overflow-hidden border bg-white shadow-sm">
 
-    <div className="px-6 py-5 border-b bg-slate-50">
-      <h2 className="text-lg font-semibold text-slate-800">
-        Announcement List
-      </h2>
+        <div className="px-6 py-5 border-b bg-slate-50">
+          <h2 className="text-lg font-semibold text-slate-800">
+            Announcement List
+          </h2>
 
-      <p className="text-sm text-slate-500">
-        View and manage announcements
-      </p>
-    </div>
+          <p className="text-sm text-slate-500">
+            View and manage announcements — badges show which branch each one targets
+          </p>
+        </div>
 
-    <div
-      className="ag-theme-alpine"
-      style={{
-        height: 600,
-        width: "100%",
-      }}
-    >
-        <AgGridReact
-          rowData={rowData}
-          columnDefs={columnDefs}
-          defaultColDef={defaultColDef}
-          pagination
-          paginationPageSize={10}
-          paginationPageSizeSelector={[10, 20, 50, 100]}
-          rowHeight={72}
-          headerHeight={60}
-          suppressCellFocus={true}
-        />
+        <div
+          className="ag-theme-alpine"
+          style={{
+            height: 600,
+            width: "100%",
+          }}
+        >
+          <AgGridReact
+            rowData={rowData}
+            columnDefs={columnDefs}
+            defaultColDef={defaultColDef}
+            pagination
+            paginationPageSize={10}
+            paginationPageSizeSelector={[10, 20, 50, 100]}
+            rowHeight={72}
+            headerHeight={60}
+            suppressCellFocus={true}
+          />
+        </div>
       </div>
-    </div>
     </div>
   );
 };

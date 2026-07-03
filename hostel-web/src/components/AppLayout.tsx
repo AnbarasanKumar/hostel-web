@@ -26,7 +26,7 @@ const navItems = [
   { to: "/rent",           label: "Rent",             icon: IndianRupee,          color: "text-green-400",  allow: ["ADMIN", "WARDEN"] },
   { to: "/complaints",     label: "Complaints",       icon: MessageSquareWarning, color: "text-red-400",    allow: ["ADMIN", "TENANT", "WARDEN"] },
   { to: "/food-timetable", label: "Food Timetable",   icon: UtensilsCrossed,      color: "text-orange-400", allow: ["ADMIN", "TENANT", "WARDEN"] },
-  { to: "/announcements",  label: "Announcements",    icon: Megaphone,            color: "text-cyan-400",   allow: ["ADMIN", "WARDEN"] },
+  { to: "/announcements", label: "Announcements", icon: Megaphone, color: "text-cyan-400", allow: ["ADMIN", "WARDEN", "TENANT"] },
   { to: "/checkout",       label: "Check-Out",        icon: LogOut,               color: "text-gray-400",   allow: ["ADMIN", "WARDEN"] },
   { to: "/reports",        label: "Reports",          icon: FileBarChart2,        color: "text-cyan-400",   allow: ["ADMIN"] },
 ];

@@ -103,12 +103,15 @@ export interface Announcement {
   content: string;
   createdBy: string;
   createdAt: string;
+  branchId?: number | null;
+  branchName?: string | null; 
 }
 
 export interface AnnouncementRequest {
   title: string;
   content: string;
   createdBy: string;
+  branchId?: number | null; 
 }
 
 export interface WhatsAppShare {
