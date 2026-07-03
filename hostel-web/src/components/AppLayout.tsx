@@ -7,7 +7,7 @@ import {
   Building2, Users, Zap, LayoutDashboard, IndianRupee, LogOut,
   Menu, X, GitBranch, TableProperties, BedDouble, BookUser,
   Megaphone, MessageSquareWarning, UtensilsCrossed, FileBarChart2,
-  ShieldCheck, ChevronRight, ChevronDown, User, Building,
+  ShieldCheck, ChevronRight, ChevronDown, User, Building,CreditCard,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -29,6 +29,7 @@ const navItems = [
   { to: "/announcements", label: "Announcements", icon: Megaphone, color: "text-cyan-400", allow: ["ADMIN", "WARDEN", "TENANT"] },
   { to: "/checkout",       label: "Check-Out",        icon: LogOut,               color: "text-gray-400",   allow: ["ADMIN", "WARDEN"] },
   { to: "/reports",        label: "Reports",          icon: FileBarChart2,        color: "text-cyan-400",   allow: ["ADMIN"] },
+  { to: "/payments",       label: "Payments",         icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"] },
 ];
 
 /* ── Role badge config ── */

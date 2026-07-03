@@ -23,6 +23,7 @@ import FlatPage        from "@/pages/FlatPage";
 import FoodTimetablePage from "@/pages/FoodTimetablePage";
 import AnnouncementPage from "@/pages/AnnouncementPage";
 import ProfilePage      from "@/pages/ProfilePage";
+import PaymentsPage     from "@/pages/PaymentsPage";
 
 export const router = createBrowserRouter([
 
@@ -164,6 +165,16 @@ export const router = createBrowserRouter([
           </ProtectedRoute>
         ),
       },
+
+      // ── ADMIN + WARDEN + TENANT ────────────────────────────────────────
+    {      
+      path: "/payments",
+      element: (
+       <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
+          <PaymentsPage />
+        </ProtectedRoute>
+       ),
+     },
       // ── ADMIN + WARDEN + TENANT ────────────────────────────────────────
       {
         path: "/complaints",

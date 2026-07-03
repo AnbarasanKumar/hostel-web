@@ -52,6 +52,18 @@ export const loginUser = async (email: string, password: string): Promise<LoginR
   sessionStorage.setItem("token", res.token);
   sessionStorage.setItem("refreshToken", res.refreshToken);
   sessionStorage.setItem("role", res.role);
+
+  // FIX: clear any tenantId cached under a PRIOR session. Without this,
+  // logging in as a different tenant in the same tab reuses the old
+  // tenant's id from sessionStorage, which the backend then correctly
+  // rejects with 403 ("you can only view your own records") on
+  // /rents/tenant/{id} and /payments/tenant/{id} — surfacing as
+  // "Failed to load pending dues" / "Failed to load payment history"
+  // on the Payments page even though the Dashboard (which resolves its
+  // tenant context independently) shows the correct figures.
+  sessionStorage.removeItem("tenantId");
+  sessionStorage.removeItem("tenantIdToken");
+
   if (res.branchId != null) sessionStorage.setItem("branchId", String(res.branchId));
   setUserProfile({
     email: res.email,
@@ -134,6 +146,37 @@ export const isTokenExpired = (token?: string): boolean => {
   } catch {
     return true;
   }
+};
+
+/* ── Tenant identity (cached + token-bound) ───────────────────────────
+   Resolves the logged-in tenant's own tenantId, used by PaymentsPage
+   and any other tenant-scoped screen. Bound to the current auth token
+   so switching accounts in the same tab can never leak a stale id into
+   a new session — the moment the token differs, the cache is ignored
+   and a fresh /dashboard/tenant lookup is made. */
+
+export const getCachedTenantId = (): number | null => {
+  const currentToken = sessionStorage.getItem("token");
+  const cachedToken   = sessionStorage.getItem("tenantIdToken");
+  const cachedId      = Number(sessionStorage.getItem("tenantId") || 0);
+
+  if (cachedId && cachedToken === currentToken) return cachedId;
+  return null;
+};
+
+export const setCachedTenantId = (tenantId: number): void => {
+  sessionStorage.setItem("tenantId", String(tenantId));
+  sessionStorage.setItem("tenantIdToken", sessionStorage.getItem("token") ?? "");
+};
+
+export const resolveTenantId = async (): Promise<number | null> => {
+  const cached = getCachedTenantId();
+  if (cached) return cached;
+
+  const res = await api.get("/dashboard/tenant");
+  const tid = res.data?.data?.tenantId ?? res.data?.tenantId ?? null;
+  if (tid) setCachedTenantId(tid);
+  return tid;
 };
 
 /* ── Generic paginated fetcher factory ───────────────────────────────── */
