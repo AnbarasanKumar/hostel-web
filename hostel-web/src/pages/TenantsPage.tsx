@@ -641,13 +641,14 @@ const TenantsPage = () => {
     w.document.close(); w.focus(); w.print();
   };
 
-  /* ── ADD TENANT ── */
+  /* ── ADD TENANT ──
+     NOTE: The automatic "open WhatsApp with hostel rules" step that used
+     to run after a successful, non-fraud check-in has been removed.
+     Adding a tenant now just adds the tenant — no WhatsApp window opens. */
   const handleAdd = async () => {
     if (!form.name || !form.phone || !form.roomId || !form.bedId) {
       toast.error("Fill required fields"); return;
     }
-    const tenantName  = form.name;
-    const tenantPhone = form.phone;
     try {
       const newTenant: Tenant = await addTenant(buildFormData());
       const fraudCheck = (newTenant as any)?.fraudCheck ?? null;
@@ -659,20 +660,6 @@ const TenantsPage = () => {
         dispatch({ type: "reset" });
         setLiveFraud(null);
         toast.success("Tenant added");
-        const msg = encodeURIComponent(
-          `Hi ${tenantName},\n\n🏠 Brindhavanam Gents Hostel – Vadapalani\n\n` +
-          `📜 Updated Hostel Rules & Regulations\n\n` +
-          `1. Hostel Fee Payment\n   Hostel fee must be transferred only to 98848 25258.\n   🔴 Do not transfer to 98402 34475 henceforth.\n\n` +
-          `2. Due Date & Late Fee\n   Hostel fee should be paid on or before the 5th of every month.\n   A late fee of ₹100 per week will be charged for delays.\n\n` +
-          `3. Vacating Notice\n   Residents must give 15 days' prior notice through WhatsApp (98848 25258) before vacating.\n   Caution deposit (advance) will be returned on the last day.\n\n` +
-          `4. Notice Period & Advance Refund Policy\n   If a 15-day notice is not given, rent will be deducted accordingly.\n   Advance amount will not be refunded in case of vacating without the notice period.\n\n` +
-          `5. Hostel Timings\n   Entry must be before 11:00 p.m.\n   Prior intimation is mandatory for late entry.\n\n` +
-          `6. Food Consumption Policy 🍱\n   Food is strictly not allowed inside rooms. Use terrace/dining area.\n\n` +
-          `7. Prohibited Activities\n   Smoking and consumption of alcohol are strictly prohibited.\n\n` +
-          `8. Responsibility Clause\n   Management is not responsible for loss of belongings or unlawful activities.\n\n` +
-          `9. Maintenance Deduction\n   ₹1000 maintenance charge will be deducted from your advance at the time of vacating.`
-        );
-        window.open(`https://wa.me/${tenantPhone}?text=${msg}`, "_blank");
       }
       await Promise.all([loadTenantsRef.current(), reloadBeds()]);
       refreshGrid();
