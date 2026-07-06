@@ -6,7 +6,7 @@ import {
   LoginResponse, User, Complaint, ComplaintStatus, FoodTimetable,
   FoodTimetableRequest, Announcement, AnnouncementRequest, Admin,
   AdminPageResponse, AdminRequest, RegisterUserRequest,
-  Hostel, HostelRequest,
+  Hostel, HostelRequest,PaymentTransaction,
 } from "./types";
 
 /* ── Shared helpers ───────────────────────────────────────────────────── */
@@ -590,3 +590,39 @@ export const getUserById  = async (id: number): Promise<User>  => d(await api.ge
 export const deleteUser   = async (id: number): Promise<void>  => { guard(); await api.delete(`/users/${id}`); };
 export const updateUser   = async (id: number, data: RegisterUserRequest): Promise<User> =>
   { guard(); return d(await api.put(`/users/${id}`, data)); };
+
+
+
+/* ── Payments ─────────────────────────────────────────────────────────── */
+
+/** Tenant's own rents (used for "Pending Dues" on PaymentsPage). */
+export const getTenantRents = async (tenantId: number): Promise<Rent[]> =>
+  (await api.get(`/rents/tenant/${tenantId}`)).data?.data ?? [];
+
+/** Tenant's own submitted payment history. */
+export const getTenantPaymentHistory = async (
+  tenantId: number
+): Promise<PaymentTransaction[]> =>
+  (await api.get(`/payments/tenant/${tenantId}`)).data?.data ?? [];
+
+/** Tenant submits a payment (rentId/amount/mode/proof) for verification. */
+export const submitPayment = async (data: FormData): Promise<PaymentTransaction> =>
+  d(await api.post("/payments/submit", data));
+
+/** Admin/Warden: payments awaiting verification. */
+export const getPendingPayments = async (): Promise<PaymentTransaction[]> =>
+  (await api.get("/payments/pending")).data?.data ?? [];
+
+/** Admin/Warden: full payment transaction history. */
+export const getAllPayments = async (): Promise<PaymentTransaction[]> =>
+  (await api.get("/payments")).data?.data ?? [];
+
+/** Approve a pending payment — applies it to the tenant's rent. */
+export const approvePayment = async (id: number): Promise<PaymentTransaction> =>
+  d(await api.put(`/payments/${id}/approve`));
+
+/** Reject a pending payment with a reason shown to the tenant. */
+export const rejectPayment = async (
+  id: number,
+  remarks: string
+): Promise<PaymentTransaction> => d(await api.put(`/payments/${id}/reject`, { remarks }));

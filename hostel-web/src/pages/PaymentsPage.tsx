@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import api from "@/lib/api";
 import { getUserRole } from "@/lib/auth";
-import { Rent } from "@/lib/types";
+import { Rent, PaymentTransaction } from "@/lib/types";
+import {
+  resolveTenantId,
+  getTenantRents,
+  getTenantPaymentHistory,
+  submitPayment as submitPaymentApi,
+  getPendingPayments,
+  getAllPayments,
+  approvePayment,
+  rejectPayment,
+} from "@/lib/store";
 
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -35,28 +45,6 @@ const MONTHS = [
 ];
 
 const fmt = (n?: number | null) => `₹${Math.round(n ?? 0).toLocaleString()}`;
-
-interface PaymentTransaction {
-  id: number;
-  rentId: number;
-  rentMonth: number;
-  rentYear: number;
-  tenantId: number;
-  tenantName: string;
-  roomNumber?: string;
-  branchName?: string;
-  amount: number;
-  paymentMode: "CASH" | "UPI";
-  transactionId?: string;
-  proofDocument?: string;
-  status: "PENDING_VERIFICATION" | "APPROVED" | "REJECTED";
-  submittedByRole: string;
-  submittedByName: string;
-  submittedAt: string;
-  verifiedByName?: string;
-  verifiedAt?: string;
-  remarks?: string;
-}
 
 const StatusPill = ({ status }: { status: string }) => {
   if (status === "APPROVED")
@@ -96,34 +84,25 @@ const TenantPayments = () => {
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  /* ── FIXED: Promise.allSettled instead of Promise.all ──────────────
-     Previously, if EITHER /rents/tenant/{id} or /payments/tenant/{id}
-     failed (e.g. a transient 401 during token refresh, or a genuine
-     backend error on one endpoint), Promise.all rejected immediately
-     and BOTH `rents` and `history` were wiped in the catch block —
-     even the request that had actually succeeded. That's why Pending
-     Dues showed empty even though the dashboard (which calls
-     /rents/tenant/{id} independently) displayed the correct amount.
-
-     Promise.allSettled lets each request resolve/fail independently,
-     so a failure in one no longer erases data from the other. */
+  /* Promise.allSettled: a failure in one endpoint no longer wipes
+     data that the other endpoint successfully returned. */
   const loadAll = async (tid: number) => {
     setLoading(true);
 
     const [rentsResult, historyResult] = await Promise.allSettled([
-      api.get(`/rents/tenant/${tid}`),
-      api.get(`/payments/tenant/${tid}`),
+      getTenantRents(tid),
+      getTenantPaymentHistory(tid),
     ]);
 
     if (rentsResult.status === "fulfilled") {
-      setRents(rentsResult.value.data?.data ?? []);
+      setRents(rentsResult.value);
     } else {
       console.error("Failed to load rents:", rentsResult.reason);
       toast.error("Failed to load pending dues");
     }
 
     if (historyResult.status === "fulfilled") {
-      setHistory(historyResult.value.data?.data ?? []);
+      setHistory(historyResult.value);
     } else {
       console.error("Failed to load payment history:", historyResult.reason);
       toast.error("Failed to load payment history");
@@ -135,13 +114,7 @@ const TenantPayments = () => {
   useEffect(() => {
     (async () => {
       try {
-        const cachedId = Number(sessionStorage.getItem("tenantId") || 0);
-        let tid = cachedId || null;
-        if (!tid) {
-          const res = await api.get("/dashboard/tenant");
-          tid = res.data?.data?.tenantId ?? res.data?.tenantId ?? null;
-          if (tid) sessionStorage.setItem("tenantId", String(tid));
-        }
+        const tid = await resolveTenantId();
         if (tid) {
           setTenantId(tid);
           await loadAll(tid);
@@ -182,7 +155,7 @@ const TenantPayments = () => {
 
     setSubmitting(true);
     try {
-      await api.post("/payments/submit", fd);
+      await submitPaymentApi(fd);
       toast.success("Payment submitted! It will reflect once your warden/admin verifies it.");
       setPayOpen(false);
       if (tenantId) await loadAll(tenantId);
@@ -373,25 +346,23 @@ const ApproverPayments = () => {
   const [remarks, setRemarks] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
 
-  /* Same allSettled fix applied here for symmetry — one failed call
-     (pending vs all) shouldn't wipe the other's data either. */
   const load = async () => {
     setLoading(true);
 
     const [pendingResult, allResult] = await Promise.allSettled([
-      api.get("/payments/pending"),
-      api.get("/payments"),
+      getPendingPayments(),
+      getAllPayments(),
     ]);
 
     if (pendingResult.status === "fulfilled") {
-      setPending(pendingResult.value.data?.data ?? []);
+      setPending(pendingResult.value);
     } else {
       console.error("Failed to load pending payments:", pendingResult.reason);
       toast.error("Failed to load pending payments");
     }
 
     if (allResult.status === "fulfilled") {
-      setAll(allResult.value.data?.data ?? []);
+      setAll(allResult.value);
     } else {
       console.error("Failed to load all payments:", allResult.reason);
       toast.error("Failed to load payment transactions");
@@ -405,7 +376,7 @@ const ApproverPayments = () => {
   const approve = async (id: number) => {
     setBusyId(id);
     try {
-      await api.put(`/payments/${id}/approve`);
+      await approvePayment(id);
       toast.success("Payment approved and applied to rent");
       await load();
     } catch (e: any) {
@@ -419,7 +390,7 @@ const ApproverPayments = () => {
     if (!rejectTarget) return;
     setBusyId(rejectTarget.id);
     try {
-      await api.put(`/payments/${rejectTarget.id}/reject`, { remarks });
+      await rejectPayment(rejectTarget.id, remarks);
       toast.success("Payment rejected");
       setRejectTarget(null);
       setRemarks("");

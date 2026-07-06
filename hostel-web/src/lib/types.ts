@@ -6,6 +6,31 @@ export type PaymentStatus = "PENDING" | "PAID" | "PARTIAL";
 export type PaymentMode = "CASH" | "UPI";
 export type IdProofType = "AADHAR" | "PAN" | "VOTER_ID" | "DRIVING_LICENSE" | "PASSPORT";
 export type ComplaintStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED";
+export type PaymentTxnStatus = "PENDING_VERIFICATION" | "APPROVED" | "REJECTED";
+
+
+export interface PaymentTransaction {
+  id: number;
+  rentId: number;
+  rentMonth: number;
+  rentYear: number;
+  tenantId: number;
+  tenantName: string;
+  roomNumber?: string;
+  branchName?: string;
+  amount: number;
+  paymentMode: PaymentMode;
+  transactionId?: string;
+  proofDocument?: string;
+  status: PaymentTxnStatus;
+  submittedByRole: string;
+  submittedByName: string;
+  submittedAt: string;
+  verifiedByName?: string;
+  verifiedAt?: string;
+  remarks?: string;
+}
+
 
 // ── FRAUD DETECTION TYPES ─────────────────────────────────────────────
 export interface FraudRecord {
