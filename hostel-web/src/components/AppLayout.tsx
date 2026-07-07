@@ -21,7 +21,7 @@ const navItems = [
   
   { to: "/dashboard",      label: "Dashboard",        icon: LayoutDashboard,      color: "text-blue-400",   allow: ["ADMIN", "WARDEN", "TENANT"] },
   { to: "/branch",         label: "Branch",           icon: GitBranch,            color: "text-indigo-400", allow: ["ADMIN"] },
-  { to: "/user-register",  label: "User-Register",    icon: Users,                color: "text-purple-400", allow: ["ADMIN"] },
+  { to: "/user-register",  label: "User-Register",    icon: Users,                color: "text-purple-400", allow: ["ADMIN" ,"WARDEN"] },
   { to: "/permissions",    label: "Permissions",      icon: ShieldCheck,          color: "text-indigo-400", allow: ["SUPER_ADMIN", "ADMIN", "WARDEN"] },
   { to: "/flat",           label: "Flat",             icon: TableProperties,      color: "text-red-400",    allow: ["ADMIN", "WARDEN"] , permission: "MANAGE_FLAT" },
   { to: "/rooms",          label: "Rooms & Beds",     icon: BedDouble,            color: "text-orange-400", allow: ["ADMIN", "WARDEN"] },

@@ -96,7 +96,7 @@ export const router = createBrowserRouter([
       {
         path: "/user-register",
         element: (
-          <ProtectedRoute allow={["ADMIN"]}>
+          <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
             <UserRegisterPage />
           </ProtectedRoute>
         ),
