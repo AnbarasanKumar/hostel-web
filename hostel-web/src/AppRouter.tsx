@@ -24,6 +24,8 @@ import FoodTimetablePage from "@/pages/FoodTimetablePage";
 import AnnouncementPage from "@/pages/AnnouncementPage";
 import ProfilePage      from "@/pages/ProfilePage";
 import PaymentsPage     from "@/pages/PaymentsPage";
+// 1. Import the Permission Management Page
+import PermissionManagementPage from "@/pages/PermissionManagementPage";
 
 export const router = createBrowserRouter([
 
@@ -56,6 +58,17 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allow={["SUPER_ADMIN"]}>
             <SuperAdminPage />
+          </ProtectedRoute>
+        ),
+      },
+
+      // ── PERMISSION MANAGEMENT (SUPER_ADMIN + ADMIN + WARDEN) ───────────
+      // Tenants do not have permission routing, keeping alignment with your page spec.
+      {
+        path: "/permissions",
+        element: (
+          <ProtectedRoute allow={["SUPER_ADMIN", "ADMIN", "WARDEN"]}>
+            <PermissionManagementPage />
           </ProtectedRoute>
         ),
       },
@@ -101,7 +114,7 @@ export const router = createBrowserRouter([
       {
         path: "/flat",
         element: (
-          <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
+          <ProtectedRoute allow={["ADMIN", "WARDEN"]} permission="MANAGE_FLAT">
             <FlatPage />
           </ProtectedRoute>
         ),
@@ -141,7 +154,7 @@ export const router = createBrowserRouter([
       {
         path: "/announcements",
         element: (
-          <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
+          <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]} permission="MANAGE_ANNOUNCEMENTS">
             <AnnouncementPage />
           </ProtectedRoute>
         ),
@@ -156,7 +169,7 @@ export const router = createBrowserRouter([
         ),
       },
 
-      // u2500u2500 ALL ROLES u2014 Profile u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500
+      // ── ALL ROLES — Profile ─────────────────────────────────────────────
       {
         path: "/profile",
         element: (
@@ -167,14 +180,14 @@ export const router = createBrowserRouter([
       },
 
       // ── ADMIN + WARDEN + TENANT ────────────────────────────────────────
-    {      
-      path: "/payments",
-      element: (
-       <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
-          <PaymentsPage />
-        </ProtectedRoute>
-       ),
-     },
+      {      
+        path: "/payments",
+        element: (
+         <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
+            <PaymentsPage />
+          </ProtectedRoute>
+         ),
+       },
       // ── ADMIN + WARDEN + TENANT ────────────────────────────────────────
       {
         path: "/complaints",
@@ -187,7 +200,7 @@ export const router = createBrowserRouter([
       {
         path: "/food-timetable",
         element: (
-          <ProtectedRoute allow={["ADMIN", "TENANT", "WARDEN"]}>
+          <ProtectedRoute allow={["ADMIN", "TENANT", "WARDEN"]} permission="MANAGE_FOOD_TIMETABLE">
             <FoodTimetablePage />
           </ProtectedRoute>
         ),

@@ -96,6 +96,46 @@ export const getUserHostelName = (): string | null =>
   sessionStorage.getItem("hostelName");
 // ─────────────────────────────────────────────────────────
 
+// ─── NEW: hierarchical RBAC — fine-grained permission storage ──────
+// Populated after login/profile-fetch from UserResponse.permissions
+// (see getMyProfile in lib/store.ts). SUPER_ADMIN implicitly has every
+// permission and always passes the checks below regardless of what's
+// cached here.
+const PERMISSIONS_KEY = "permissions";
+
+export const setUserPermissions = (permissions: string[] | undefined | null) => {
+  sessionStorage.setItem(PERMISSIONS_KEY, JSON.stringify(permissions ?? []));
+};
+
+export const getUserPermissions = (): string[] => {
+  try {
+    const raw = sessionStorage.getItem(PERMISSIONS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+export const hasPermission = (name: string): boolean => {
+  if (getUserRole() === "SUPER_ADMIN") return true;
+  return getUserPermissions().includes(name);
+};
+
+export const hasAnyPermission = (names: string[]): boolean => {
+  if (names.length === 0) return true;
+  if (getUserRole() === "SUPER_ADMIN") return true;
+  const mine = getUserPermissions();
+  return names.some((n) => mine.includes(n));
+};
+
+export const hasAllPermissions = (names: string[]): boolean => {
+  if (names.length === 0) return true;
+  if (getUserRole() === "SUPER_ADMIN") return true;
+  const mine = getUserPermissions();
+  return names.every((n) => mine.includes(n));
+};
+// ─────────────────────────────────────────────────────────────────
+
 export const logout = () => {
   sessionStorage.removeItem("token");
   sessionStorage.removeItem("refreshToken");
@@ -106,5 +146,6 @@ export const logout = () => {
   sessionStorage.removeItem("phone");
   sessionStorage.removeItem("hostelId");
   sessionStorage.removeItem("hostelName");
+  sessionStorage.removeItem("permissions");
   window.location.href = "/";
 };

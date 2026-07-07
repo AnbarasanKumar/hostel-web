@@ -1,6 +1,6 @@
 import { Link, useLocation, Outlet, Navigate } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
-import { getUserRole, logout } from "@/lib/auth";
+import { getUserRole, logout, hasPermission } from "@/lib/auth";
 import { getMyProfile } from "@/lib/store";
 
 import {
@@ -14,19 +14,23 @@ import { cn } from "@/lib/utils";
 
 /* ================= NAV ITEMS ================= */
 const navItems = [
-  { to: "/hostels",        label: "Hostels",          icon: Building,             color: "text-teal-400",   allow: ["SUPER_ADMIN"] },
+  { to: "/hostels",        label: "Hostels",          icon: Building,            color: "text-teal-400",    allow: ["SUPER_ADMIN"] },
   { to: "/super-admin",    label: "Admin Management", icon: ShieldCheck,          color: "text-violet-400", allow: ["SUPER_ADMIN"] },
+  
+  // ── Added Permissions Page link here ─────────────────────────────────────
+  
   { to: "/dashboard",      label: "Dashboard",        icon: LayoutDashboard,      color: "text-blue-400",   allow: ["ADMIN", "WARDEN", "TENANT"] },
   { to: "/branch",         label: "Branch",           icon: GitBranch,            color: "text-indigo-400", allow: ["ADMIN"] },
   { to: "/user-register",  label: "User-Register",    icon: Users,                color: "text-purple-400", allow: ["ADMIN"] },
-  { to: "/flat",           label: "Flat",             icon: TableProperties,      color: "text-red-400",    allow: ["ADMIN", "WARDEN"] },
+  { to: "/permissions",    label: "Permissions",      icon: ShieldCheck,          color: "text-indigo-400", allow: ["SUPER_ADMIN", "ADMIN", "WARDEN"] },
+  { to: "/flat",           label: "Flat",             icon: TableProperties,      color: "text-red-400",    allow: ["ADMIN", "WARDEN"] , permission: "MANAGE_FLAT" },
   { to: "/rooms",          label: "Rooms & Beds",     icon: BedDouble,            color: "text-orange-400", allow: ["ADMIN", "WARDEN"] },
   { to: "/tenants",        label: "Tenants",          icon: BookUser,             color: "text-pink-400",   allow: ["ADMIN", "WARDEN"] },
   { to: "/eb-readings",    label: "EB Readings",      icon: Zap,                  color: "text-yellow-400", allow: ["ADMIN", "WARDEN"] },
   { to: "/rent",           label: "Rent",             icon: IndianRupee,          color: "text-green-400",  allow: ["ADMIN", "WARDEN"] },
   { to: "/complaints",     label: "Complaints",       icon: MessageSquareWarning, color: "text-red-400",    allow: ["ADMIN", "TENANT", "WARDEN"] },
-  { to: "/food-timetable", label: "Food Timetable",   icon: UtensilsCrossed,      color: "text-orange-400", allow: ["ADMIN", "TENANT", "WARDEN"] },
-  { to: "/announcements", label: "Announcements", icon: Megaphone, color: "text-cyan-400", allow: ["ADMIN", "WARDEN", "TENANT"] },
+  { to: "/food-timetable", label: "Food Timetable",   icon: UtensilsCrossed,      color: "text-orange-400", allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_FOOD_TIMETABLE" },
+  { to: "/announcements",  label: "Announcements",    icon: Megaphone,            color: "text-cyan-400",   allow: ["ADMIN", "WARDEN", "TENANT"], permission: "MANAGE_ANNOUNCEMENTS" },
   { to: "/checkout",       label: "Check-Out",        icon: LogOut,               color: "text-gray-400",   allow: ["ADMIN", "WARDEN"] },
   { to: "/reports",        label: "Reports",          icon: FileBarChart2,        color: "text-cyan-400",   allow: ["ADMIN"] },
   { to: "/payments",       label: "Payments",         icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"] },
@@ -116,9 +120,15 @@ export default function AppLayout() {
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
-  const visibleItems = navItems.filter((item) =>
-    item.allow.includes(role?.toUpperCase() ?? "")
-  );
+  const visibleItems = navItems.filter((item) => {
+    if (!item.allow.includes(role?.toUpperCase() ?? "")) return false;
+    // Items with a `permission` key are additionally gated by whether the
+    // logged-in user was actually granted that permission (SUPER_ADMIN
+    // always passes — see hasPermission in lib/auth.ts). Items without a
+    // `permission` key remain role-gated only, unchanged from before.
+    if (item.permission && !hasPermission(item.permission)) return false;
+    return true;
+  });
 
   const activeItem = visibleItems.find((item) => item.to === pathname);
   const pageTitle = activeItem?.label ?? "Dashboard";

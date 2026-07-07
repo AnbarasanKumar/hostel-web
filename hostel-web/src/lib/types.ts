@@ -61,6 +61,10 @@ export interface User {
   name?: string;
   phone?: string;
   password?: string;
+  // ─── Hierarchical RBAC: permissions currently granted to this user ──
+  // SUPER_ADMIN => full catalog (backend populates every value).
+  permissions?: string[];
+  // ─────────────────────────────────────────────────────────────────
 }
 
 // ── Payload for registerUser() / updateUser() in lib/store.ts ─────────
@@ -73,6 +77,9 @@ export interface RegisterUserRequest {
   password?: string;
   role: "ADMIN" | "WARDEN" | "TENANT";
   branchId: number | null;
+  // Optional initial grant — must be a subset of what the creator holds;
+  // validated server-side. Omit to create with no permissions.
+  permissions?: PermissionName[];
 }
 // ─────────────────────────────────────────────────────────────────────
 
@@ -86,7 +93,34 @@ export interface Admin {
   // ─── Assigned hostel (SUPER_ADMIN → ADMIN scoping) ──────────
   hostelId?: number | null;
   hostelName?: string | null;
+  // ─── Hierarchical RBAC: permissions granted by SUPER_ADMIN ──
+  permissions?: string[];
 }
+
+// ── Hierarchical RBAC (permission catalog / assignment) ────────────────
+export type PermissionName =
+  | "MANAGE_HOSTELS" | "MANAGE_BRANCHES" | "MANAGE_ROOMS"
+  | "MANAGE_WARDENS" | "MANAGE_TENANTS"
+  | "MANAGE_PAYMENTS" | "VIEW_PAYMENTS" | "MANAGE_RENTS"
+  | "MANAGE_ANNOUNCEMENTS" | "MANAGE_FOOD_TIMETABLE" | "MANAGE_EB_READINGS" | "MANAGE_COMPLAINTS"
+  | "VIEW_DASHBOARD" | "VIEW_REPORTS";
+
+/** One row of the permission matrix — `granted` is contextual to the endpoint that returned it. */
+export interface PermissionCatalogItem {
+  name: PermissionName;
+  label: string;
+  module: string;
+  granted: boolean;
+}
+
+export interface UserPermissionsResponse {
+  userId: number;
+  email: string;
+  name?: string;
+  role: Role;
+  catalog: PermissionCatalogItem[];
+}
+// ─────────────────────────────────────────────────────────────────────
 
 export interface AdminRequest {
   name?: string;
@@ -94,9 +128,8 @@ export interface AdminRequest {
   email: string;
   password: string;
   active?: boolean;
-  // ─── Required when creating an admin — the backend rejects
-  // admin creation without a hostelId assigned ────────────────
   hostelId?: number | null;
+  permissions?: PermissionName[];
 }
 
 export interface AdminPageResponse {

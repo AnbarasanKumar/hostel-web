@@ -7,8 +7,8 @@ import {
   getTenantRents,
   getTenantPaymentHistory,
   submitPayment as submitPaymentApi,
-  getPendingPayments,
-  getAllPayments,
+  fetchPendingPayments,
+  fetchAllPayments,
   approvePayment,
   rejectPayment,
 } from "@/lib/store";
@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/table";
 import {
   CreditCard, Upload, CheckCircle2, XCircle, Clock, ImageIcon, IndianRupee, History,
+  ChevronLeft, ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -84,8 +85,6 @@ const TenantPayments = () => {
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  /* Promise.allSettled: a failure in one endpoint no longer wipes
-     data that the other endpoint successfully returned. */
   const loadAll = async (tid: number) => {
     setLoading(true);
 
@@ -335,34 +334,47 @@ const TenantPayments = () => {
 };
 
 /* ═══════════════════════════════════════════════════════════════════
-   ADMIN / WARDEN VIEW — verify tenant-submitted payments
+   ADMIN / WARDEN VIEW — verify tenant-submitted payments (PAGINATED)
    ═══════════════════════════════════════════════════════════════════ */
+const PAGE_SIZE = 10;
+
 const ApproverPayments = () => {
   const [tab, setTab] = useState<"pending" | "all">("pending");
+
   const [pending, setPending] = useState<PaymentTransaction[]>([]);
+  const [pendingTotal, setPendingTotal] = useState(0);
+  const [pendingPage, setPendingPage] = useState(0);
+
   const [all, setAll] = useState<PaymentTransaction[]>([]);
+  const [allTotal, setAllTotal] = useState(0);
+  const [allPage, setAllPage] = useState(0);
+
   const [loading, setLoading] = useState(true);
   const [rejectTarget, setRejectTarget] = useState<PaymentTransaction | null>(null);
   const [remarks, setRemarks] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
 
-  const load = async () => {
+  /* Loads both tabs' current pages in parallel. Each tab keeps its own
+     page index so switching tabs doesn't reset the other's position. */
+  const load = async (pPage = pendingPage, aPage = allPage) => {
     setLoading(true);
 
     const [pendingResult, allResult] = await Promise.allSettled([
-      getPendingPayments(),
-      getAllPayments(),
+      fetchPendingPayments(pPage, PAGE_SIZE),
+      fetchAllPayments(aPage, PAGE_SIZE),
     ]);
 
     if (pendingResult.status === "fulfilled") {
-      setPending(pendingResult.value);
+      setPending(pendingResult.value.content);
+      setPendingTotal(pendingResult.value.totalElements);
     } else {
       console.error("Failed to load pending payments:", pendingResult.reason);
       toast.error("Failed to load pending payments");
     }
 
     if (allResult.status === "fulfilled") {
-      setAll(allResult.value);
+      setAll(allResult.value.content);
+      setAllTotal(allResult.value.totalElements);
     } else {
       console.error("Failed to load all payments:", allResult.reason);
       toast.error("Failed to load payment transactions");
@@ -371,14 +383,14 @@ const ApproverPayments = () => {
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(0, 0); }, []);
 
   const approve = async (id: number) => {
     setBusyId(id);
     try {
       await approvePayment(id);
       toast.success("Payment approved and applied to rent");
-      await load();
+      await load(pendingPage, allPage);
     } catch (e: any) {
       toast.error(e?.response?.data?.message ?? "Failed to approve payment");
     } finally {
@@ -394,7 +406,7 @@ const ApproverPayments = () => {
       toast.success("Payment rejected");
       setRejectTarget(null);
       setRemarks("");
-      await load();
+      await load(pendingPage, allPage);
     } catch (e: any) {
       toast.error(e?.response?.data?.message ?? "Failed to reject payment");
     } finally {
@@ -403,6 +415,20 @@ const ApproverPayments = () => {
   };
 
   const rows = tab === "pending" ? pending : all;
+  const total = tab === "pending" ? pendingTotal : allTotal;
+  const currentPage = tab === "pending" ? pendingPage : allPage;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const goToPage = (p: number) => {
+    const clamped = Math.min(Math.max(p, 0), totalPages - 1);
+    if (tab === "pending") {
+      setPendingPage(clamped);
+      load(clamped, allPage);
+    } else {
+      setAllPage(clamped);
+      load(pendingPage, clamped);
+    }
+  };
 
   return (
     <div>
@@ -413,10 +439,10 @@ const ApproverPayments = () => {
         </div>
         <div className="flex gap-2">
           <Button variant={tab === "pending" ? "default" : "outline"} size="sm" onClick={() => setTab("pending")}>
-            Pending ({pending.length})
+            Pending ({pendingTotal})
           </Button>
           <Button variant={tab === "all" ? "default" : "outline"} size="sm" onClick={() => setTab("all")}>
-            All Transactions
+            All Transactions ({allTotal})
           </Button>
         </div>
       </div>
@@ -477,6 +503,34 @@ const ApproverPayments = () => {
             ))}
           </TableBody>
         </Table>
+
+        {!loading && total > 0 && (
+          <div className="flex items-center justify-between px-5 py-3 border-t text-sm text-muted-foreground">
+            <span>
+              Page {currentPage + 1} of {totalPages} · {total} total
+            </span>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={currentPage === 0}
+                onClick={() => goToPage(currentPage - 1)}
+                className="gap-1"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" /> Previous
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={currentPage >= totalPages - 1}
+                onClick={() => goToPage(currentPage + 1)}
+                className="gap-1"
+              >
+                Next <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
 
       <Dialog open={!!rejectTarget} onOpenChange={(o) => !o && setRejectTarget(null)}>

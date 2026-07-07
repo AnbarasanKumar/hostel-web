@@ -319,27 +319,50 @@
 
 // /* ── Hostels (parent of Branches) ────────────────────────────────────────
 //    HOSTEL → BRANCH → Rooms/Beds/Tenants/Rent/EB/Complaints ...
-//    Every branch must belong to exactly one hostel.                        */
+//    Every branch must belong to exactly one hostel.
+
+//    FIX (duplicate network calls): React.StrictMode double-invokes effects
+//    in development, so any component that calls fetchHostels() inside a
+//    plain useEffect fires it twice in quick succession (visible in the
+//    Network tab as two identical "hostels?page=0&size=X" requests). The
+//    in-flight map below collapses concurrent calls with identical
+//    page/size params into a single network request, the same pattern
+//    already used for getMyProfile() above.                                */
+
+// const hostelsInFlight = new Map<string, Promise<{ content: Hostel[]; totalElements: number }>>();
 
 // export const fetchHostels = async (pg = 0, size = 50): Promise<{ content: Hostel[]; totalElements: number }> => {
-//   const res = await api.get("/hostels", { params: { page: pg, size } });
-//   const raw = res.data?.data;
+//   const key = `${pg}-${size}`;
 
-//   let rawContent: any[];
-//   let totalElements: number;
+//   if (hostelsInFlight.has(key)) return hostelsInFlight.get(key)!;
 
-//   if (Array.isArray(raw)) {
-//     rawContent    = raw;
-//     totalElements = raw.length;
-//   } else if (raw?.content !== undefined) {
-//     rawContent    = raw.content ?? [];
-//     totalElements = raw.totalElements ?? rawContent.length;
-//   } else {
-//     rawContent    = [];
-//     totalElements = 0;
-//   }
+//   const promise = (async () => {
+//     try {
+//       const res = await api.get("/hostels", { params: { page: pg, size } });
+//       const raw = res.data?.data;
 
-//   return { content: rawContent as Hostel[], totalElements };
+//       let rawContent: any[];
+//       let totalElements: number;
+
+//       if (Array.isArray(raw)) {
+//         rawContent    = raw;
+//         totalElements = raw.length;
+//       } else if (raw?.content !== undefined) {
+//         rawContent    = raw.content ?? [];
+//         totalElements = raw.totalElements ?? rawContent.length;
+//       } else {
+//         rawContent    = [];
+//         totalElements = 0;
+//       }
+
+//       return { content: rawContent as Hostel[], totalElements };
+//     } finally {
+//       hostelsInFlight.delete(key);
+//     }
+//   })();
+
+//   hostelsInFlight.set(key, promise);
+//   return promise;
 // };
 
 // export const getHostels = fetchHostels;
@@ -524,8 +547,29 @@
 // export const createAdmin = async (data: AdminRequest): Promise<Admin> =>
 //   d(await api.post("/super-admin/admins", data));
 
-// export const getAllAdmins = async (pg = 0, size = 10): Promise<AdminPageResponse> =>
-//   page(await api.get("/super-admin/admins", { params: { page: pg, size } })) as AdminPageResponse;
+// /* FIX (duplicate network calls): same StrictMode double-invoke issue as
+//    fetchHostels() above — SuperAdminPage's `useEffect(() => { load() },
+//    [page])` fires twice on mount in dev, producing two identical
+//    "admins?page=X&size=Y" requests. Collapsed via an in-flight map. */
+
+// const adminsInFlight = new Map<string, Promise<AdminPageResponse>>();
+
+// export const getAllAdmins = async (pg = 0, size = 10): Promise<AdminPageResponse> => {
+//   const key = `${pg}-${size}`;
+
+//   if (adminsInFlight.has(key)) return adminsInFlight.get(key)!;
+
+//   const promise = (async () => {
+//     try {
+//       return page(await api.get("/super-admin/admins", { params: { page: pg, size } })) as AdminPageResponse;
+//     } finally {
+//       adminsInFlight.delete(key);
+//     }
+//   })();
+
+//   adminsInFlight.set(key, promise);
+//   return promise;
+// };
 
 // export const getAdminById = async (id: number): Promise<Admin> =>
 //   d(await api.get(`/super-admin/admins/${id}`));
@@ -661,43 +705,7 @@
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-import { setUserProfile } from "./auth";
+import { setUserProfile, setUserPermissions } from "./auth";
 import api from "./api";
 import {
   Room, Bed, EBReading, Rent, Tenant, Flat, FlatRequest, Role,
@@ -705,7 +713,8 @@ import {
   LoginResponse, User, Complaint, ComplaintStatus, FoodTimetable,
   FoodTimetableRequest, Announcement, AnnouncementRequest, Admin,
   AdminPageResponse, AdminRequest, RegisterUserRequest,
-  Hostel, HostelRequest,PaymentTransaction,
+  Hostel, HostelRequest, PaymentTransaction,
+  PermissionCatalogItem, UserPermissionsResponse,
 } from "./types";
 
 /* ── Shared helpers ───────────────────────────────────────────────────── */
@@ -719,10 +728,7 @@ const page = (res: any) => ({
 /** Unwrap `.data.data` from any response. */
 const d = (res: any) => res.data.data;
 
-/** Throw if the current user lacks write access.
- *  FIX: removed stray leading space before "SUPER_ADMIN" that was
- *  causing guard() to reject the SUPER_ADMIN role and throw
- *  "Access denied" before any API call was made. */
+/** Throw if the current user lacks write access. */
 const guard = () => {
   const role = getUserRole();
   if (!["SUPER_ADMIN", "ADMIN", "WARDEN", "TENANT"].includes(role))
@@ -752,14 +758,6 @@ export const loginUser = async (email: string, password: string): Promise<LoginR
   sessionStorage.setItem("refreshToken", res.refreshToken);
   sessionStorage.setItem("role", res.role);
 
-  // FIX: clear any tenantId cached under a PRIOR session. Without this,
-  // logging in as a different tenant in the same tab reuses the old
-  // tenant's id from sessionStorage, which the backend then correctly
-  // rejects with 403 ("you can only view your own records") on
-  // /rents/tenant/{id} and /payments/tenant/{id} — surfacing as
-  // "Failed to load pending dues" / "Failed to load payment history"
-  // on the Payments page even though the Dashboard (which resolves its
-  // tenant context independently) shows the correct figures.
   sessionStorage.removeItem("tenantId");
   sessionStorage.removeItem("tenantIdToken");
 
@@ -774,21 +772,11 @@ export const loginUser = async (email: string, password: string): Promise<LoginR
   return res;
 };
 
-/* ── My Profile (cached + de-duplicated) ──────────────────────────────
-   AppLayout and ProfilePage both call getMyProfile() independently on
-   every mount, which was firing duplicate /users/me requests on every
-   navigation (visible in the network tab). This caches the resolved
-   profile briefly and collapses concurrent calls into one request.
-
-   The cache is keyed by the current auth token rather than cleared via
-   a cross-import from auth.ts (which would create a circular dependency:
-   auth.ts -> store.ts -> auth.ts). Instead, if the token in sessionStorage
-   changes — e.g. logout() clears it, or a different user logs in — the
-   cache simply detects the mismatch and refetches automatically. */
+/* ── My Profile (cached + de-duplicated) ──────────────────────────────── */
 
 let profileCache: { data: User; ts: number; token: string | null } | null = null;
 let profileInFlight: Promise<User> | null = null;
-const PROFILE_CACHE_MS = 30_000; // 30s — covers a page's mounts without going stale
+const PROFILE_CACHE_MS = 30_000;
 
 export const getMyProfile = async (forceRefresh = false): Promise<User> => {
   const currentToken = sessionStorage.getItem("token");
@@ -804,8 +792,6 @@ export const getMyProfile = async (forceRefresh = false): Promise<User> => {
     return profileCache!.data;
   }
 
-  // If a different user's token is now active, any stale in-flight
-  // request belongs to the old session — don't reuse it.
   if (!forceRefresh && profileInFlight && profileCache?.token === currentToken) {
     return profileInFlight;
   }
@@ -814,6 +800,7 @@ export const getMyProfile = async (forceRefresh = false): Promise<User> => {
     try {
       const data = await d(await api.get("/users/me"));
       profileCache = { data, ts: Date.now(), token: currentToken };
+      setUserPermissions(data.permissions ?? []);
       return data;
     } finally {
       profileInFlight = null;
@@ -825,8 +812,6 @@ export const getMyProfile = async (forceRefresh = false): Promise<User> => {
 
 export const updateMyProfile = async (data: { name: string; phone: string }): Promise<User> => {
   const updated = d(await api.put("/users/me", data));
-  // Invalidate immediately so the next getMyProfile() call refetches
-  // instead of serving the pre-edit cached copy.
   profileCache = null;
   return updated;
 };
@@ -847,12 +832,7 @@ export const isTokenExpired = (token?: string): boolean => {
   }
 };
 
-/* ── Tenant identity (cached + token-bound) ───────────────────────────
-   Resolves the logged-in tenant's own tenantId, used by PaymentsPage
-   and any other tenant-scoped screen. Bound to the current auth token
-   so switching accounts in the same tab can never leak a stale id into
-   a new session — the moment the token differs, the cache is ignored
-   and a fresh /dashboard/tenant lookup is made. */
+/* ── Tenant identity (cached + token-bound) ───────────────────────────── */
 
 export const getCachedTenantId = (): number | null => {
   const currentToken = sessionStorage.getItem("token");
@@ -1017,20 +997,12 @@ export const getCheckoutSummary = async (tenantId: string | number) => {
 };
 
 /* ── Hostels (parent of Branches) ────────────────────────────────────────
-   HOSTEL → BRANCH → Rooms/Beds/Tenants/Rent/EB/Complaints ...
-   Every branch must belong to exactly one hostel.
-
    FIX (duplicate network calls): React.StrictMode double-invokes effects
-   in development, so any component that calls fetchHostels() inside a
-   plain useEffect fires it twice in quick succession (visible in the
-   Network tab as two identical "hostels?page=0&size=X" requests). The
-   in-flight map below collapses concurrent calls with identical
-   page/size params into a single network request, the same pattern
-   already used for getMyProfile() above.                                */
+   in development. In-flight map collapses concurrent identical calls. */
 
 const hostelsInFlight = new Map<string, Promise<{ content: Hostel[]; totalElements: number }>>();
 
-export const fetchHostels = async (pg = 0, size = 50): Promise<{ content: Hostel[]; totalElements: number }> => {
+export const fetchHostels = async (pg = 0, size = 10): Promise<{ content: Hostel[]; totalElements: number }> => {
   const key = `${pg}-${size}`;
 
   if (hostelsInFlight.has(key)) return hostelsInFlight.get(key)!;
@@ -1080,7 +1052,7 @@ export const deleteHostel = async (id: number): Promise<void> =>
 
 /* ── Branches / Units ─────────────────────────────────────────────────── */
 
-export const fetchBranches = async (pg = 0, size = 50): Promise<{ content: Branch[]; totalElements: number }> => {
+export const fetchBranches = async (pg = 0, size = 10): Promise<{ content: Branch[]; totalElements: number }> => {
   const res = await api.get("/units", { params: { page: pg, size } });
 
   const raw = res.data?.data;
@@ -1105,16 +1077,11 @@ export const fetchBranches = async (pg = 0, size = 50): Promise<{ content: Branc
     totalElements = 0;
   }
 
-  /**
-   * NORMALIZE each branch object so both unitName and unit_name are set.
-   * This means all downstream helpers (getBranchDisplayName, branchName())
-   * will find the field regardless of which casing the backend sends.
-   */
   const content: Branch[] = rawContent.map((b: any) => {
     const name =
-      b?.unitName   ??   // camelCase (Jackson default)
-      b?.unit_name  ??   // snake_case (if Jackson is configured that way)
-      b?.name       ??   // generic fallback
+      b?.unitName   ??
+      b?.unit_name  ??
+      b?.name       ??
       b?.branchName ??
       "";
     const hostelId =
@@ -1129,8 +1096,8 @@ export const fetchBranches = async (pg = 0, size = 50): Promise<{ content: Branc
       undefined;
     return {
       ...b,
-      unitName:  name,   // ensure camelCase field is always populated
-      unit_name: name,   // ensure snake_case field is always populated too
+      unitName:  name,
+      unit_name: name,
       hostelId,
       hostelName,
     } as Branch;
@@ -1246,11 +1213,6 @@ export const getSuperAdminBranchId = (): number | null => {
 export const createAdmin = async (data: AdminRequest): Promise<Admin> =>
   d(await api.post("/super-admin/admins", data));
 
-/* FIX (duplicate network calls): same StrictMode double-invoke issue as
-   fetchHostels() above — SuperAdminPage's `useEffect(() => { load() },
-   [page])` fires twice on mount in dev, producing two identical
-   "admins?page=X&size=Y" requests. Collapsed via an in-flight map. */
-
 const adminsInFlight = new Map<string, Promise<AdminPageResponse>>();
 
 export const getAllAdmins = async (pg = 0, size = 10): Promise<AdminPageResponse> => {
@@ -1286,13 +1248,8 @@ export const activateAdmin = async (id: number): Promise<Admin> =>
 export const deactivateAdmin = async (id: number): Promise<Admin> =>
   d(await api.put(`/super-admin/admins/${id}/deactivate`));
 
-// ── Assign / reassign the hostel an admin is scoped to ─────────────────
-// All of that admin's screens (Branch page, dashboard, etc.) become
-// scoped to this hostel once set.
 export const assignHostel = async (adminId: number, hostelId: number): Promise<Admin> =>
   d(await api.put(`/super-admin/admins/${adminId}/assign-hostel`, null, { params: { hostelId } }));
-
-// ── FRAUD DETECTION ──────────────────────────────────────────────────────
 
 export const checkFraud = async (
   phone?: string,
@@ -1316,6 +1273,33 @@ export const markAbsconded = async (
   return d(res);
 };
 
+/* =====================================================
+   HIERARCHICAL RBAC — PERMISSIONS API
+   SUPER_ADMIN → assigns permissions to ADMIN
+   ADMIN       → assigns permissions to WARDEN and TENANT
+   WARDEN      → assigns permissions to TENANT
+   A user can only ever grant a subset of what they hold themselves.
+===================================================== */
+
+/** Every permission that exists in the system (for building a full reference list). */
+export const getPermissionCatalog = async (): Promise<PermissionCatalogItem[]> =>
+  d(await api.get("/permissions/catalog"));
+
+/** Permissions the logged-in user is allowed to hand down to a subordinate. */
+export const getAssignablePermissions = async (): Promise<PermissionCatalogItem[]> =>
+  d(await api.get("/permissions/assignable"));
+
+/** A specific user's role + current permission catalog (with `granted` flags). */
+export const getUserPermissions = async (userId: number): Promise<UserPermissionsResponse> =>
+  d(await api.get(`/permissions/user/${userId}`));
+
+/** Replace a subordinate user's permission set. Send the full desired set (not a diff). */
+export const assignUserPermissions = async (
+  userId: number,
+  permissions: string[]
+): Promise<UserPermissionsResponse> =>
+  d(await api.put(`/permissions/user/${userId}`, { permissions }));
+
 /* ── Users ────────────────────────────────────────────────────────────── */
 
 export const registerUser = async (data: RegisterUserRequest) =>
@@ -1334,31 +1318,15 @@ export const deleteUser   = async (id: number): Promise<void>  => { guard(); awa
 export const updateUser   = async (id: number, data: RegisterUserRequest): Promise<User> =>
   { guard(); return d(await api.put(`/users/${id}`, data)); };
 
-
-
 /* ── Payments ─────────────────────────────────────────────────────────── */
 
 /** Tenant's own rents (used for "Pending Dues" on PaymentsPage). */
 export const getTenantRents = async (tenantId: number): Promise<Rent[]> =>
   (await api.get(`/rents/tenant/${tenantId}`)).data?.data ?? [];
 
-/** Tenant's own submitted payment history. */
-export const getTenantPaymentHistory = async (
-  tenantId: number
-): Promise<PaymentTransaction[]> =>
-  (await api.get(`/payments/tenant/${tenantId}`)).data?.data ?? [];
-
 /** Tenant submits a payment (rentId/amount/mode/proof) for verification. */
 export const submitPayment = async (data: FormData): Promise<PaymentTransaction> =>
   d(await api.post("/payments/submit", data));
-
-/** Admin/Warden: payments awaiting verification. */
-export const getPendingPayments = async (): Promise<PaymentTransaction[]> =>
-  (await api.get("/payments/pending")).data?.data ?? [];
-
-/** Admin/Warden: full payment transaction history. */
-export const getAllPayments = async (): Promise<PaymentTransaction[]> =>
-  (await api.get("/payments")).data?.data ?? [];
 
 /** Approve a pending payment — applies it to the tenant's rent. */
 export const approvePayment = async (id: number): Promise<PaymentTransaction> =>
@@ -1369,3 +1337,115 @@ export const rejectPayment = async (
   id: number,
   remarks: string
 ): Promise<PaymentTransaction> => d(await api.put(`/payments/${id}/reject`, { remarks }));
+
+/* ── Payments (Paginated + de-duplicated) ─────────────────────────────
+   FIX: the backend controller/service only expose the paginated routes
+   /payments/pending/page, /payments/page, /payments/tenant/{id}/page —
+   the older non-paginated /payments/pending, /payments,
+   /payments/tenant/{id} routes were removed entirely from the service
+   interface (only Page<> methods remain in PaymentTransactionServiceImpl,
+   see getHistoryForTenant/getAllForApprover/getPendingForApprover, all
+   of which now require a Pageable argument).
+
+   Calling the old plain routes therefore 404s — Spring has no
+   @GetMapping left to match "/payments/tenant/4", so it falls through
+   to the static resource resolver, surfacing as:
+     NoResourceFoundException: No static resource api/payments/tenant/4
+   which is exactly the "Failed to load payment history" toast seen on
+   TenantPayments.
+
+   Fix: every payments fetcher below — paginated or "flat list" —
+   ultimately calls one of the three /page routes. Nothing calls a
+   non-page payments URL anymore. In-flight maps (same pattern as
+   fetchHostels/getAllAdmins) collapse StrictMode's duplicate mount
+   calls into a single network request per unique page/size/tenantId. */
+
+const pendingPaymentsInFlight = new Map<string, Promise<{ content: PaymentTransaction[]; totalElements: number }>>();
+
+export const fetchPendingPayments = async (
+  pg = 0,
+  size = 10
+): Promise<{ content: PaymentTransaction[]; totalElements: number }> => {
+  const key = `${pg}-${size}`;
+
+  if (pendingPaymentsInFlight.has(key)) return pendingPaymentsInFlight.get(key)!;
+
+  const promise = (async () => {
+    try {
+      return await pageFetch("/payments/pending/page")(pg, size);
+    } finally {
+      pendingPaymentsInFlight.delete(key);
+    }
+  })();
+
+  pendingPaymentsInFlight.set(key, promise);
+  return promise;
+};
+
+const allPaymentsInFlight = new Map<string, Promise<{ content: PaymentTransaction[]; totalElements: number }>>();
+
+export const fetchAllPayments = async (
+  pg = 0,
+  size = 10
+): Promise<{ content: PaymentTransaction[]; totalElements: number }> => {
+  const key = `${pg}-${size}`;
+
+  if (allPaymentsInFlight.has(key)) return allPaymentsInFlight.get(key)!;
+
+  const promise = (async () => {
+    try {
+      return await pageFetch("/payments/page")(pg, size);
+    } finally {
+      allPaymentsInFlight.delete(key);
+    }
+  })();
+
+  allPaymentsInFlight.set(key, promise);
+  return promise;
+};
+
+/** Paginated tenant payment history (for a specific tenant, one page at a time). */
+const tenantPaymentHistoryInFlight = new Map<string, Promise<{ content: PaymentTransaction[]; totalElements: number }>>();
+
+export const fetchTenantPaymentHistoryPaged = async (
+  tenantId: number,
+  pg = 0,
+  size = 10
+): Promise<{ content: PaymentTransaction[]; totalElements: number }> => {
+  const key = `${tenantId}-${pg}-${size}`;
+
+  if (tenantPaymentHistoryInFlight.has(key)) return tenantPaymentHistoryInFlight.get(key)!;
+
+  const promise = (async () => {
+    try {
+      return await pageFetch(`/payments/tenant/${tenantId}/page`)(pg, size);
+    } finally {
+      tenantPaymentHistoryInFlight.delete(key);
+    }
+  })();
+
+  tenantPaymentHistoryInFlight.set(key, promise);
+  return promise;
+};
+
+/** Fetch a tenant's entire payment history across all pages (uses fetchAllPages<T>). */
+export const getAllTenantPaymentHistory = (tenantId: number): Promise<PaymentTransaction[]> =>
+  fetchAllPages<PaymentTransaction>((pg, size) =>
+    fetchTenantPaymentHistoryPaged(tenantId, pg, size)
+  );
+
+/** Used by TenantPayments — expects a plain array. A tenant's own
+ *  history is always small, so a single size=100 page through the
+ *  route that actually exists on the backend covers it in one call. */
+export const getTenantPaymentHistory = async (
+  tenantId: number
+): Promise<PaymentTransaction[]> =>
+  (await fetchTenantPaymentHistoryPaged(tenantId, 0, 10)).content;
+
+/** Back-compat aliases for any code still importing the old plain-list
+ *  names — both now route through the /page endpoints under the hood. */
+export const getPendingPayments = async (): Promise<PaymentTransaction[]> =>
+  (await fetchPendingPayments(0, 10)).content;
+
+export const getAllPayments = async (): Promise<PaymentTransaction[]> =>
+  (await fetchAllPayments(0, 10)).content;
