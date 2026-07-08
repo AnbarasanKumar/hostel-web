@@ -403,3 +403,11 @@ export const ID_PROOF_TYPES: IdProofType[] = [
 ];
 
 export const PAYMENT_MODES: PaymentMode[] = ["CASH", "UPI"];
+
+// ── Responsible contact (for "no permissions assigned" screen) ────────
+export interface ResponsibleContact {
+  name: string;
+  phone: string | null;
+  role: "SUPER_ADMIN" | "ADMIN" | "WARDEN";
+}
+// ─────────────────────────────────────────────────────────────────────

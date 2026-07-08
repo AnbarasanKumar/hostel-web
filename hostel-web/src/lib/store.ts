@@ -7,10 +7,18 @@ import {
   FoodTimetableRequest, Announcement, AnnouncementRequest, Admin,
   AdminPageResponse, AdminRequest, RegisterUserRequest,
   Hostel, HostelRequest, PaymentTransaction,
-  PermissionCatalogItem, UserPermissionsResponse,
+  PermissionCatalogItem, UserPermissionsResponse, ResponsibleContact,
 } from "./types";
 
 /* ── Shared helpers ───────────────────────────────────────────────────── */
+
+export const changePassword = async (
+  oldPassword: string,
+  newPassword: string
+): Promise<void> => {
+  await api.put("/users/me/change-password", { oldPassword, newPassword });
+};
+
 
 /** Unwrap paginated API response into a consistent shape. */
 const page = (res: any) => ({
@@ -26,6 +34,18 @@ const guard = () => {
   const role = getUserRole();
   if (!["SUPER_ADMIN", "ADMIN", "WARDEN", "TENANT"].includes(role))
     throw new Error("Access denied");
+};
+
+/* ── Responsible contact (who to ask for permissions) ─────────────────
+   Used by AppLayout's "no permissions assigned" screen. Fails silently
+   (returns null) so the UI falls back to the generic role-based text
+   if the lookup errors out for any reason. */
+export const getResponsibleContact = async (): Promise<import("./types").ResponsibleContact | null> => {
+  try {
+    return d(await api.get("/users/me/responsible-contact"));
+  } catch {
+    return null;
+  }
 };
 
 /** Fetch every page of a paginated endpoint and return all items. */

@@ -1,34 +1,22 @@
 import { Link, useLocation, Outlet, Navigate } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
 import { getUserRole, logout, hasPermission, hasAnyPermission, getUserPermissions } from "@/lib/auth";
-import { getMyProfile } from "@/lib/store";
+import { getMyProfile, getResponsibleContact } from "@/lib/store";
+import type { ResponsibleContact } from "@/lib/types";
 
 import {
   Building2, Users, Zap, LayoutDashboard, IndianRupee, LogOut,
   Menu, X, GitBranch, TableProperties, BedDouble, BookUser,
   Megaphone, MessageSquareWarning, UtensilsCrossed, FileBarChart2,
-  ShieldCheck, ChevronRight, ChevronDown, User, Building,CreditCard,
+  ShieldCheck, ChevronRight, ChevronDown, User, Building, CreditCard,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
 /* ================= NAV ITEMS ================= */
-// FIX (RBAC): every module below now carries the fine-grained `permission`
-// it maps to, matching the backend Permission catalog 1:1. Previously only
-// Flat/Food Timetable/Announcements were permission-gated, which is why an
-// ADMIN/WARDEN/TENANT with permissions: [] still saw every other menu item
-// (Dashboard, Branch, User-Register, Rooms & Beds, Tenants, EB Readings,
-// Rent, Complaints, Check-Out, Reports, Payments).
-// `anyOf` items pass if the user holds ANY one of the listed permissions
-// (checked via hasAnyPermission below) — used where a module maps to more
-// than one catalog entry (e.g. registering wardens OR tenants, or payments
-// which splits into MANAGE_PAYMENTS/VIEW_PAYMENTS).
 const navItems = [
   { to: "/hostels",        label: "Hostels",          icon: Building,            color: "text-teal-400",    allow: ["SUPER_ADMIN"], permission: "MANAGE_HOSTELS" },
   { to: "/super-admin",    label: "Admin Management", icon: ShieldCheck,          color: "text-violet-400", allow: ["SUPER_ADMIN"] },
-
-  // ── Added Permissions Page link here ─────────────────────────────────────
-
   { to: "/dashboard",      label: "Dashboard",        icon: LayoutDashboard,      color: "text-blue-400",   allow: ["ADMIN", "WARDEN", "TENANT"], permission: "VIEW_DASHBOARD" },
   { to: "/branch",         label: "Branch",           icon: GitBranch,            color: "text-indigo-400", allow: ["ADMIN"], permission: "MANAGE_BRANCHES" },
   { to: "/user-register",  label: "User-Register",    icon: Users,                color: "text-purple-400", allow: ["ADMIN" ,"WARDEN"], anyOf: ["MANAGE_WARDENS", "MANAGE_TENANTS"] },
@@ -54,23 +42,10 @@ const roleMeta: Record<string, { label: string; bg: string; text: string; ring: 
   TENANT:      { label: "Tenant",      bg: "bg-amber-50",   text: "text-amber-700",   ring: "ring-amber-200",   dot: "bg-amber-500" },
 };
 
-/* ── RBAC permission-assignment ownership ──
-   Defines who is responsible for assigning permissions to each role, so
-   the "no permissions assigned" message points the user at the correct
-   person instead of a hardcoded "Super Admin" for everyone.
-
-   SUPER_ADMIN never sees this message (their permissions are implicit/all).
-   ADMIN      -> assigned by SUPER_ADMIN
-   WARDEN     -> assigned by ADMIN
-   TENANT     -> assigned by ADMIN or WARDEN
-*/
 const permissionMessages: Record<string, string> = {
-  ADMIN:
-    "Please contact the Super Admin to have permissions assigned to your account before you can access any modules.",
-  WARDEN:
-    "Please contact the Admin to have permissions assigned to your account before you can access any modules.",
-  TENANT:
-    "Please contact the Admin or Warden to have permissions assigned to your account before you can access any modules.",
+  ADMIN:  "Please contact the Super Admin to have permissions assigned to your account before you can access any modules.",
+  WARDEN: "Please contact the Admin to have permissions assigned to your account before you can access any modules.",
+  TENANT: "Please contact the Admin or Warden to have permissions assigned to your account before you can access any modules.",
 };
 
 export default function AppLayout() {
@@ -81,9 +56,8 @@ export default function AppLayout() {
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
 
-  // Seeded from sessionStorage for instant paint; overwritten by the
-  // /users/me fetch below once it resolves (covers tenants whose
-  // branch only exists via their room/unit assignment).
+  const [contact, setContact] = useState<ResponsibleContact | null>(null);
+
   const [userName, setUserName] = useState<string>(
     sessionStorage.getItem("userName") ??
     sessionStorage.getItem("name") ??
@@ -96,10 +70,6 @@ export default function AppLayout() {
   if (!role) return <Navigate to="/" replace />;
 
   const meta = roleMeta[role?.toUpperCase() ?? ""] ?? { label: role, bg: "bg-gray-50", text: "text-gray-600", ring: "ring-gray-200", dot: "bg-gray-400" };
-
-  // FIX (RBAC): message now depends on who is responsible for assigning
-  // permissions to the logged-in role, instead of being hardcoded to
-  // "Super Admin" for every role.
   const permissionMessage = permissionMessages[role?.toUpperCase() ?? ""] ?? "";
 
   const initials = (userName || meta.label)
@@ -109,15 +79,6 @@ export default function AppLayout() {
     .slice(0, 2)
     .toUpperCase();
 
-  /* Load name/branch from the backend — single source of truth for every
-     role, including TENANT whose branch is resolved server-side through
-     their room/unit assignment (not via users.branch_id, which is only
-     ever set for ADMIN/WARDEN accounts).
-
-     NOTE: GET /users/me returns a FLAT shape:
-       { id, email, name, phone, role, branchId, unitName }
-     — there is NO nested `branch` object. Read `profile.unitName`
-     directly, not `profile.branch?.unitName`. */
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -125,9 +86,7 @@ export default function AppLayout() {
         const profile: any = await getMyProfile();
         if (cancelled) return;
 
-        if (profile.unitName) {
-          setBranchName(profile.unitName);
-        }
+        if (profile.unitName) setBranchName(profile.unitName);
         if (profile.name) {
           setUserName(profile.name);
           sessionStorage.setItem("userName", profile.name);
@@ -143,7 +102,6 @@ export default function AppLayout() {
     return () => { cancelled = true; };
   }, []);
 
-  /* Close profile dropdown on outside click */
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
@@ -156,27 +114,43 @@ export default function AppLayout() {
 
   const visibleItems = navItems.filter((item) => {
     if (!item.allow.includes(role?.toUpperCase() ?? "")) return false;
-    // Items with a `permission` key are additionally gated by whether the
-    // logged-in user was actually granted that permission (SUPER_ADMIN
-    // always passes — see hasPermission in lib/auth.ts). Items with an
-    // `anyOf` key pass if the user holds at least one of the listed
-    // permissions (e.g. "Payments" needs MANAGE_PAYMENTS OR VIEW_PAYMENTS).
-    // Items with neither key remain role-gated only (e.g. Admin
-    // Management / Permissions, which are themselves the delegation UI).
     if (item.permission && !hasPermission(item.permission)) return false;
     if (item.anyOf && !hasAnyPermission(item.anyOf)) return false;
     return true;
   });
 
-  // FIX (RBAC): when a non-SUPER_ADMIN account has been granted NO
-  // permissions at all, every module is hidden by the filter above,
-  // leaving a blank sidebar with no explanation. Surface the required
-  // "contact your administrator" message instead of a silent empty state.
-  const noPermissionsAssigned =
-    role !== "SUPER_ADMIN" && getUserPermissions().length === 0;
+  const noPermissionsAssigned = role !== "SUPER_ADMIN" && getUserPermissions().length === 0;
+
+  useEffect(() => {
+    let cancelled = false;
+    if (noPermissionsAssigned) {
+      getResponsibleContact().then((c) => {
+        if (!cancelled) setContact(c);
+      });
+    }
+    return () => { cancelled = true; };
+  }, [noPermissionsAssigned]);
 
   const activeItem = visibleItems.find((item) => item.to === pathname);
   const pageTitle = activeItem?.label ?? "Dashboard";
+
+  const renderContactMessage = (textClass: string, linkClass: string) => {
+    if (!contact) return permissionMessage;
+    return (
+      <>
+        Please contact <span className={cn("font-semibold", textClass)}>{contact.name}</span>
+        {contact.phone && (
+          <>
+            {" · "}
+            <a href={`tel:${contact.phone}`} className={cn("underline", linkClass)}>
+              {contact.phone}
+            </a>
+          </>
+        )}
+        {" to have permissions assigned to your account before you can access any modules."}
+      </>
+    );
+  };
 
   return (
     <div className="flex h-screen overflow-hidden bg-[#f5f6f8]">
@@ -197,7 +171,6 @@ export default function AppLayout() {
           mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
         )}
       >
-
         {/* ── LOGO ── */}
         <div className="px-5 pt-6 pb-5 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -221,25 +194,12 @@ export default function AppLayout() {
 
         {/* ── NAVIGATION ── */}
         <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto scrollbar-hide">
-
           <p className="px-3 mb-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/25">
             Navigation
           </p>
 
-          {noPermissionsAssigned && (
-            <div className="mx-1 mb-3 rounded-lg bg-amber-500/10 border border-amber-500/20 px-3 py-2.5">
-              <p className="text-[11px] font-medium text-amber-300 leading-snug">
-                No permissions have been assigned.
-              </p>
-              <p className="text-[10px] text-amber-300/70 mt-1 leading-snug">
-                {permissionMessage}
-              </p>
-            </div>
-          )}
-
           {visibleItems.map((item) => {
             const active = pathname === item.to;
-
             return (
               <Link
                 key={item.to}
@@ -252,7 +212,6 @@ export default function AppLayout() {
                     : "text-white/45 hover:text-white/80 hover:bg-white/[0.04]"
                 )}
               >
-                {/* Active indicator stripe */}
                 <span className={cn(
                   "absolute left-0 h-5 w-[3px] rounded-r-full bg-blue-400 transition-opacity duration-150",
                   active ? "opacity-100" : "opacity-0"
@@ -276,8 +235,7 @@ export default function AppLayout() {
 
       {/* ================= MAIN CONTENT ================= */}
       <main className="flex-1 overflow-auto flex flex-col">
-
-        {/* ================= TOP HEADER (desktop + mobile) ================= */}
+        {/* ================= TOP HEADER ================= */}
         <header className="sticky top-0 z-30 flex items-center justify-between border-b border-gray-200/80 bg-white/90 backdrop-blur-md px-4 md:px-8 py-3.5">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -324,7 +282,6 @@ export default function AppLayout() {
 
             {profileOpen && (
               <div className="absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-100 overflow-hidden animate-in fade-in slide-in-from-top-1 duration-150">
-                {/* User info */}
                 <div className="px-4 py-4 bg-gradient-to-br from-gray-50 to-white border-b border-gray-100">
                   <div className="flex items-center gap-3">
                     <div className="h-10 w-10 rounded-full flex items-center justify-center text-xs font-semibold text-white bg-gradient-to-br from-blue-500 via-indigo-500 to-violet-600 shadow-sm shrink-0">
@@ -344,7 +301,6 @@ export default function AppLayout() {
                   </span>
                 </div>
 
-                {/* Menu items */}
                 <div className="py-1.5">
                   <Link
                     to="/profile"
@@ -379,14 +335,13 @@ export default function AppLayout() {
                 No permissions have been assigned
               </h2>
               <p className="text-sm text-amber-700/80 mt-1 max-w-sm">
-                {permissionMessage}
+                {renderContactMessage("text-amber-900", "text-amber-800 hover:text-amber-900")}
               </p>
             </div>
           ) : (
             <Outlet />
           )}
         </div>
-
       </main>
     </div>
   );

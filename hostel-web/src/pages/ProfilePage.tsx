@@ -1,7 +1,7 @@
 // src/pages/ProfilePage.tsx
 import { useState, useEffect } from "react";
 import { getUserRole, logout } from "@/lib/auth";
-import { getMyProfile } from "@/lib/store";
+import { getMyProfile, updateMyProfile, changePassword } from "@/lib/store";
 import {
   User, Mail, Phone, Building2, Shield, Key, LogOut,
   Edit3, Save, X, Eye, EyeOff, CheckCircle2, AlertCircle, ChevronDown, ChevronUp,
@@ -37,6 +37,7 @@ export default function ProfilePage() {
   const [editing,    setEditing]    = useState(false);
   const [editName,   setEditName]   = useState("");
   const [editPhone,  setEditPhone]  = useState("");
+  const [saving,     setSaving]     = useState(false);
   const [saveMsg,    setSaveMsg]    = useState<"" | "success" | "error">("");
 
   /* ── Change-password form ── */
@@ -47,7 +48,9 @@ export default function ProfilePage() {
   const [showOld,    setShowOld]    = useState(false);
   const [showNew,    setShowNew]    = useState(false);
   const [showConf,   setShowConf]   = useState(false);
-  const [pwdMsg,     setPwdMsg]     = useState<"" | "success" | "mismatch" | "short" | "empty">("");
+  const [pwdSaving,  setPwdSaving]  = useState(false);
+  const [pwdMsg,     setPwdMsg]     = useState<"" | "success" | "mismatch" | "short" | "empty" | "error">("");
+  const [pwdErrorText, setPwdErrorText] = useState("");
 
   /* Load full profile from backend — single source of truth, works for
      every role including TENANT (whose branch is resolved server-side
@@ -88,34 +91,55 @@ export default function ProfilePage() {
     .slice(0, 2)
     .toUpperCase();
 
-  /* ── Save profile ── */
-  function handleSave() {
-    if (!editName.trim()) return;
+  /* ── Save profile — persists via PUT /users/me (userRepository.save
+     on the backend), so it survives refresh / a new session, not just
+     sessionStorage. ── */
+  async function handleSave() {
+    if (!editName.trim() || saving) return;
+    setSaving(true);
     try {
-      sessionStorage.setItem("userName", editName.trim());
-      sessionStorage.setItem("phone",    editPhone.trim());
-      setName(editName.trim());
-      setPhone(editPhone.trim());
+      const updated = await updateMyProfile({
+        name: editName.trim(),
+        phone: editPhone.trim(),
+      });
+      setName(updated.name ?? editName.trim());
+      setPhone(updated.phone ?? editPhone.trim());
       setEditing(false);
       setSaveMsg("success");
       setTimeout(() => setSaveMsg(""), 3000);
-      // TODO: also persist via updateMyProfile({ name: editName, phone: editPhone })
-      // so it survives a refresh / new session, not just sessionStorage.
-    } catch {
+    } catch (err) {
+      console.error("Failed to update profile", err);
       setSaveMsg("error");
       setTimeout(() => setSaveMsg(""), 3000);
+    } finally {
+      setSaving(false);
     }
   }
 
-  /* ── Change password ── */
-  function handleChangePassword() {
+  /* ── Change password — verified + persisted server-side via
+     PUT /users/me/change-password (old password checked against the
+     stored hash, new one re-encoded and saved through userRepository). ── */
+  async function handleChangePassword() {
+    if (pwdSaving) return;
     if (!oldPwd || !newPwd || !confirmPwd) { setPwdMsg("empty");    return; }
     if (newPwd.length < 6)                 { setPwdMsg("short");    return; }
     if (newPwd !== confirmPwd)             { setPwdMsg("mismatch"); return; }
-    // TODO: call API  e.g. api.post("/auth/change-password", { oldPwd, newPwd })
-    setPwdMsg("success");
-    setOldPwd(""); setNewPwd(""); setConfirmPwd("");
-    setTimeout(() => { setPwdMsg(""); setShowPwd(false); }, 3000);
+
+    setPwdSaving(true);
+    try {
+      await changePassword(oldPwd, newPwd);
+      setPwdMsg("success");
+      setOldPwd(""); setNewPwd(""); setConfirmPwd("");
+      setTimeout(() => { setPwdMsg(""); setShowPwd(false); }, 3000);
+    } catch (err: any) {
+      console.error("Failed to change password", err);
+      setPwdErrorText(
+        err?.response?.data?.message || "Current password is incorrect or update failed"
+      );
+      setPwdMsg("error");
+    } finally {
+      setPwdSaving(false);
+    }
   }
 
   /* ── Computed display values ── */
@@ -189,14 +213,15 @@ export default function ProfilePage() {
               <div className="flex gap-2">
                 <button
                   onClick={handleSave}
-                  disabled={!editName.trim()}
+                  disabled={!editName.trim() || saving}
                   className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
-                  <Save className="h-3.5 w-3.5" /> Save changes
+                  <Save className="h-3.5 w-3.5" /> {saving ? "Saving…" : "Save changes"}
                 </button>
                 <button
                   onClick={() => { setEditing(false); setEditName(name); setEditPhone(phone); }}
-                  className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gray-100 text-gray-600 text-sm font-semibold hover:bg-gray-200 transition-colors"
+                  disabled={saving}
+                  className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gray-100 text-gray-600 text-sm font-semibold hover:bg-gray-200 transition-colors disabled:opacity-40"
                 >
                   <X className="h-3.5 w-3.5" /> Cancel
                 </button>
@@ -263,7 +288,12 @@ export default function ProfilePage() {
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
         {/* Toggle header */}
         <button
-          onClick={() => { setShowPwd((v) => !v); setPwdMsg(""); setOldPwd(""); setNewPwd(""); setConfirmPwd(""); }}
+          onClick={() => {
+            setShowPwd((v) => !v);
+            setPwdMsg("");
+            setPwdErrorText("");
+            setOldPwd(""); setNewPwd(""); setConfirmPwd("");
+          }}
           className="w-full flex items-center justify-between px-6 py-4 hover:bg-gray-50 transition-colors group"
         >
           <span className="flex items-center gap-2 text-sm font-semibold text-gray-700">
@@ -322,15 +352,19 @@ export default function ProfilePage() {
             {pwdMsg === "short" && (
               <FeedbackMsg type="error" message="Password must be at least 6 characters" />
             )}
+            {pwdMsg === "error" && (
+              <FeedbackMsg type="error" message={pwdErrorText || "Failed to change password"} />
+            )}
             {pwdMsg === "success" && (
               <FeedbackMsg type="success" message="Password changed successfully" />
             )}
 
             <button
               onClick={handleChangePassword}
-              className="w-full py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 active:scale-[.99] transition-all"
+              disabled={pwdSaving}
+              className="w-full py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 active:scale-[.99] transition-all disabled:opacity-50"
             >
-              Update Password
+              {pwdSaving ? "Updating…" : "Update Password"}
             </button>
           </div>
         )}
