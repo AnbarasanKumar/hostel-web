@@ -54,6 +54,25 @@ const roleMeta: Record<string, { label: string; bg: string; text: string; ring: 
   TENANT:      { label: "Tenant",      bg: "bg-amber-50",   text: "text-amber-700",   ring: "ring-amber-200",   dot: "bg-amber-500" },
 };
 
+/* ── RBAC permission-assignment ownership ──
+   Defines who is responsible for assigning permissions to each role, so
+   the "no permissions assigned" message points the user at the correct
+   person instead of a hardcoded "Super Admin" for everyone.
+
+   SUPER_ADMIN never sees this message (their permissions are implicit/all).
+   ADMIN      -> assigned by SUPER_ADMIN
+   WARDEN     -> assigned by ADMIN
+   TENANT     -> assigned by ADMIN or WARDEN
+*/
+const permissionMessages: Record<string, string> = {
+  ADMIN:
+    "Please contact the Super Admin to have permissions assigned to your account before you can access any modules.",
+  WARDEN:
+    "Please contact the Admin to have permissions assigned to your account before you can access any modules.",
+  TENANT:
+    "Please contact the Admin or Warden to have permissions assigned to your account before you can access any modules.",
+};
+
 export default function AppLayout() {
   const role = getUserRole();
   const { pathname } = useLocation();
@@ -77,6 +96,11 @@ export default function AppLayout() {
   if (!role) return <Navigate to="/" replace />;
 
   const meta = roleMeta[role?.toUpperCase() ?? ""] ?? { label: role, bg: "bg-gray-50", text: "text-gray-600", ring: "ring-gray-200", dot: "bg-gray-400" };
+
+  // FIX (RBAC): message now depends on who is responsible for assigning
+  // permissions to the logged-in role, instead of being hardcoded to
+  // "Super Admin" for every role.
+  const permissionMessage = permissionMessages[role?.toUpperCase() ?? ""] ?? "";
 
   const initials = (userName || meta.label)
     .split(" ")
@@ -208,7 +232,7 @@ export default function AppLayout() {
                 No permissions have been assigned.
               </p>
               <p className="text-[10px] text-amber-300/70 mt-1 leading-snug">
-                Please contact your Administrator.
+                {permissionMessage}
               </p>
             </div>
           )}
@@ -355,8 +379,7 @@ export default function AppLayout() {
                 No permissions have been assigned
               </h2>
               <p className="text-sm text-amber-700/80 mt-1 max-w-sm">
-                Please contact the Super Admin to have permissions assigned to your account
-                before you can access any modules.
+                {permissionMessage}
               </p>
             </div>
           ) : (
