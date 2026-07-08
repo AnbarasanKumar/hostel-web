@@ -1,6 +1,6 @@
 import { Link, useLocation, Outlet, Navigate } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
-import { getUserRole, logout, hasPermission } from "@/lib/auth";
+import { getUserRole, logout, hasPermission, hasAnyPermission, getUserPermissions } from "@/lib/auth";
 import { getMyProfile } from "@/lib/store";
 
 import {
@@ -13,27 +13,37 @@ import {
 import { cn } from "@/lib/utils";
 
 /* ================= NAV ITEMS ================= */
+// FIX (RBAC): every module below now carries the fine-grained `permission`
+// it maps to, matching the backend Permission catalog 1:1. Previously only
+// Flat/Food Timetable/Announcements were permission-gated, which is why an
+// ADMIN/WARDEN/TENANT with permissions: [] still saw every other menu item
+// (Dashboard, Branch, User-Register, Rooms & Beds, Tenants, EB Readings,
+// Rent, Complaints, Check-Out, Reports, Payments).
+// `anyOf` items pass if the user holds ANY one of the listed permissions
+// (checked via hasAnyPermission below) — used where a module maps to more
+// than one catalog entry (e.g. registering wardens OR tenants, or payments
+// which splits into MANAGE_PAYMENTS/VIEW_PAYMENTS).
 const navItems = [
-  { to: "/hostels",        label: "Hostels",          icon: Building,            color: "text-teal-400",    allow: ["SUPER_ADMIN"] },
+  { to: "/hostels",        label: "Hostels",          icon: Building,            color: "text-teal-400",    allow: ["SUPER_ADMIN"], permission: "MANAGE_HOSTELS" },
   { to: "/super-admin",    label: "Admin Management", icon: ShieldCheck,          color: "text-violet-400", allow: ["SUPER_ADMIN"] },
-  
+
   // ── Added Permissions Page link here ─────────────────────────────────────
-  
-  { to: "/dashboard",      label: "Dashboard",        icon: LayoutDashboard,      color: "text-blue-400",   allow: ["ADMIN", "WARDEN", "TENANT"] },
-  { to: "/branch",         label: "Branch",           icon: GitBranch,            color: "text-indigo-400", allow: ["ADMIN"] },
-  { to: "/user-register",  label: "User-Register",    icon: Users,                color: "text-purple-400", allow: ["ADMIN" ,"WARDEN"] },
+
+  { to: "/dashboard",      label: "Dashboard",        icon: LayoutDashboard,      color: "text-blue-400",   allow: ["ADMIN", "WARDEN", "TENANT"], permission: "VIEW_DASHBOARD" },
+  { to: "/branch",         label: "Branch",           icon: GitBranch,            color: "text-indigo-400", allow: ["ADMIN"], permission: "MANAGE_BRANCHES" },
+  { to: "/user-register",  label: "User-Register",    icon: Users,                color: "text-purple-400", allow: ["ADMIN" ,"WARDEN"], anyOf: ["MANAGE_WARDENS", "MANAGE_TENANTS"] },
   { to: "/permissions",    label: "Permissions",      icon: ShieldCheck,          color: "text-indigo-400", allow: ["SUPER_ADMIN", "ADMIN", "WARDEN"] },
   { to: "/flat",           label: "Flat",             icon: TableProperties,      color: "text-red-400",    allow: ["ADMIN", "WARDEN"] , permission: "MANAGE_FLAT" },
-  { to: "/rooms",          label: "Rooms & Beds",     icon: BedDouble,            color: "text-orange-400", allow: ["ADMIN", "WARDEN"] },
-  { to: "/tenants",        label: "Tenants",          icon: BookUser,             color: "text-pink-400",   allow: ["ADMIN", "WARDEN"] },
-  { to: "/eb-readings",    label: "EB Readings",      icon: Zap,                  color: "text-yellow-400", allow: ["ADMIN", "WARDEN"] },
-  { to: "/rent",           label: "Rent",             icon: IndianRupee,          color: "text-green-400",  allow: ["ADMIN", "WARDEN"] },
-  { to: "/complaints",     label: "Complaints",       icon: MessageSquareWarning, color: "text-red-400",    allow: ["ADMIN", "TENANT", "WARDEN"] },
+  { to: "/rooms",          label: "Rooms & Beds",     icon: BedDouble,            color: "text-orange-400", allow: ["ADMIN", "WARDEN"], permission: "MANAGE_ROOMS" },
+  { to: "/tenants",        label: "Tenants",          icon: BookUser,             color: "text-pink-400",   allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
+  { to: "/eb-readings",    label: "EB Readings",      icon: Zap,                  color: "text-yellow-400", allow: ["ADMIN", "WARDEN"], permission: "MANAGE_EB_READINGS" },
+  { to: "/rent",           label: "Rent",             icon: IndianRupee,          color: "text-green-400",  allow: ["ADMIN", "WARDEN"], permission: "MANAGE_RENTS" },
+  { to: "/complaints",     label: "Complaints",       icon: MessageSquareWarning, color: "text-red-400",    allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_COMPLAINTS" },
   { to: "/food-timetable", label: "Food Timetable",   icon: UtensilsCrossed,      color: "text-orange-400", allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_FOOD_TIMETABLE" },
   { to: "/announcements",  label: "Announcements",    icon: Megaphone,            color: "text-cyan-400",   allow: ["ADMIN", "WARDEN", "TENANT"], permission: "MANAGE_ANNOUNCEMENTS" },
-  { to: "/checkout",       label: "Check-Out",        icon: LogOut,               color: "text-gray-400",   allow: ["ADMIN", "WARDEN"] },
-  { to: "/reports",        label: "Reports",          icon: FileBarChart2,        color: "text-cyan-400",   allow: ["ADMIN"] },
-  { to: "/payments",       label: "Payments",         icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"] },
+  { to: "/checkout",       label: "Check-Out",        icon: LogOut,               color: "text-gray-400",   allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
+  { to: "/reports",        label: "Reports",          icon: FileBarChart2,        color: "text-cyan-400",   allow: ["ADMIN"], permission: "VIEW_REPORTS" },
+  { to: "/payments",       label: "Payments",         icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
 ];
 
 /* ── Role badge config ── */
@@ -124,11 +134,22 @@ export default function AppLayout() {
     if (!item.allow.includes(role?.toUpperCase() ?? "")) return false;
     // Items with a `permission` key are additionally gated by whether the
     // logged-in user was actually granted that permission (SUPER_ADMIN
-    // always passes — see hasPermission in lib/auth.ts). Items without a
-    // `permission` key remain role-gated only, unchanged from before.
+    // always passes — see hasPermission in lib/auth.ts). Items with an
+    // `anyOf` key pass if the user holds at least one of the listed
+    // permissions (e.g. "Payments" needs MANAGE_PAYMENTS OR VIEW_PAYMENTS).
+    // Items with neither key remain role-gated only (e.g. Admin
+    // Management / Permissions, which are themselves the delegation UI).
     if (item.permission && !hasPermission(item.permission)) return false;
+    if (item.anyOf && !hasAnyPermission(item.anyOf)) return false;
     return true;
   });
+
+  // FIX (RBAC): when a non-SUPER_ADMIN account has been granted NO
+  // permissions at all, every module is hidden by the filter above,
+  // leaving a blank sidebar with no explanation. Surface the required
+  // "contact your administrator" message instead of a silent empty state.
+  const noPermissionsAssigned =
+    role !== "SUPER_ADMIN" && getUserPermissions().length === 0;
 
   const activeItem = visibleItems.find((item) => item.to === pathname);
   const pageTitle = activeItem?.label ?? "Dashboard";
@@ -180,6 +201,17 @@ export default function AppLayout() {
           <p className="px-3 mb-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/25">
             Navigation
           </p>
+
+          {noPermissionsAssigned && (
+            <div className="mx-1 mb-3 rounded-lg bg-amber-500/10 border border-amber-500/20 px-3 py-2.5">
+              <p className="text-[11px] font-medium text-amber-300 leading-snug">
+                No permissions have been assigned.
+              </p>
+              <p className="text-[10px] text-amber-300/70 mt-1 leading-snug">
+                Please contact your Administrator.
+              </p>
+            </div>
+          )}
 
           {visibleItems.map((item) => {
             const active = pathname === item.to;
@@ -316,7 +348,20 @@ export default function AppLayout() {
 
         {/* Page Content */}
         <div className="max-w-6xl mx-auto px-4 md:px-8 py-6 md:py-8 w-full">
-          <Outlet />
+          {noPermissionsAssigned ? (
+            <div className="flex flex-col items-center justify-center text-center py-20 px-6 rounded-2xl border border-amber-200 bg-amber-50">
+              <ShieldCheck className="h-10 w-10 text-amber-500 mb-3" />
+              <h2 className="text-lg font-semibold text-amber-800">
+                No permissions have been assigned
+              </h2>
+              <p className="text-sm text-amber-700/80 mt-1 max-w-sm">
+                Please contact the Super Admin to have permissions assigned to your account
+                before you can access any modules.
+              </p>
+            </div>
+          ) : (
+            <Outlet />
+          )}
         </div>
 
       </main>

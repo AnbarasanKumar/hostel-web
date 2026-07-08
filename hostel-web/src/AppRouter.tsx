@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate } from "react-router-dom";
 
 import AppLayout from "@/components/AppLayout";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import PermissionRoute from "@/components/PermissionRoute";
 
 import Login           from "@/pages/Login";
 import SuperAdminPage  from "@/pages/SuperAdminPage";
@@ -48,7 +49,7 @@ export const router = createBrowserRouter([
       {
         path: "/hostels",
         element: (
-          <ProtectedRoute allow={["SUPER_ADMIN"]}>
+          <ProtectedRoute allow={["SUPER_ADMIN"]} permission="MANAGE_HOSTELS">
             <HostelPage />
           </ProtectedRoute>
         ),
@@ -78,7 +79,7 @@ export const router = createBrowserRouter([
       {
         path: "/dashboard",
         element: (
-          <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
+          <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]} permission="VIEW_DASHBOARD">
             <Dashboard />
           </ProtectedRoute>
         ),
@@ -88,7 +89,7 @@ export const router = createBrowserRouter([
       {
         path: "/branch",
         element: (
-          <ProtectedRoute allow={["ADMIN"]}>
+          <ProtectedRoute allow={["ADMIN"]} permission="MANAGE_BRANCHES">
             <BranchPage />
           </ProtectedRoute>
         ),
@@ -97,14 +98,18 @@ export const router = createBrowserRouter([
         path: "/user-register",
         element: (
           <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
-            <UserRegisterPage />
+            {/* Registering users covers both wardens (ADMIN) and tenants
+                (ADMIN/WARDEN) — either underlying permission unlocks the page. */}
+            <PermissionRoute require={["MANAGE_WARDENS", "MANAGE_TENANTS"]}>
+              <UserRegisterPage />
+            </PermissionRoute>
           </ProtectedRoute>
         ),
       },
       {
         path: "/reports",
         element: (
-          <ProtectedRoute allow={["ADMIN"]}>
+          <ProtectedRoute allow={["ADMIN"]} permission="VIEW_REPORTS">
             <ReportsPage />
           </ProtectedRoute>
         ),
@@ -122,7 +127,7 @@ export const router = createBrowserRouter([
       {
         path: "/rooms",
         element: (
-          <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
+          <ProtectedRoute allow={["ADMIN", "WARDEN"]} permission="MANAGE_ROOMS">
             <RoomsPage />
           </ProtectedRoute>
         ),
@@ -130,7 +135,7 @@ export const router = createBrowserRouter([
       {
         path: "/tenants",
         element: (
-          <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
+          <ProtectedRoute allow={["ADMIN", "WARDEN"]} permission="MANAGE_TENANTS">
             <TenantsPage />
           </ProtectedRoute>
         ),
@@ -138,7 +143,7 @@ export const router = createBrowserRouter([
       {
         path: "/eb-readings",
         element: (
-          <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
+          <ProtectedRoute allow={["ADMIN", "WARDEN"]} permission="MANAGE_EB_READINGS">
             <EBReadingsPage />
           </ProtectedRoute>
         ),
@@ -146,7 +151,7 @@ export const router = createBrowserRouter([
       {
         path: "/rent",
         element: (
-          <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
+          <ProtectedRoute allow={["ADMIN", "WARDEN"]} permission="MANAGE_RENTS">
             <RentPage />
           </ProtectedRoute>
         ),
@@ -163,7 +168,7 @@ export const router = createBrowserRouter([
       {
         path: "/checkout",
         element: (
-          <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
+          <ProtectedRoute allow={["ADMIN", "WARDEN"]} permission="MANAGE_TENANTS">
             <CheckoutPage />
           </ProtectedRoute>
         ),
@@ -180,19 +185,21 @@ export const router = createBrowserRouter([
       },
 
       // ── ADMIN + WARDEN + TENANT ────────────────────────────────────────
-      {      
+      {
         path: "/payments",
         element: (
-         <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
-            <PaymentsPage />
+          <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
+            <PermissionRoute require={["MANAGE_PAYMENTS", "VIEW_PAYMENTS"]}>
+              <PaymentsPage />
+            </PermissionRoute>
           </ProtectedRoute>
-         ),
-       },
+        ),
+      },
       // ── ADMIN + WARDEN + TENANT ────────────────────────────────────────
       {
         path: "/complaints",
         element: (
-          <ProtectedRoute allow={["ADMIN", "TENANT", "WARDEN"]}>
+          <ProtectedRoute allow={["ADMIN", "TENANT", "WARDEN"]} permission="MANAGE_COMPLAINTS">
             <ComplaintsPage />
           </ProtectedRoute>
         ),

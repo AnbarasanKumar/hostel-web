@@ -99,7 +99,7 @@ export interface Admin {
 
 // ── Hierarchical RBAC (permission catalog / assignment) ────────────────
 export type PermissionName =
-  | "MANAGE_HOSTELS" | "MANAGE_BRANCHES" | "MANAGE_ROOMS"
+  | "MANAGE_HOSTELS" | "MANAGE_BRANCHES" | "MANAGE_ROOMS" | "MANAGE_FLAT"
   | "MANAGE_WARDENS" | "MANAGE_TENANTS"
   | "MANAGE_PAYMENTS" | "VIEW_PAYMENTS" | "MANAGE_RENTS"
   | "MANAGE_ANNOUNCEMENTS" | "MANAGE_FOOD_TIMETABLE" | "MANAGE_EB_READINGS" | "MANAGE_COMPLAINTS"
