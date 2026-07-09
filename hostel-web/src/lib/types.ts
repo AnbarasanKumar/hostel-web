@@ -16,6 +16,7 @@ export interface PaymentTransaction {
   rentYear: number;
   tenantId: number;
   tenantName: string;
+  tenantPhone?: string;
   roomNumber?: string;
   branchName?: string;
   amount: number;
@@ -170,6 +171,28 @@ export interface AnnouncementRequest {
   content: string;
   createdBy: string;
   branchId?: number | null; 
+}
+
+export interface RuleRegulation {
+  id: number;
+  title: string;
+  description: string;
+  category?: string | null;
+  published: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt?: string | null;
+  branchId?: number | null;
+  branchName?: string | null;
+}
+
+export interface RuleRegulationRequest {
+  title: string;
+  description: string;
+  category?: string | null;
+  published?: boolean;
+  createdBy: string;
+  branchId?: number | null;
 }
 
 export interface WhatsAppShare {

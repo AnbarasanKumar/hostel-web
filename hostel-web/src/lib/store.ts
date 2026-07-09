@@ -8,6 +8,7 @@ import {
   AdminPageResponse, AdminRequest, RegisterUserRequest,
   Hostel, HostelRequest, PaymentTransaction,
   PermissionCatalogItem, UserPermissionsResponse, ResponsibleContact,
+  RuleRegulation, RuleRegulationRequest,
 } from "./types";
 
 /* ── Shared helpers ───────────────────────────────────────────────────── */
@@ -34,6 +35,14 @@ const guard = () => {
   const role = getUserRole();
   if (!["SUPER_ADMIN", "ADMIN", "WARDEN", "TENANT"].includes(role))
     throw new Error("Access denied");
+};
+
+/** Throw if the current user isn't ADMIN/SUPER_ADMIN — used by ADMIN-only writes
+    such as Rules & Regulations create/edit/delete. Backend re-checks this too. */
+const adminGuard = () => {
+  const role = getUserRole();
+  if (!["SUPER_ADMIN", "ADMIN"].includes(role))
+    throw new Error("Only Admin users can perform this action");
 };
 
 /* ── Responsible contact (who to ask for permissions) ─────────────────
@@ -531,6 +540,22 @@ export const createAnnouncement    = async (data: AnnouncementRequest): Promise<
 export const updateAnnouncement    = async (id: number, data: AnnouncementRequest): Promise<Announcement> => { guard(); return d(await api.put(`/announcements/${id}`, data)); };
 export const deleteAnnouncement    = async (id: number): Promise<void> => { guard(); await api.delete(`/announcements/${id}`); };
 export const shareAnnouncementWhatsApp = async (id: number) => d(await api.post(`/announcements/${id}/share-whatsapp`));
+
+/* ── Rules & Regulations ─────────────────────────────────────────────────
+   View is open to ADMIN, WARDEN and TENANT (server filters WARDEN/TENANT
+   down to published rules only). Create/Edit/Delete are ADMIN-only —
+   guarded server-side via @PreAuthorize; guard() below just avoids a
+   pointless round-trip for roles that can never succeed. */
+export const fetchRulesRegulations = async (
+  pg = 0,
+  size = 10
+): Promise<{ content: RuleRegulation[]; totalElements: number }> =>
+  page(await api.get("/rules-regulations", { params: { page: pg, size } }));
+export const getRulesRegulations = fetchRulesRegulations;
+export const getRuleRegulationById  = async (id: number): Promise<RuleRegulation> => d(await api.get(`/rules-regulations/${id}`));
+export const createRuleRegulation   = async (data: RuleRegulationRequest): Promise<RuleRegulation> => { adminGuard(); return d(await api.post("/rules-regulations", data)); };
+export const updateRuleRegulation   = async (id: number, data: RuleRegulationRequest): Promise<RuleRegulation> => { adminGuard(); return d(await api.put(`/rules-regulations/${id}`, data)); };
+export const deleteRuleRegulation   = async (id: number): Promise<void> => { adminGuard(); await api.delete(`/rules-regulations/${id}`); };
 
 /* =====================================================
    SUPER ADMIN API

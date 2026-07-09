@@ -23,9 +23,9 @@ import ComplaintsPage  from "@/pages/ComplaintPage";
 import FlatPage        from "@/pages/FlatPage";
 import FoodTimetablePage from "@/pages/FoodTimetablePage";
 import AnnouncementPage from "@/pages/AnnouncementPage";
+import RuleRegulationPage from "@/pages/RuleRegulationPage";
 import ProfilePage      from "@/pages/ProfilePage";
 import PaymentsPage     from "@/pages/PaymentsPage";
-// 1. Import the Permission Management Page
 import PermissionManagementPage from "@/pages/PermissionManagementPage";
 
 export const router = createBrowserRouter([
@@ -161,6 +161,21 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]} permission="MANAGE_ANNOUNCEMENTS">
             <AnnouncementPage />
+          </ProtectedRoute>
+        ),
+      },
+
+      // ── RULES & REGULATIONS — ADMIN full CRUD, WARDEN/TENANT view-only ──
+      // No `permission` prop on purpose: per the RBAC spec, Warden and
+      // Tenant must always be able to view rules, regardless of whether an
+      // Admin has assigned them any fine-grained PERM_x permission. The
+      // page itself hides Create/Edit/Delete controls for non-Admins, and
+      // the backend (@PreAuthorize) is the authoritative enforcement point.
+      {
+        path: "/rules-regulations",
+        element: (
+          <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
+            <RuleRegulationPage />
           </ProtectedRoute>
         ),
       },

@@ -100,7 +100,7 @@ const downloadReceiptPdf = (p: PaymentTransaction) => {
   const period = `${MONTHS[p.rentMonth - 1]} ${p.rentYear}`;
 
   const pageWidth = 420;
-  const pageHeight = 620;
+  const pageHeight = 660; // bumped from 620 to fit the two new rows
   const marginX = 24;
   const doc = new jsPDF({ unit: "pt", format: [pageWidth, pageHeight] });
 
@@ -173,6 +173,7 @@ const downloadReceiptPdf = (p: PaymentTransaction) => {
   };
 
   row("Tenant Name", p.tenantName ?? "—");
+  row("Phone Number", p.tenantPhone ?? "—");
   row("Room / Branch", `${p.roomNumber ?? "—"}${p.branchName ? " · " + p.branchName : ""}`);
   row("Billing Period", period);
   row("Payment Mode", p.paymentMode ?? "—");
@@ -242,6 +243,14 @@ const ReceiptPreviewDialog = ({
             </div>
 
             <dl className="space-y-2.5 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">Tenant Name</dt>
+                <dd className="font-medium text-right">{payment.tenantName ?? "—"}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">Phone Number</dt>
+                <dd className="font-medium text-right">{payment.tenantPhone ?? "—"}</dd>
+              </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-muted-foreground">Room / Branch</dt>
                 <dd className="font-medium text-right">{payment.roomNumber ?? "—"}{payment.branchName ? ` · ${payment.branchName}` : ""}</dd>
