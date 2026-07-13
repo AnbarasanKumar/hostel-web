@@ -17,17 +17,18 @@ import NotificationBell from "@/components/NotificationBell";
 
 /* ================= NAV ITEMS ================= */
 const navItems = [
+  
   // ── SUPER_ADMIN sidebar ──────────────────────────────────────────────────
+  { to: "/dashboard",         label: "Dashboard",            icon: LayoutDashboard,      color: "text-blue-400",    allow: ["ADMIN", "WARDEN", "TENANT"], permission: "VIEW_DASHBOARD" },
   { to: "/super-admin",               label: "Dashboard",           icon: LayoutDashboard, color: "text-blue-400",    allow: ["SUPER_ADMIN"] },
   { to: "/hostels",                   label: "Hostels",             icon: Building,        color: "text-teal-400",    allow: ["SUPER_ADMIN"], permission: "MANAGE_HOSTELS" },
   { to: "/super-admin/admins",        label: "Admins",              icon: Users,           color: "text-violet-400",  allow: ["SUPER_ADMIN"] },
   { to: "/permissions",               label: "Permissions",         icon: ShieldCheck,     color: "text-indigo-400",  allow: ["SUPER_ADMIN", "ADMIN", "WARDEN"] },
   { to: "/super-admin/plans",         label: "Plans",               icon: Layers,          color: "text-emerald-400", allow: ["SUPER_ADMIN"] },
-  { to: "/super-admin/subscriptions", label: "Subscriptions",       icon: Crown,           color: "text-amber-400",   allow: ["SUPER_ADMIN"] },
+  { to: "/super-admin/subscriptions", label: "Subscriptions",       icon: Crown,           color: "text-amber-400",   allow: ["SUPER_ADMIN" , "ADMIN"] },
  
 
   // ── ADMIN / WARDEN / TENANT ─────────────────────────────────────────────
-  { to: "/dashboard",         label: "Dashboard",            icon: LayoutDashboard,      color: "text-blue-400",    allow: ["ADMIN", "WARDEN", "TENANT"], permission: "VIEW_DASHBOARD" },
   { to: "/branch",            label: "Branch",               icon: GitBranch,            color: "text-indigo-400",  allow: ["ADMIN"], permission: "MANAGE_BRANCHES" },
   { to: "/user-register",     label: "User-Register",        icon: Users,                color: "text-purple-400",  allow: ["ADMIN", "WARDEN"], anyOf: ["MANAGE_WARDENS", "MANAGE_TENANTS"] },
   { to: "/flat",              label: "Flat",                 icon: TableProperties,      color: "text-red-400",     allow: ["ADMIN", "WARDEN"], permission: "MANAGE_FLAT" },
