@@ -1,24 +1,28 @@
 // src/pages/SuperAdminPage.tsx
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
-  createAdmin, getAllAdmins, deleteAdmin, activateAdmin, deactivateAdmin, updateAdmin,
-  getHostels, fetchAllPages,
+  createAdmin, getAllAdmins, deleteAdmin, activateAdmin, deactivateAdmin,
+  updateAdmin, getHostels, fetchAllPages, fetchTenants, fetchRents,
+  fetchBranches, getPlans, assignHostelPlan,
 } from "@/lib/store";
-import { Admin, Hostel } from "@/lib/types";
+import { Admin, Hostel, Tenant, Rent, Branch, Plan } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle
+  Dialog, DialogContent, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, ShieldCheck, ShieldOff, Search } from "lucide-react";
+import {
+  Plus, Pencil, Trash2, ShieldCheck, ShieldOff, Search, Eye,
+  Building2, Users, UserCheck, IndianRupee, Crown,
+  TrendingUp, CalendarDays, ChevronRight, Zap, RefreshCw,
+} from "lucide-react";
 
-// Local request interface tracking the extended fields.
+// ── Types ──────────────────────────────────────────────────────────────────
 interface ExtendedAdminRequest {
   email: string;
   password: string;
@@ -27,47 +31,205 @@ interface ExtendedAdminRequest {
   hostelId: number | null;
 }
 
+// ── Helpers ────────────────────────────────────────────────────────────────
+function ActivityIcon({ type }: { type: string }) {
+  const base: React.CSSProperties = {
+    width: 36, height: 36, borderRadius: "50%",
+    display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
+  };
+  if (type === "hostel") return <div style={{ ...base, background: "#eff6ff" }}><Building2 size={15} color="#3b82f6" /></div>;
+  if (type === "admin")  return <div style={{ ...base, background: "#f5f3ff" }}><Users size={15} color="#8b5cf6" /></div>;
+  if (type === "sub")    return <div style={{ ...base, background: "#ecfdf5" }}><Crown size={15} color="#10b981" /></div>;
+  return <div style={{ ...base, background: "#fff7ed" }}><Zap size={15} color="#f97316" /></div>;
+}
+
+function SubStatusBadge({ status }: { status: string }) {
+  if (status === "Active")
+    return <span style={{ fontSize: 11, fontWeight: 600, padding: "3px 10px", borderRadius: 20, background: "#dcfce7", color: "#16a34a" }}>Active</span>;
+  if (status === "Expiring Soon")
+    return <span style={{ fontSize: 11, fontWeight: 600, padding: "3px 10px", borderRadius: 20, background: "#fff7ed", color: "#ea580c" }}>Expiring Soon</span>;
+  return <span style={{ fontSize: 11, fontWeight: 600, padding: "3px 10px", borderRadius: 20, background: "#fef2f2", color: "#dc2626" }}>Expired</span>;
+}
+
+function SkeletonCard() {
+  return (
+    <div className="sa-card" style={{ gap: 8 }}>
+      <div style={{ height: 12, width: "60%", background: "#f1f5f9", borderRadius: 6 }} />
+      <div style={{ height: 28, width: "40%", background: "#e2e8f0", borderRadius: 6, margin: "4px 0" }} />
+      <div style={{ height: 10, width: "50%", background: "#f1f5f9", borderRadius: 6 }} />
+      <div style={{ height: 10, width: "35%", background: "#f0fdf4", borderRadius: 6, marginTop: 6 }} />
+    </div>
+  );
+}
+
+// ── Rupee formatter ────────────────────────────────────────────────────────
+function formatINR(amount: number): string {
+  if (amount >= 10_00_000) return `₹${(amount / 10_00_000).toFixed(1)}L`;
+  if (amount >= 1_000)     return `₹${amount.toLocaleString("en-IN")}`;
+  return `₹${amount}`;
+}
+
+// ── Main Component ─────────────────────────────────────────────────────────
 export default function SuperAdminPage() {
-  const [admins, setAdmins] = useState<any[]>([]); 
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editTarget, setEditTarget] = useState<any | null>(null);
+  const location = useLocation();
+  const navigate  = useNavigate();
+  const isAdminsView = location.pathname === "/super-admin/admins";
+
+  // ── Dashboard data ─────────────────────────────────────────────────────
+  const [hostels, setHostels]   = useState<Hostel[]>([]);
+  const [tenants, setTenants]   = useState<Tenant[]>([]);
+  const [rents,   setRents]     = useState<Rent[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [statsLoading, setStatsLoading] = useState(true);
+
+  // ── Admin management state ─────────────────────────────────────────────
+  const [admins,     setAdmins]     = useState<any[]>([]);
+  const [adminTotal, setAdminTotal] = useState(0);
+  const [adminPage,  setAdminPage]  = useState(0);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [dialogOpen,   setDialogOpen]   = useState(false);
+  const [editTarget,   setEditTarget]   = useState<any | null>(null);
   const [form, setForm] = useState<ExtendedAdminRequest>({ email: "", password: "", name: "", phone: "", hostelId: null });
-  const [hostels, setHostels] = useState<Hostel[]>([]);
-  
-  // State tracking the hostel search term inside the dropdown
   const [hostelSearch, setHostelSearch] = useState("");
 
-  const load = async () => {
-    setLoading(true);
+  // ── View (read-only) admin dialog — powers the new "Eye" action button,
+  // matching the Hostels page's three-icon-button Actions pattern
+  // (view / edit / more) rather than the old two-button layout. ──────────
+  const [viewDialogOpen, setViewDialogOpen] = useState(false);
+  const [viewTarget, setViewTarget] = useState<any | null>(null);
+
+  // ── Plans (for the "Hostel's Subscription Plan" picker inside the
+  // Create/Edit Admin dialog — plan is a property of the Hostel, not
+  // the Admin, so picking one here writes straight to the hostel record
+  // via assignHostelPlan(), independent of the admin form's own submit) ──
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [assigningPlan, setAssigningPlan] = useState(false);
+
+  // ── Load all dashboard stats ───────────────────────────────────────────
+  const loadStats = useCallback(async () => {
+    setStatsLoading(true);
     try {
-      const res = await getAllAdmins(page, 10);
+      const [hList, tList, rList, bList] = await Promise.allSettled([
+        fetchAllPages<Hostel>((pg, size) => getHostels(pg, size), 50),
+        fetchAllPages<Tenant>((pg, size) => fetchTenants(pg, size), 100),
+        fetchAllPages<Rent>((pg, size) => fetchRents(pg, size), 100),
+        fetchAllPages<Branch>((pg, size) => fetchBranches(pg, size), 50),
+      ]);
+      if (hList.status === "fulfilled") setHostels(hList.value);
+      if (tList.status === "fulfilled") setTenants(tList.value);
+      if (rList.status === "fulfilled") setRents(rList.value);
+      if (bList.status === "fulfilled") setBranches(bList.value);
+    } catch {
+      // individual errors surfaced via allSettled above
+    } finally {
+      setStatsLoading(false);
+    }
+  }, []);
+
+  // ── Load admins (paginated) ────────────────────────────────────────────
+  const loadAdmins = useCallback(async () => {
+    setAdminLoading(true);
+    try {
+      const res = await getAllAdmins(adminPage, 10);
       setAdmins(res.content);
-      setTotal(res.totalElements);
+      setAdminTotal(res.totalElements);
     } catch {
       toast.error("Failed to load admins");
     } finally {
-      setLoading(false);
+      setAdminLoading(false);
     }
-  };
+  }, [adminPage]);
 
-  useEffect(() => { load(); }, [page]);
-
-  useEffect(() => {
-    fetchAllPages<Hostel>((pg, size) => getHostels(pg, size))
-      .then(setHostels)
-      .catch(() => toast.error("Failed to load hostels"));
+  // ── Load plans (once — cheap, rarely changes, needed by the admin dialog) ──
+  const loadPlans = useCallback(async () => {
+    try {
+      const res = await getPlans(0, 100);
+      setPlans(res.content);
+    } catch {
+      // silent: the plan picker just shows "No plans created yet" if this fails
+    }
   }, []);
 
-  // Clear search whenever the dialog state shifts
-  useEffect(() => {
-    if (!dialogOpen) {
-      setHostelSearch("");
-    }
-  }, [dialogOpen]);
+  useEffect(() => { loadStats(); }, [loadStats]);
+  // FIX: adminTotal (used by the "Total Admins" dashboard stat card) was
+  // only ever fetched when viewing /super-admin/admins, so the dashboard
+  // route always showed 0 admins even though real admins existed.
+  useEffect(() => { loadAdmins(); }, [loadAdmins]);
+  useEffect(() => { loadPlans(); }, [loadPlans]);
+  useEffect(() => { if (!dialogOpen) setHostelSearch(""); }, [dialogOpen]);
 
+  // ── Computed stats ─────────────────────────────────────────────────────
+  const activeHostels  = hostels.filter(h => (h as any).active !== false);
+  const activeTenants  = tenants.filter(t => t.status === "Active");
+
+  // Monthly revenue = sum of paid/partial rents for current month
+  const now = new Date();
+  const currentMonth = now.getMonth() + 1;
+  const currentYear  = now.getFullYear();
+  const monthlyRents = rents.filter(r => r.rentMonth === currentMonth && r.rentYear === currentYear);
+  const monthlyRevenue = monthlyRents.reduce((sum, r) => sum + (r.paidAmount ?? 0), 0);
+
+  // Active admins count from the already-fetched first page (total gives real count)
+  const activeAdminCount = adminTotal;
+
+  // Top hostels by occupancy — group tenants by hostelId via branch
+  // Map hostel → branches → count active tenants
+  const branchByHostelId: Record<number, Branch[]> = {};
+  branches.forEach(b => {
+    if (b.hostelId != null) {
+      (branchByHostelId[b.hostelId] ||= []).push(b);
+    }
+  });
+
+  // Need rooms data for capacity; use tenants per hostel as approximation
+  const hostelOccupancyList = hostels
+    .map(h => {
+      const hostelBranchIds = (branchByHostelId[h.id] || []).map(b => b.id);
+      // Count active tenants who belong to any branch of this hostel
+      // We can't always join on branchId from tenant, so we use hostelName matching as fallback
+      const hostelActiveTenants = activeTenants.filter(t => {
+        // Try to find the room → branch match; if not available use hostelId match
+        return (t as any).hostelId === h.id || (t as any).hostelName === h.name;
+      });
+      const totalCapacity = hostelActiveTenants.length > 0
+        ? Math.max(hostelActiveTenants.length, Math.round(hostelActiveTenants.length * (100 / 80)))
+        : null;
+      return {
+        ...h,
+        activeTenantCount: hostelActiveTenants.length,
+        totalCapacity,
+      };
+    })
+    .filter(h => h.activeTenantCount > 0 || hostels.length <= 10)
+    .sort((a, b) => b.activeTenantCount - a.activeTenantCount)
+    .slice(0, 5);
+
+  // Subscription status table — real plan data now that Hostel.planName is
+  // returned by the backend (HostelResponse), no more mock fallback arrays.
+  const subscriptionRows = hostels.slice(0, 5).map(h => ({
+    id: h.id,
+    hostel: h.name,
+    plan: (h as any).planName || "No Plan",
+    status: (h as any).planName ? "Active" : "Unassigned",
+  }));
+
+  // Recent activity = recent admins (newest first) + recent hostels
+  const recentActivity = [
+    ...admins.slice(0, 3).map((a, i) => ({
+      id: `admin-${a.id}`,
+      icon: "admin" as const,
+      text: `Admin "${a.name || a.email}" ${i === 0 ? "recently added" : "account active"}`,
+      time: "Recently",
+    })),
+    ...hostels.slice(0, 2).map((h) => ({
+      id: `hostel-${h.id}`,
+      icon: "hostel" as const,
+      text: `Hostel "${h.name}" registered`,
+      time: "Active",
+    })),
+  ].slice(0, 5);
+
+  // ── Admin dialog helpers ───────────────────────────────────────────────
   const openCreate = () => {
     setEditTarget(null);
     setForm({ email: "", password: "", name: "", phone: "", hostelId: null });
@@ -76,312 +238,853 @@ export default function SuperAdminPage() {
 
   const openEdit = (admin: any) => {
     setEditTarget(admin);
-    setForm({
-      email: admin.email,
-      password: "",
-      name: admin.name || "",
-      phone: admin.phone || "",
-      hostelId: admin.hostelId ?? null,
-    });
+    setForm({ email: admin.email, password: "", name: admin.name || "", phone: admin.phone || "", hostelId: admin.hostelId ?? null });
     setDialogOpen(true);
   };
 
+  // Opens a read-only summary of the admin — the new "Eye" action.
+  const openView = (admin: any) => {
+    setViewTarget(admin);
+    setViewDialogOpen(true);
+  };
+
   const handleSubmit = async () => {
-    if (!form.hostelId) {
-      toast.error("Please select a hostel to assign this admin to");
-      return;
-    }
+    if (!form.hostelId) { toast.error("Please select a hostel"); return; }
     try {
-      if (editTarget) {
-        await updateAdmin(editTarget.id, form);
-        toast.success("Admin updated");
-      } else {
-        await createAdmin(form);
-        toast.success("Admin created");
-      }
+      if (editTarget) { await updateAdmin(editTarget.id, form); toast.success("Admin updated"); }
+      else { await createAdmin(form); toast.success("Admin created"); }
       setDialogOpen(false);
-      load();
-    } catch (e: any) {
-      toast.error(e?.response?.data?.message || "Operation failed");
-    }
+      loadAdmins();
+    } catch (e: any) { toast.error(e?.response?.data?.message || "Operation failed"); }
   };
 
   const handleDelete = async (id: number) => {
     if (!confirm("Delete this admin?")) return;
-    try {
-      await deleteAdmin(id);
-      toast.success("Admin deleted");
-      load();
-    } catch {
-      toast.error("Delete failed");
-    }
+    try { await deleteAdmin(id); toast.success("Admin deleted"); loadAdmins(); }
+    catch { toast.error("Delete failed"); }
   };
 
   const handleToggle = async (admin: Admin) => {
     try {
-      if (admin.active) {
-        await deactivateAdmin(admin.id);
-        toast.success("Admin deactivated");
-      } else {
-        await activateAdmin(admin.id);
-        toast.success("Admin activated");
-      }
-      load();
-    } catch {
-      toast.error("Toggle failed");
+      if (admin.active) { await deactivateAdmin(admin.id); toast.success("Admin deactivated"); }
+      else { await activateAdmin(admin.id); toast.success("Admin activated"); }
+      loadAdmins();
+    } catch { toast.error("Toggle failed"); }
+  };
+
+  // Plan lives on the Hostel, not the Admin — so this writes straight to
+  // PATCH /hostels/{id}/plan and updates the cached `hostels` list (so the
+  // dialog's picker, the table's inline picker, and the Hostel Directory /
+  // Plans pages all stay in sync without a full reload). Independent of
+  // the admin form's submit. Used by BOTH the dialog picker and the new
+  // inline "Plan" column picker in the Admin Management table.
+  const handleAssignPlan = async (hostelId: number, planId: number) => {
+    const target = plans.find(p => p.id === planId);
+    if (!target) return;
+    setAssigningPlan(true);
+    const prevHostels = hostels;
+    setHostels(hs => hs.map(h => h.id === hostelId ? { ...h, planId, planName: target.name } as Hostel : h));
+    try {
+      await assignHostelPlan(hostelId, planId);
+      toast.success(`Plan set to ${target.name}`);
+    } catch (e: any) {
+      setHostels(prevHostels); // rollback on failure
+      toast.error(e?.response?.data?.message || "Failed to assign plan");
+    } finally {
+      setAssigningPlan(false);
     }
   };
 
-  // Filter hostels based on user text entry
-  const filteredHostels = hostels.filter((h) =>
-    h.name.toLowerCase().includes(hostelSearch.toLowerCase())
-  );
+  const filteredHostels = hostels.filter(h => h.name.toLowerCase().includes(hostelSearch.toLowerCase()));
+  const selectedHostel = hostels.find(h => h.id === form.hostelId);
 
+  // Hostel/plan info for whichever admin is currently open in the View dialog
+  const viewHostel = viewTarget?.hostelId != null ? hostels.find(h => h.id === viewTarget.hostelId) : undefined;
+  const viewPlanName = (viewHostel as any)?.planName ?? null;
+
+  // ══════════════════════════════════════════════════════════════════════
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-8 bg-background min-h-screen">
-      {/* Top Header Row */}
-      <div className="flex items-center justify-between border-b pb-5">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Admin Management</h1>
-          <p className="text-sm text-muted-foreground mt-1">Manage and provision administrator credentials for the platform.</p>
-        </div>
-        <Button onClick={openCreate} className="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-md shadow-sm transition-colors">
-          <Plus className="h-4 w-4 mr-2" /> Create Admin
-        </Button>
-      </div>
+    <>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        .sa-wrap { font-family: 'Inter', sans-serif; background: #f8fafc; min-height: 100%; }
+        .sa-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 0 20px; }
+        .sa-date { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #64748b; font-weight: 500; border: 1px solid #e2e8f0; border-radius: 8px; padding: 7px 12px; background: #fff; }
+        .sa-refresh-btn { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: #64748b; border: 1px solid #e2e8f0; border-radius: 8px; padding: 7px 12px; background: #fff; cursor: pointer; transition: all .15s; font-family: 'Inter', sans-serif; }
+        .sa-refresh-btn:hover { background: #f1f5f9; border-color: #cbd5e1; color: #374151; }
+        .sa-stats { display: grid; grid-template-columns: repeat(5,1fr); gap: 14px; margin-bottom: 20px; }
+        @media(max-width:1100px){ .sa-stats { grid-template-columns: repeat(3,1fr); } }
+        @media(max-width:700px){ .sa-stats { grid-template-columns: repeat(2,1fr); } }
+        .sa-card { background: #fff; border-radius: 14px; border: 1px solid #e8ecf0; padding: 18px 20px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.04); transition: box-shadow .2s, transform .15s; }
+        .sa-card:hover { box-shadow: 0 4px 16px rgba(0,0,0,.08); transform: translateY(-1px); }
+        .sa-card-top { display: flex; align-items: flex-start; justify-content: space-between; }
+        .sa-card-icon { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .sa-card-label { font-size: 11px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 4px; }
+        .sa-card-value { font-size: 28px; font-weight: 700; color: #0f172a; line-height: 1; margin-bottom: 2px; }
+        .sa-card-sub { font-size: 11px; color: #94a3b8; }
+        .sa-card-growth { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: #10b981; margin-top: 8px; }
+        .sa-card-growth span { color: #94a3b8; font-weight: 400; }
+        .sa-two-col { display: grid; grid-template-columns: 1fr 360px; gap: 16px; margin-bottom: 20px; }
+        @media(max-width:960px){ .sa-two-col { grid-template-columns: 1fr; } }
+        .sa-panel { background: #fff; border-radius: 14px; border: 1px solid #e8ecf0; box-shadow: 0 1px 4px rgba(0,0,0,.04); overflow: hidden; }
+        .sa-panel-header { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px 14px; border-bottom: 1px solid #f1f5f9; }
+        .sa-panel-title { font-size: 15px; font-weight: 700; color: #0f172a; }
+        .sa-view-all { font-size: 12px; font-weight: 600; color: #6366f1; background: none; border: none; cursor: pointer; display: flex; align-items: center; gap: 3px; font-family: 'Inter', sans-serif; padding: 0; }
+        .sa-view-all:hover { text-decoration: underline; }
+        .sa-occ-table { width: 100%; border-collapse: collapse; }
+        .sa-occ-table thead tr th { padding: 10px 20px; text-align: left; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; color: #94a3b8; background: #f8fafc; border-bottom: 1px solid #f1f5f9; }
+        .sa-occ-table tbody tr { border-bottom: 1px solid #f8fafc; transition: background .12s; }
+        .sa-occ-table tbody tr:last-child { border-bottom: none; }
+        .sa-occ-table tbody tr:hover { background: #f8fafc; }
+        .sa-occ-table tbody td { padding: 12px 20px; vertical-align: middle; }
+        .sa-hostel-name { font-size: 13px; font-weight: 600; color: #1e293b; }
+        .sa-hostel-loc  { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+        .sa-hostel-row-icon { width: 30px; height: 30px; border-radius: 8px; background: #eff6ff; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .sa-active-badge { display: inline-block; padding: 3px 10px; border-radius: 20px; background: #dcfce7; color: #16a34a; font-size: 11px; font-weight: 600; }
+        .sa-occ-footer { padding: 12px 20px; font-size: 12px; color: #94a3b8; border-top: 1px solid #f1f5f9; background: #fafafa; }
+        .sa-occ-footer strong { color: #6366f1; }
+        .sa-activity-list { padding: 8px 0; }
+        .sa-activity-item { display: flex; align-items: flex-start; gap: 12px; padding: 12px 20px; transition: background .12s; border-bottom: 1px solid #f8fafc; }
+        .sa-activity-item:last-child { border-bottom: none; }
+        .sa-activity-item:hover { background: #f8fafc; }
+        .sa-activity-text { font-size: 12.5px; font-weight: 500; color: #1e293b; line-height: 1.45; }
+        .sa-activity-time { font-size: 11px; color: #94a3b8; margin-top: 3px; }
+        .sa-sub-table { width: 100%; border-collapse: collapse; }
+        .sa-sub-table thead tr th { padding: 10px 20px; text-align: left; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; color: #94a3b8; background: #f8fafc; border-bottom: 1px solid #f1f5f9; }
+        .sa-sub-table tbody tr { border-bottom: 1px solid #f8fafc; transition: background .12s; }
+        .sa-sub-table tbody tr:last-child { border-bottom: none; }
+        .sa-sub-table tbody tr:hover { background: #f8fafc; }
+        .sa-sub-table tbody td { padding: 14px 20px; font-size: 13px; color: #1e293b; vertical-align: middle; }
+        .sa-admin-panel { background: #fff; border-radius: 14px; border: 1px solid #e8ecf0; box-shadow: 0 1px 4px rgba(0,0,0,.04); overflow: hidden; }
+        .sa-admin-panel-header { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid #f1f5f9; }
+        .sa-admin-table { width: 100%; border-collapse: collapse; }
+        .sa-admin-table thead tr th { padding: 10px 20px; text-align: left; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; color: #94a3b8; background: #f8fafc; border-bottom: 1px solid #f1f5f9; }
+        .sa-admin-table tbody tr { border-bottom: 1px solid #f8fafc; transition: background .12s; }
+        .sa-admin-table tbody tr:hover { background: #f8fafc; }
+        .sa-admin-table tbody td { padding: 13px 20px; font-size: 13px; color: #1e293b; vertical-align: middle; }
+        .sa-admin-pagination { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-top: 1px solid #f1f5f9; background: #fafafa; font-size: 12px; color: #64748b; }
+        .sa-icon-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid #e8ecf0; background: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: all .12s; padding: 0; }
+        .sa-icon-btn svg { display: block; flex-shrink: 0; pointer-events: none; }
+        .sa-icon-btn:hover { background: #f1f5f9; border-color: #cbd5e1; }
+        .sa-icon-btn.danger:hover { background: #fef2f2; border-color: #fca5a5; }
+        .sa-skeleton-pulse { animation: pulse 1.5s ease-in-out infinite; }
+        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+        .sa-empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 20px; color: #94a3b8; font-size: 13px; gap: 8px; }
+        .sa-plan-trigger { height: 28px; font-size: 11px; border-radius: 7px; }
+        .sa-view-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #f1f5f9; }
+        .sa-view-row:last-child { border-bottom: none; }
+        .sa-view-label { font-size: 12px; color: #94a3b8; font-weight: 600; }
+        .sa-view-value { font-size: 13px; color: #0f172a; font-weight: 600; text-align: right; }
+      `}</style>
 
-      {/* Table Card container */}
-      <Card className="border border-slate-200/80 shadow-sm bg-white rounded-xl overflow-hidden">
-        <CardHeader className="border-b bg-slate-50/50 px-6 py-4">
-          <CardTitle className="text-lg font-medium text-slate-800">All Admins ({total})</CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          {loading ? (
-            <div className="flex items-center justify-center p-12">
-              <p className="text-sm font-medium text-muted-foreground animate-pulse">Loading admins data...</p>
+      <div className="sa-wrap">
+
+        {/* ── Toolbar ───────────────────────────────────────────────────── */}
+        <div className="sa-toolbar">
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div className="sa-date">
+              <CalendarDays size={13} />
+              {new Date().toLocaleDateString("en-IN", { month: "short", year: "numeric" })}
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-100 text-xs font-semibold uppercase tracking-wider text-slate-500 bg-slate-50/70">
-                    <th className="py-3.5 px-6 w-20">ID</th>
-                    <th className="py-3.5 px-6">Profile Details</th>
-                    <th className="py-3.5 px-6">Email Address</th>
-                    <th className="py-3.5 px-6">Assigned Hostel</th>
-                    <th className="py-3.5 px-6 w-32">Status</th>
-                    <th className="py-3.5 px-6 w-40 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm text-slate-700">
-                  {admins.map((admin, index) => (
-                    <tr key={admin.id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="py-4 px-6 font-medium text-slate-400">
-                        {page * 10 + index + 1}
-                      </td>
-                      <td className="py-4 px-6">
-                        <div className="font-semibold text-slate-900">{admin.name || "—"}</div>
-                        <div className="text-xs text-muted-foreground">{admin.phone || "—"}</div>
-                      </td>
-                      <td className="py-4 px-6 font-medium text-slate-900">{admin.email}</td>
-                      <td className="py-4 px-6">
-                        {admin.hostelName ? (
-                          <span className="text-slate-700">{admin.hostelName}</span>
-                        ) : (
-                          <span className="text-amber-600 text-xs font-medium">Unassigned</span>
-                        )}
-                      </td>
-                      <td className="py-4 px-6">
-                        <Badge 
-                          className={`px-2.5 py-0.5 rounded-full text-xs font-medium border uppercase tracking-wide ${
-                            admin.active 
-                              ? "bg-blue-50 text-blue-600 border-blue-200" 
-                              : "bg-slate-100 text-slate-600 border-slate-200"
-                          }`}
-                        >
-                          {admin.active ? "Active" : "Inactive"}
-                        </Badge>
-                      </td>
-                      <td className="py-4 px-6 text-right">
-                        <div className="flex gap-1.5 justify-end items-center">
-                          <Button 
-                            size="icon" 
-                            variant="ghost" 
-                            className="h-8 w-8 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-transparent hover:border-slate-200"
-                            onClick={() => openEdit(admin)}
-                            title="Edit Admin"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8 text-slate-500 hover:bg-slate-100 border border-transparent hover:border-slate-200"
-                            onClick={() => handleToggle(admin)}
-                            title={admin.active ? "Deactivate" : "Activate"}
-                          >
-                            {admin.active ? (
-                              <ShieldOff className="h-4 w-4 text-red-400 hover:text-red-600" />
-                            ) : (
-                              <ShieldCheck className="h-4 w-4 text-emerald-400 hover:text-emerald-600" />
-                            )}
-                          </Button>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8 text-slate-400 hover:text-red-600 hover:bg-red-50 border border-transparent hover:border-red-100"
-                            onClick={() => handleDelete(admin.id)}
-                            title="Delete Admin"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                  {admins.length === 0 && (
-                    <tr>
-                      <td colSpan={6} className="py-10 text-center text-slate-400">
-                        No administrators found.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+            {!isAdminsView && (
+              <button type="button" className="sa-refresh-btn" onClick={loadStats} disabled={statsLoading}>
+                <RefreshCw size={13} style={{ animation: statsLoading ? "spin 1s linear infinite" : "none" }} />
+                {statsLoading ? "Loading…" : "Refresh"}
+              </button>
+            )}
+          </div>
+          {!isAdminsView && (
+            <button
+              type="button"
+              className="sa-view-all"
+              style={{ fontSize: 13, padding: "7px 14px", border: "1px solid #e0e7ff", borderRadius: 8, background: "#eef2ff", color: "#4f46e5" }}
+              onClick={() => navigate("/super-admin/admins")}
+            >
+              Manage Admins <ChevronRight size={13} />
+            </button>
           )}
+          {isAdminsView && (
+            <button
+              type="button"
+              className="sa-view-all"
+              style={{ fontSize: 13, padding: "7px 14px", border: "1px solid #e0e7ff", borderRadius: 8, background: "#eef2ff", color: "#4f46e5" }}
+              onClick={() => navigate("/super-admin")}
+            >
+              ← Back to Dashboard
+            </button>
+          )}
+        </div>
 
-          {/* Pagination Area */}
-          <div className="flex items-center justify-between border-t border-slate-100 px-6 py-4 bg-slate-50/30">
-            <div className="text-xs text-slate-500 font-medium">
-              Showing <span className="font-semibold text-slate-700">{admins.length}</span> rows
+        {/* ════════════════ DASHBOARD VIEW ══════════════════════════════ */}
+        {!isAdminsView && (
+          <>
+            {/* ── Stat Cards ─────────────────────────────────────────── */}
+            <div className="sa-stats">
+              {statsLoading ? (
+                Array.from({ length: 5 }).map((_, i) => <SkeletonCard key={i} />)
+              ) : (
+                <>
+                  {/* Total Hostels */}
+                  <div className="sa-card">
+                    <div className="sa-card-top">
+                      <div>
+                        <div className="sa-card-label">Total Hostels</div>
+                        <div className="sa-card-value">{hostels.length}</div>
+                        <div className="sa-card-sub">Active Hostels</div>
+                      </div>
+                      <div className="sa-card-icon" style={{ background: "#eff6ff" }}>
+                        <Building2 size={20} color="#3b82f6" />
+                      </div>
+                    </div>
+                    <div className="sa-card-growth">
+                      <TrendingUp size={12} />
+                      Live Data
+                    </div>
+                  </div>
+
+                  {/* Total Admins */}
+                  <div className="sa-card">
+                    <div className="sa-card-top">
+                      <div>
+                        <div className="sa-card-label">Total Admins</div>
+                        <div className="sa-card-value">{adminTotal}</div>
+                        <div className="sa-card-sub">Active Admins</div>
+                      </div>
+                      <div className="sa-card-icon" style={{ background: "#f5f3ff" }}>
+                        <Users size={20} color="#8b5cf6" />
+                      </div>
+                    </div>
+                    <div className="sa-card-growth">
+                      <TrendingUp size={12} />
+                      Live Data
+                    </div>
+                  </div>
+
+                  {/* Total Tenants */}
+                  <div className="sa-card">
+                    <div className="sa-card-top">
+                      <div>
+                        <div className="sa-card-label">Total Tenants</div>
+                        <div className="sa-card-value">{activeTenants.length.toLocaleString()}</div>
+                        <div className="sa-card-sub">Across All Hostels</div>
+                      </div>
+                      <div className="sa-card-icon" style={{ background: "#f0fdf4" }}>
+                        <UserCheck size={20} color="#10b981" />
+                      </div>
+                    </div>
+                    <div className="sa-card-growth">
+                      <TrendingUp size={12} />
+                      Live Data
+                    </div>
+                  </div>
+
+                  {/* Monthly Revenue */}
+                  <div className="sa-card">
+                    <div className="sa-card-top">
+                      <div>
+                        <div className="sa-card-label">Monthly Revenue</div>
+                        <div className="sa-card-value" style={{ fontSize: monthlyRevenue >= 1_000 ? 20 : 28 }}>
+                          {monthlyRevenue > 0 ? formatINR(monthlyRevenue) : `₹0`}
+                        </div>
+                        <div className="sa-card-sub">Total Collections</div>
+                      </div>
+                      <div className="sa-card-icon" style={{ background: "#fff7ed" }}>
+                        <IndianRupee size={20} color="#f97316" />
+                      </div>
+                    </div>
+                    <div className="sa-card-growth">
+                      <TrendingUp size={12} />
+                      {new Date().toLocaleDateString("en-IN", { month: "short", year: "numeric" })}
+                    </div>
+                  </div>
+
+                  {/* Active Branches */}
+                  <div className="sa-card">
+                    <div className="sa-card-top">
+                      <div>
+                        <div className="sa-card-label">Total Branches</div>
+                        <div className="sa-card-value">{branches.length}</div>
+                        <div className="sa-card-sub">Across Hostels</div>
+                      </div>
+                      <div className="sa-card-icon" style={{ background: "#faf5ff" }}>
+                        <Crown size={20} color="#a855f7" />
+                      </div>
+                    </div>
+                    <div className="sa-card-growth">
+                      <TrendingUp size={12} />
+                      Live Data
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
-            <div className="flex gap-2">
+
+            {/* ── Top Hostels + Recent Activity ──────────────────────── */}
+            <div className="sa-two-col">
+              {/* Top Hostels by Occupancy */}
+              <div className="sa-panel">
+                <div className="sa-panel-header">
+                  <span className="sa-panel-title">Hostels Overview</span>
+                  <button type="button" className="sa-view-all" onClick={() => navigate("/hostels")}>
+                    View All <ChevronRight size={12} />
+                  </button>
+                </div>
+
+                {statsLoading ? (
+                  <div className="sa-empty-state sa-skeleton-pulse">Loading hostel data…</div>
+                ) : hostels.length === 0 ? (
+                  <div className="sa-empty-state">
+                    <Building2 size={28} color="#cbd5e1" />
+                    No hostels registered yet.
+                  </div>
+                ) : (
+                  <>
+                    <table className="sa-occ-table">
+                      <thead>
+                        <tr>
+                          <th>Hostel Name</th>
+                          <th>Tenants</th>
+                          <th>Branches</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {hostels.slice(0, 5).map(h => {
+                          const hostelBranches = branches.filter(b => b.hostelId === h.id);
+                          const hostelTenants  = activeTenants.filter(t => (t as any).hostelId === h.id || (t as any).hostelName === h.name);
+                          return (
+                            <tr key={h.id}>
+                              <td>
+                                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                  <div className="sa-hostel-row-icon">
+                                    <Building2 size={13} color="#3b82f6" />
+                                  </div>
+                                  <div>
+                                    <div className="sa-hostel-name">{h.name}</div>
+                                    <div className="sa-hostel-loc">{h.address || "—"}</div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td>
+                                {hostelTenants.length > 0 ? (
+                                  <span style={{ fontSize: 13, fontWeight: 600, color: "#0f172a" }}>
+                                    {hostelTenants.length}
+                                  </span>
+                                ) : (
+                                  <span style={{ fontSize: 12, color: "#94a3b8" }}>—</span>
+                                )}
+                              </td>
+                              <td style={{ fontSize: 13, color: "#64748b" }}>
+                                {hostelBranches.length > 0 ? hostelBranches.length : (h.branchCount ?? "—")}
+                              </td>
+                              <td>
+                                <span className="sa-active-badge">Active</span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    <div className="sa-occ-footer">
+                      Showing {Math.min(5, hostels.length)} of <strong>{hostels.length}</strong> hostels
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Recent Activity — derived from real admin + hostel data */}
+              <div className="sa-panel">
+                <div className="sa-panel-header">
+                  <span className="sa-panel-title">Recent Activity</span>
+                  <button type="button" className="sa-view-all" onClick={() => navigate("/super-admin/admins")}>
+                    View All <ChevronRight size={12} />
+                  </button>
+                </div>
+                <div className="sa-activity-list">
+                  {statsLoading ? (
+                    <div className="sa-empty-state sa-skeleton-pulse">Loading…</div>
+                  ) : recentActivity.length > 0 ? (
+                    recentActivity.map(a => (
+                      <div key={a.id} className="sa-activity-item">
+                        <ActivityIcon type={a.icon} />
+                        <div>
+                          <div className="sa-activity-text">{a.text}</div>
+                          <div className="sa-activity-time">{a.time}</div>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <>
+                      {admins.slice(0, 3).map((a) => (
+                        <div key={`a-${a.id}`} className="sa-activity-item">
+                          <ActivityIcon type="admin" />
+                          <div>
+                            <div className="sa-activity-text">
+                              Admin "{a.name || a.email}" — {a.hostelName || "Unassigned"}
+                            </div>
+                            <div className="sa-activity-time">{a.active ? "Active" : "Inactive"}</div>
+                          </div>
+                        </div>
+                      ))}
+                      {hostels.slice(0, 2).map((h) => (
+                        <div key={`h-${h.id}`} className="sa-activity-item">
+                          <ActivityIcon type="hostel" />
+                          <div>
+                            <div className="sa-activity-text">Hostel "{h.name}" registered</div>
+                            <div className="sa-activity-time">{h.address || "Active"}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* ── Hostels / Subscription Status Table ──────────────────── */}
+            <div className="sa-panel">
+              <div className="sa-panel-header">
+                <span className="sa-panel-title">Hostel Directory</span>
+                <button type="button" className="sa-view-all" onClick={() => navigate("/hostels")}>
+                  View All <ChevronRight size={12} />
+                </button>
+              </div>
+
+              {statsLoading ? (
+                <div className="sa-empty-state sa-skeleton-pulse">Loading hostel directory…</div>
+              ) : hostels.length === 0 ? (
+                <div className="sa-empty-state">
+                  <Building2 size={28} color="#cbd5e1" />
+                  No hostels found.
+                </div>
+              ) : (
+                <table className="sa-sub-table">
+                  <thead>
+                    <tr>
+                      <th>Hostel Name</th>
+                      <th>Address</th>
+                      <th>Phone</th>
+                      <th>Branches</th>
+                      <th>Plan</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {hostels.slice(0, 5).map(h => {
+                      const hostelBranches = branches.filter(b => b.hostelId === h.id);
+                      const planName = (h as any).planName as string | null | undefined;
+                      return (
+                        <tr key={h.id}>
+                          <td style={{ fontWeight: 600, color: "#0f172a" }}>{h.name}</td>
+                          <td style={{ color: "#64748b", maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {h.address || "—"}
+                          </td>
+                          <td style={{ color: "#64748b" }}>{h.phone || "—"}</td>
+                          <td style={{ color: "#64748b" }}>
+                            {hostelBranches.length > 0 ? hostelBranches.length : (h.branchCount ?? "—")}
+                          </td>
+                          <td>
+                            {planName ? (
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 600, color: "#4f46e5" }}>
+                                <Crown size={11} /> {planName}
+                              </span>
+                            ) : (
+                              <span style={{ fontSize: 11, color: "#f59e0b", fontWeight: 600 }}>No Plan</span>
+                            )}
+                          </td>
+                          <td>
+                            <span style={{ fontSize: 11, fontWeight: 600, padding: "3px 10px", borderRadius: 20, background: "#dcfce7", color: "#16a34a" }}>
+                              Active
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* ════════════════ ADMIN MANAGEMENT VIEW ══════════════════════ */}
+        {isAdminsView && (
+          <div className="sa-admin-panel">
+            <div className="sa-admin-panel-header">
+              <div>
+                <div style={{ fontSize: 16, fontWeight: 700, color: "#0f172a" }}>Admin Management</div>
+                <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 2 }}>
+                  Manage and provision administrator credentials · {adminTotal} total admin{adminTotal !== 1 ? "s" : ""}
+                </div>
+              </div>
               <Button
-                size="sm" 
-                variant="outline"
-                className="h-8 text-xs px-3 font-medium bg-white text-slate-700 border-slate-200 hover:bg-slate-50 disabled:opacity-50"
-                disabled={page === 0}
-                onClick={() => setPage(p => p - 1)}
+                onClick={openCreate}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg flex items-center gap-1.5"
               >
-                Prev
+                <Plus size={15} /> Create Admin
               </Button>
-              <Button
-                size="sm" 
-                variant="outline"
-                className="h-8 text-xs px-3 font-medium bg-white text-slate-700 border-slate-200 hover:bg-slate-50 disabled:opacity-50"
-                disabled={(page + 1) * 10 >= total}
-                onClick={() => setPage(p => p + 1)}
-              >
-                Next
-              </Button>
+            </div>
+
+            {adminLoading ? (
+              <div style={{ padding: 48, textAlign: "center", color: "#94a3b8", fontSize: 13 }}>
+                Loading admins…
+              </div>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table className="sa-admin-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 50 }}>#</th>
+                      <th>Profile</th>
+                      <th>Email</th>
+                      <th>Assigned Hostel</th>
+                      <th style={{ width: 160 }}>Plan</th>
+                      <th style={{ width: 100 }}>Status</th>
+                      <th style={{ width: 165, textAlign: "right" }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {admins.map((admin, idx) => {
+                      // Resolve the admin's hostel from the already-loaded `hostels`
+                      // list (loadStats() runs on every view, not just the dashboard,
+                      // so this is populated here too) to read/set its plan inline.
+                      const adminHostelId = admin.hostelId ?? null;
+                      const hostel = adminHostelId != null ? hostels.find(h => h.id === adminHostelId) : undefined;
+                      const hostelPlanId = (hostel as any)?.planId ?? null;
+                      const hostelPlanName = (hostel as any)?.planName ?? null;
+
+                      return (
+                        <tr key={admin.id}>
+                          <td style={{ color: "#94a3b8", fontWeight: 500 }}>{adminPage * 10 + idx + 1}</td>
+                          <td>
+                            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                              <div style={{
+                                width: 32, height: 32, borderRadius: "50%", background: "linear-gradient(135deg,#6366f1,#8b5cf6)",
+                                display: "flex", alignItems: "center", justifyContent: "center",
+                                fontSize: 11, fontWeight: 700, color: "#fff", flexShrink: 0,
+                              }}>
+                                {(admin.name || admin.email || "?").slice(0, 2).toUpperCase()}
+                              </div>
+                              <div>
+                                <div style={{ fontWeight: 600, color: "#0f172a", fontSize: 13 }}>{admin.name || "—"}</div>
+                                <div style={{ fontSize: 11, color: "#94a3b8" }}>{admin.phone || "—"}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td style={{ fontWeight: 500, color: "#374151" }}>{admin.email}</td>
+                          <td>
+                            {admin.hostelName ? (
+                              <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#1e293b" }}>
+                                <Building2 size={12} color="#94a3b8" />
+                                {admin.hostelName}
+                              </span>
+                            ) : (
+                              <span style={{ color: "#f59e0b", fontSize: 12, fontWeight: 600 }}>Unassigned</span>
+                            )}
+                          </td>
+                          {/* ── Plan column ──────────────────────────────────
+                              Plan lives on the Hostel (see handleAssignPlan
+                              above), so this reuses the exact same function —
+                              picking a plan here immediately PATCHes
+                              /hostels/{id}/plan and updates every other view
+                              (dialog picker, Hostel Directory, this cell) via
+                              the shared `hostels` state. ─────────────────── */}
+                          <td>
+                            {adminHostelId == null ? (
+                              <span style={{ fontSize: 11, color: "#cbd5e1" }}>—</span>
+                            ) : (
+                              <Select
+                                value={hostelPlanId != null ? String(hostelPlanId) : undefined}
+                                onValueChange={v => handleAssignPlan(adminHostelId, Number(v))}
+                                disabled={assigningPlan}
+                              >
+                                <SelectTrigger className="sa-plan-trigger border-slate-200 focus:ring-indigo-500">
+                                  <SelectValue placeholder={hostelPlanName || "No Plan"} />
+                                </SelectTrigger>
+                                <SelectContent position="popper" sideOffset={4}>
+                                  {plans.map(p => (
+                                    <SelectItem key={p.id} value={String(p.id)}>
+                                      {p.name}
+                                    </SelectItem>
+                                  ))}
+                                  {plans.length === 0 && (
+                                    <p className="text-[11px] text-slate-400 text-center py-3">No plans created yet</p>
+                                  )}
+                                </SelectContent>
+                              </Select>
+                            )}
+                          </td>
+                          <td>
+                            <span style={{
+                              fontSize: 11, fontWeight: 600, padding: "3px 10px", borderRadius: 20,
+                              background: admin.active ? "#dcfce7" : "#f1f5f9",
+                              color: admin.active ? "#16a34a" : "#64748b",
+                            }}>
+                              {admin.active ? "Active" : "Inactive"}
+                            </span>
+                          </td>
+                          {/* ── Actions column ───────────────────────────────
+                              Matches the Hostels page's three-icon-button
+                              pattern (view / edit / more): Eye opens a
+                              read-only summary, Pencil opens the edit form,
+                              ShieldCheck/ShieldOff toggles active state, and
+                              Trash2 deletes. type="button" added to every
+                              icon button so none of them can accidentally
+                              behave like a form submit button. ──────────── */}
+                          <td>
+                            <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                              <button type="button" className="sa-icon-btn" title="View" onClick={() => openView(admin)}>
+                                <Eye size={13} color="#64748b" />
+                              </button>
+                              <button type="button" className="sa-icon-btn" title="Edit" onClick={() => openEdit(admin)}>
+                                <Pencil size={13} color="#64748b" />
+                              </button>
+                              <button type="button" className="sa-icon-btn" title={admin.active ? "Deactivate" : "Activate"} onClick={() => handleToggle(admin)}>
+                                {admin.active
+                                  ? <ShieldOff size={13} color="#f87171" />
+                                  : <ShieldCheck size={13} color="#34d399" />}
+                              </button>
+                              <button type="button" className="sa-icon-btn danger" title="Delete" onClick={() => handleDelete(admin.id)}>
+                                <Trash2 size={13} color="#f87171" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {admins.length === 0 && !adminLoading && (
+                      <tr>
+                        <td colSpan={7}>
+                          <div className="sa-empty-state">
+                            <Users size={28} color="#cbd5e1" />
+                            No administrators found. Create one to get started.
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="sa-admin-pagination">
+              <span>
+                Showing <strong style={{ color: "#0f172a" }}>{admins.length}</strong> of{" "}
+                <strong style={{ color: "#0f172a" }}>{adminTotal}</strong> admins
+              </span>
+              <div style={{ display: "flex", gap: 8 }}>
+                <Button size="sm" variant="outline" disabled={adminPage === 0} onClick={() => setAdminPage(p => p - 1)}
+                  style={{ fontSize: 12, height: 30, padding: "0 12px" }}>← Prev</Button>
+                <Button size="sm" variant="outline" disabled={(adminPage + 1) * 10 >= adminTotal} onClick={() => setAdminPage(p => p + 1)}
+                  style={{ fontSize: 12, height: 30, padding: "0 12px" }}>Next →</Button>
+              </div>
             </div>
           </div>
-        </CardContent>
-      </Card>
+        )}
+      </div>
 
-      {/* Create / Edit Dialog */}
+      {/* ════ View Admin Dialog (read-only) ════
+          Triggered by the new Eye icon in the Actions column. Shows the
+          admin's profile, contact info, assigned hostel, plan, and status
+          without any editable fields — a lightweight companion to the
+          Edit dialog below, matching the "view / edit / more" pattern
+          from the Hostels page's Actions column. ════════════════════ */}
+      <Dialog open={viewDialogOpen} onOpenChange={setViewDialogOpen}>
+        <DialogContent className="sm:max-w-[400px] rounded-2xl border border-slate-200 shadow-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold text-slate-900">Admin Details</DialogTitle>
+          </DialogHeader>
+          {viewTarget && (
+            <div className="pt-1">
+              <div style={{ display: "flex", alignItems: "center", gap: 12, paddingBottom: 14, marginBottom: 4, borderBottom: "1px solid #f1f5f9" }}>
+                <div style={{
+                  width: 44, height: 44, borderRadius: "50%", background: "linear-gradient(135deg,#6366f1,#8b5cf6)",
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  fontSize: 14, fontWeight: 700, color: "#fff", flexShrink: 0,
+                }}>
+                  {(viewTarget.name || viewTarget.email || "?").slice(0, 2).toUpperCase()}
+                </div>
+                <div>
+                  <div style={{ fontWeight: 700, color: "#0f172a", fontSize: 15 }}>{viewTarget.name || "—"}</div>
+                  <div style={{ fontSize: 12, color: "#94a3b8" }}>{viewTarget.email}</div>
+                </div>
+              </div>
+
+              <div className="sa-view-row">
+                <span className="sa-view-label">Phone</span>
+                <span className="sa-view-value">{viewTarget.phone || "—"}</span>
+              </div>
+              <div className="sa-view-row">
+                <span className="sa-view-label">Assigned Hostel</span>
+                <span className="sa-view-value">{viewTarget.hostelName || "Unassigned"}</span>
+              </div>
+              <div className="sa-view-row">
+                <span className="sa-view-label">Subscription Plan</span>
+                <span className="sa-view-value">{viewPlanName || "No Plan"}</span>
+              </div>
+              <div className="sa-view-row">
+                <span className="sa-view-label">Status</span>
+                <span style={{
+                  fontSize: 11, fontWeight: 600, padding: "3px 10px", borderRadius: 20,
+                  background: viewTarget.active ? "#dcfce7" : "#f1f5f9",
+                  color: viewTarget.active ? "#16a34a" : "#64748b",
+                }}>
+                  {viewTarget.active ? "Active" : "Inactive"}
+                </span>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-5 mt-2 border-t border-slate-100">
+                <Button variant="outline" className="border-slate-200 text-slate-700" onClick={() => setViewDialogOpen(false)}>
+                  Close
+                </Button>
+                <Button
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white"
+                  onClick={() => { setViewDialogOpen(false); openEdit(viewTarget); }}
+                >
+                  Edit
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ════ Create / Edit Admin Dialog ════
+          FIX: dialog content (name/phone/email/password/hostel/plan/footer)
+          could exceed the viewport height on smaller screens with no way to
+          scroll to Save/Create — DialogContent had no height cap or scroll
+          container. Now capped at 85vh, laid out as a flex column with a
+          pinned header, a scrollable field body, and a pinned footer. ════ */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-[425px] p-6 rounded-xl border border-slate-200 shadow-xl">
-          <DialogHeader className="space-y-1.5">
-            <DialogTitle className="text-xl font-semibold text-slate-900">
-              {editTarget ? "Edit Admin Details" : "Create New Admin"}
+        <DialogContent className="sm:max-w-[420px] rounded-2xl border border-slate-200 shadow-2xl max-h-[85vh] flex flex-col p-0 gap-0">
+          <DialogHeader className="px-6 pt-6 pb-2 shrink-0">
+            <DialogTitle className="text-lg font-semibold text-slate-900">
+              {editTarget ? "Edit Admin" : "Create New Admin"}
             </DialogTitle>
           </DialogHeader>
-          <div className="space-y-4 pt-4">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-600">Full Name</label>
-              <Input
-                placeholder="John Doe"
-                value={form.name}
-                onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
-                className="focus-visible:ring-blue-500 border-slate-200"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-600">Phone Number</label>
-              <Input
-                placeholder="9876543210"
-                value={form.phone}
-                onChange={e => setForm(f => ({ ...f, phone: e.target.value }))}
-                className="focus-visible:ring-blue-500 border-slate-200"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-600">Email Address</label>
-              <Input
-                placeholder="name@example.com"
-                value={form.email}
-                onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
-                className="focus-visible:ring-blue-500 border-slate-200"
-              />
-            </div>
+          <div className="flex-1 overflow-y-auto px-6 space-y-4 pt-2">
+            {[
+              { label: "Full Name",     key: "name",  type: "text",  placeholder: "John Doe" },
+              { label: "Phone Number",  key: "phone", type: "tel",   placeholder: "9876543210" },
+              { label: "Email Address", key: "email", type: "email", placeholder: "name@example.com" },
+            ].map(f => (
+              <div key={f.key} className="space-y-1">
+                <label className="text-xs font-semibold text-slate-600">{f.label}</label>
+                <Input
+                  type={f.type}
+                  placeholder={f.placeholder}
+                  value={(form as any)[f.key]}
+                  onChange={e => setForm(prev => ({ ...prev, [f.key]: e.target.value }))}
+                  className="border-slate-200 focus-visible:ring-indigo-500"
+                />
+              </div>
+            ))}
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-600">Password</label>
               <Input
                 type="password"
-                placeholder={editTarget ? "•••••••• (leave blank to keep unchanged)" : "••••••••"}
+                placeholder={editTarget ? "Leave blank to keep unchanged" : "••••••••"}
                 value={form.password}
                 onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
-                className="focus-visible:ring-blue-500 border-slate-200"
+                className="border-slate-200 focus-visible:ring-indigo-500"
               />
             </div>
-            
-            {/* Searchable Assigned Hostel Section */}
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-600">Assigned Hostel</label>
               <Select
                 value={form.hostelId != null ? String(form.hostelId) : undefined}
-                onValueChange={(v) => setForm(f => ({ ...f, hostelId: Number(v) }))}
+                onValueChange={v => setForm(f => ({ ...f, hostelId: Number(v) }))}
               >
-                <SelectTrigger className="focus:ring-blue-500 border-slate-200">
+                <SelectTrigger className="border-slate-200 focus:ring-indigo-500">
                   <SelectValue placeholder="Select Hostel" />
                 </SelectTrigger>
-                <SelectContent className="max-h-[300px]">
-                  {/* Embedded Search Bar */}
+                <SelectContent className="max-h-[280px]">
                   <div className="flex items-center px-2 py-1.5 border-b border-slate-100 sticky top-0 bg-white z-10">
                     <Search className="h-3.5 w-3.5 text-slate-400 mr-2 shrink-0" />
                     <input
-                      type="text"
-                      placeholder="Search hostel..."
+                      type="text" placeholder="Search hostel…"
                       value={hostelSearch}
-                      onChange={(e) => setHostelSearch(e.target.value)}
-                      onKeyDown={(e) => e.stopPropagation()} // Prevents spacebar or keys from closing menu
+                      onChange={e => setHostelSearch(e.target.value)}
+                      onKeyDown={e => e.stopPropagation()}
                       className="w-full text-xs bg-transparent outline-none border-none py-0.5 text-slate-800 placeholder-slate-400"
                     />
                   </div>
-                  
-                  {/* Filtered Dropdown Options */}
                   <div className="pt-1">
-                    {filteredHostels.map((h) => (
-                      <SelectItem key={h.id} value={String(h.id)}>
-                        {h.name}
-                      </SelectItem>
+                    {filteredHostels.map(h => (
+                      <SelectItem key={h.id} value={String(h.id)}>{h.name}</SelectItem>
                     ))}
                     {filteredHostels.length === 0 && (
-                      <p className="text-[11px] text-slate-400 text-center py-3">
-                        No matches found
-                      </p>
+                      <p className="text-[11px] text-slate-400 text-center py-3">No matches found</p>
                     )}
                   </div>
                 </SelectContent>
               </Select>
-              <p className="text-xs text-muted-foreground pt-1">
-                This admin's screens (Branch page, dashboard, etc.) will be scoped to this hostel.
-              </p>
+              <p className="text-xs text-slate-400 pt-0.5">Admin screens will be scoped to this hostel.</p>
             </div>
 
-            <div className="flex justify-end gap-2 pt-4 border-t border-slate-100 mt-6">
-              <Button variant="outline" className="border-slate-200 text-slate-700" onClick={() => setDialogOpen(false)}>
-                Cancel
-              </Button>
-              <Button onClick={handleSubmit} className="bg-blue-600 hover:bg-blue-700 text-white px-4">
-                {editTarget ? "Save Changes" : "Create Admin"}
-              </Button>
+            {/* ── Hostel's Subscription Plan ──────────────────────────
+                Plan is a property of the HOSTEL (see Hostel.plan on the
+                backend), not the Admin. Always rendered — even before a
+                hostel is picked — so Create and Edit look identical at
+                every step; only the *contents* change based on whether
+                form.hostelId is set yet. Once set, this shows/changes
+                that hostel's plan immediately via PATCH /hostels/{id}/plan,
+                independent of Save/Create. ──────────────────────────── */}
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-600">Hostel's Subscription Plan</label>
+              {form.hostelId == null ? (
+                <div style={{
+                  border: "1px dashed #e2e8f0", borderRadius: 8, padding: "10px 12px",
+                  fontSize: 12, color: "#94a3b8", background: "#f8fafc",
+                }}>
+                  Select a hostel above to assign or view its plan
+                </div>
+              ) : (
+                <>
+                  <Select
+                    value={selectedHostel?.planId != null ? String(selectedHostel.planId) : undefined}
+                    onValueChange={v => handleAssignPlan(form.hostelId as number, Number(v))}
+                    disabled={assigningPlan}
+                  >
+                    <SelectTrigger className="border-slate-200 focus:ring-indigo-500">
+                      <SelectValue placeholder={selectedHostel?.planName || "No plan assigned"} />
+                    </SelectTrigger>
+                    {/* FIX: without explicit popper positioning, Radix's default
+                        item-aligned placement made this dropdown float away from
+                        its own trigger (rendering up near "Assigned Hostel"
+                        instead of directly below "No plan assigned"). Anchoring
+                        it to the trigger fixes that. */}
+                    <SelectContent position="popper" sideOffset={4} className="max-h-[220px]">
+                      {plans.map(p => (
+                        <SelectItem key={p.id} value={String(p.id)}>
+                          {p.name} — ₹{p.price.toLocaleString("en-IN")}/{p.billingPeriod === "Year" ? "yr" : "mo"}
+                        </SelectItem>
+                      ))}
+                      {plans.length === 0 && (
+                        <p className="text-[11px] text-slate-400 text-center py-3">No plans created yet</p>
+                      )}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-slate-400 pt-0.5">
+                    Billed per hostel — changing it here updates every admin scoped to "{selectedHostel?.name}".
+                  </p>
+                </>
+              )}
             </div>
+
+          </div>
+
+          {/* Pinned footer — always visible regardless of scroll position above */}
+          <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100 shrink-0">
+            <Button variant="outline" className="border-slate-200 text-slate-700" onClick={() => setDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleSubmit} className="bg-indigo-600 hover:bg-indigo-700 text-white">
+              {editTarget ? "Save Changes" : "Create Admin"}
+            </Button>
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }

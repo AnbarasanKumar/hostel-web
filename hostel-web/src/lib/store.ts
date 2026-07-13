@@ -9,6 +9,7 @@ import {
   Hostel, HostelRequest, PaymentTransaction,
   PermissionCatalogItem, UserPermissionsResponse, ResponsibleContact,
   RuleRegulation, RuleRegulationRequest,
+  AppNotification, NotificationRequest, Plan, PlanRequest, PlanPageResponse,
 } from "./types";
 
 /* ── Shared helpers ───────────────────────────────────────────────────── */
@@ -389,6 +390,12 @@ export const updateHostel = async (id: number, data: HostelRequest): Promise<Hos
 
 export const deleteHostel = async (id: number): Promise<void> =>
   { guard(); await api.delete(`/hostels/${id}`); };
+
+export const updateHostelStatus = async (id: number, status: import("./types").HostelStatus): Promise<Hostel> =>
+  { guard(); return (await api.patch(`/hostels/${id}/status`, { status })).data.data; };
+
+export const getSuperAdminDashboard = async (): Promise<import("./types").SuperAdminDashboard> =>
+  (await api.get("/super-admin/dashboard")).data.data;
 
 /* ── Branches / Units ─────────────────────────────────────────────────── */
 
@@ -850,3 +857,97 @@ export const getPendingPayments = async (): Promise<PaymentTransaction[]> =>
 
 export const getAllPayments = async (): Promise<PaymentTransaction[]> =>
   (await fetchAllPayments(0, 10)).content;
+
+/* ── Notifications ─────────────────────────────────────────────────────── */
+
+export const fetchMyNotifications = async (): Promise<AppNotification[]> =>
+  (await api.get("/notifications")).data?.data ?? [];
+
+export const getMyNotifications = fetchMyNotifications;
+
+export const getUnreadNotificationCount = async (): Promise<number> =>
+  (await api.get("/notifications/unread-count")).data?.data?.count ?? 0;
+
+export const markNotificationAsRead = async (id: number): Promise<AppNotification> =>
+  d(await api.put(`/notifications/${id}/read`));
+
+export const markAllNotificationsAsRead = async (): Promise<void> => {
+  await api.put("/notifications/read-all");
+};
+
+export const deleteNotification = async (id: number): Promise<void> => {
+  await api.delete(`/notifications/${id}`);
+};
+
+/** Admin/Warden: send a custom notification/message to their branch's tenants (or another role). */
+export const createNotification = async (
+  data: NotificationRequest
+): Promise<AppNotification[]> => { guard(); return d(await api.post("/notifications", data)); };
+
+
+
+
+/* ── ADD THESE TO src/lib/store.ts ────────────────────────────────────── */
+/* Assumes backend exposes:
+     GET    /plans                     -> paginated Plan list
+     GET    /plans/:id                 -> single Plan
+     POST   /plans                     -> create Plan          (SUPER_ADMIN)
+     PUT    /plans/:id                 -> update Plan          (SUPER_ADMIN)
+     DELETE /plans/:id                 -> delete Plan          (SUPER_ADMIN)
+     PATCH  /hostels/:id/plan          -> assign plan to hostel { planId } */
+
+
+/* ── Plans CRUD ───────────────────────────────────────────────────────── */
+
+const plansInFlight = new Map<string, Promise<PlanPageResponse>>();
+
+export const fetchPlans = async (pg = 0, size = 20): Promise<PlanPageResponse> => {
+  const key = `${pg}-${size}`;
+  if (plansInFlight.has(key)) return plansInFlight.get(key)!;
+
+  const promise = (async () => {
+    try {
+      return page(await api.get("/plans", { params: { page: pg, size } })) as PlanPageResponse;
+    } finally {
+      plansInFlight.delete(key);
+    }
+  })();
+
+  plansInFlight.set(key, promise);
+  return promise;
+};
+
+export const getPlans = fetchPlans;
+
+export const getPlanById = async (id: number): Promise<Plan> =>
+  d(await api.get(`/plans/${id}`));
+
+export const createPlan = async (data: PlanRequest): Promise<Plan> => {
+  guard();
+  return d(await api.post("/plans", data));
+};
+
+export const updatePlan = async (id: number, data: PlanRequest): Promise<Plan> => {
+  guard();
+  return d(await api.put(`/plans/${id}`, data));
+};
+
+export const deletePlan = async (id: number): Promise<void> => {
+  guard();
+  await api.delete(`/plans/${id}`);
+};
+
+export const updatePlanStatus = async (id: number, status: "Active" | "Inactive"): Promise<Plan> => {
+  guard();
+  return d(await api.patch(`/plans/${id}/status`, { status }));
+};
+
+/* ── Hostel <-> Plan assignment (persisted on the hostel record) ────────
+   FIX: previously this only lived in React state (hostelPlans) and reset
+   on every page refresh. This now round-trips through the backend so the
+   assignment survives reloads and is visible from any admin session. */
+
+export const assignHostelPlan = async (hostelId: number, planId: number): Promise<import("./types").Hostel> => {
+  guard();
+  return d(await api.patch(`/hostels/${hostelId}/plan`, { planId }));
+};

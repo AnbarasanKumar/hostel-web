@@ -27,6 +27,8 @@ import RuleRegulationPage from "@/pages/RuleRegulationPage";
 import ProfilePage      from "@/pages/ProfilePage";
 import PaymentsPage     from "@/pages/PaymentsPage";
 import PermissionManagementPage from "@/pages/PermissionManagementPage";
+import SubscriptionsPage from "@/pages/SubscriptionsPage";
+import PlansPage from "@/pages/PlansPage";
 
 export const router = createBrowserRouter([
 
@@ -59,6 +61,30 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allow={["SUPER_ADMIN"]}>
             <SuperAdminPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: "/super-admin/admins",
+        element: (
+          <ProtectedRoute allow={["SUPER_ADMIN"]}>
+            <SuperAdminPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: "/super-admin/subscriptions",
+        element: (
+          <ProtectedRoute allow={["SUPER_ADMIN"]}>
+            <SubscriptionsPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: "/super-admin/plans",
+        element: (
+          <ProtectedRoute allow={["SUPER_ADMIN"]}>
+            <PlansPage />
           </ProtectedRoute>
         ),
       },
