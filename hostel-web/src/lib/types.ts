@@ -1068,26 +1068,19 @@ export interface NotificationRequest {
 }
 // ─────────────────────────────────────────────────────────────────────
 
-
-
-
-
-/* ── ADD THESE TO src/lib/types.ts ────────────────────────────────────── */
-
-// ── Plans & Pricing module ──────────────────────────────────────────────
 export interface Plan {
   id: number;
   name: string;
   price: number;
-  billingPeriod: string;       // e.g. "Month", "Year"
-  durationLabel: string;       // e.g. "1 Month"
+  billingPeriod: string;
+  durationLabel: string;
   description?: string;
-  hostelLimit: number | null;  // null = unlimited
-  branchLimit?: number | null;
-  tenantLimit?: number | null;
+  hostelLimit: number;        // mandatory now
+  branchLimit: number;        // mandatory now
+  bedLimit: number | null;    // NEW — the only optional/unlimited limit
   features: string[];
   status: "Active" | "Inactive";
-  colorHex?: string;           // accent color for UI (e.g. "#22c55e")
+  colorHex?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -1098,9 +1091,9 @@ export interface PlanRequest {
   billingPeriod: string;
   durationLabel: string;
   description?: string;
-  hostelLimit: number | null;
-  branchLimit?: number | null;
-  tenantLimit?: number | null;
+  hostelLimit: number;
+  branchLimit: number;
+  bedLimit: number | null;
   features: string[];
   status: "Active" | "Inactive";
   colorHex?: string;
@@ -1111,9 +1104,3 @@ export interface PlanPageResponse {
   totalElements: number;
   totalPages: number;
 }
-
-// Extend Hostel to carry its assigned plan (backend should return this
-// on GET /hostels once the assignment is persisted).
-// Add these fields to the existing `Hostel` interface in types.ts:
-//   plan?: string | null;
-//   planId?: number | null;
