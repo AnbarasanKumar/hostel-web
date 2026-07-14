@@ -1104,3 +1104,63 @@ export interface PlanPageResponse {
   totalElements: number;
   totalPages: number;
 }
+
+/* ── Subscriptions (Hostel/Admin <-> Plan, with billing history) ────────── */
+
+export type SubscriptionDisplayStatus = "Active" | "Expiring Soon" | "Expired" | "Cancelled";
+export type SubscriptionPaymentStatus = "Paid" | "Pending" | "Partial";
+
+export interface Subscription {
+  id: number;
+  hostelId: number;
+  hostelName: string;
+  hostelCity?: string;
+  adminId?: number | null;
+  adminName?: string | null;
+  adminEmail?: string | null;
+  planId: number;
+  planName: string;
+  colorHex?: string;
+  startDate: string;
+  endDate: string;
+  status: SubscriptionDisplayStatus;
+  paymentStatus: SubscriptionPaymentStatus;
+  amount: number;
+  billingPeriod: string;
+  nextRenewalDate: string;
+  daysToRenewal: number;
+}
+
+export interface SubscriptionRequest {
+  hostelId?: number;
+  planId: number;
+  paymentStatus?: SubscriptionPaymentStatus;
+  transactionId?: string;
+}
+
+export interface SubscriptionSummary {
+  totalSubscriptions: number;
+  activeSubscriptions: number;
+  expiringSoon: number;
+  expired: number;
+  totalRevenueThisMonth: number;
+}
+
+export interface SubscriptionPayment {
+  id: number;
+  planName: string;
+  amount: number;
+  periodStart: string;
+  periodEnd: string;
+  type: "NEW" | "RENEWAL" | "PLAN_CHANGE";
+  paymentStatus: SubscriptionPaymentStatus;
+  transactionId?: string;
+  paidAt: string;
+  recordedBy?: string;
+}
+
+export interface SubscriptionPageResponse {
+  content: Subscription[];
+  totalElements: number;
+  totalPages: number;
+}

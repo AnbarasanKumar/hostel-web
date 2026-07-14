@@ -28,6 +28,7 @@ import ProfilePage      from "@/pages/ProfilePage";
 import PaymentsPage     from "@/pages/PaymentsPage";
 import PermissionManagementPage from "@/pages/PermissionManagementPage";
 import SubscriptionsPage from "@/pages/SubscriptionsPage";
+import AdminSubscriptionPage from "@/pages/AdminSubscriptionPage";
 import PlansPage from "@/pages/PlansPage";
 
 export const router = createBrowserRouter([
@@ -137,6 +138,14 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allow={["ADMIN"]} permission="VIEW_REPORTS">
             <ReportsPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: "/subscription",
+        element: (
+          <ProtectedRoute allow={["ADMIN"]}>
+            <AdminSubscriptionPage />
           </ProtectedRoute>
         ),
       },

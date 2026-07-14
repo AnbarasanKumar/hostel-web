@@ -1,114 +1,201 @@
-import { useEffect, useState, useCallback } from "react";
-import { fetchAllPages, getHostels } from "@/lib/store";
-import { Hostel } from "@/lib/types";
+import { useEffect, useState, useCallback, useMemo } from "react";
+import {
+  fetchAllPages, getHostels, getPlans,
+  getSubscriptions, getSubscriptionSummary, getSubscriptionPaymentHistory,
+  saveSubscription, updateSubscriptionPaymentStatus, cancelSubscription,
+} from "@/lib/store";
+import {
+  Hostel, Plan, Subscription, SubscriptionSummary, SubscriptionPayment,
+} from "@/lib/types";
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import {
+  DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
+} from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import {
-  Crown, CheckCircle2, Clock, XCircle, Search, 
-  ChevronDown, Calendar, Plus, Building2, Eye, MoreVertical, IndianRupee,
-  ChevronLeft, ChevronRight, RefreshCw
+  Crown, CheckCircle2, Clock, XCircle, Search,
+  ChevronDown, Plus, Building2, Eye, MoreVertical, IndianRupee,
+  ChevronLeft, ChevronRight, RefreshCw, RotateCw, Ban, BadgeCheck,
 } from "lucide-react";
 
+const PAGE_SIZE = 10;
+
+const formatCurrency = (value: number) =>
+  new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value || 0);
+
+const formatDate = (iso?: string) =>
+  iso ? new Date(iso).toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+
+const billingPeriodLabel = (period: string) =>
+  period === "Month" ? "Month" : period === "Quarter" ? "3 Months" : period === "Year" ? "Year" : period;
+
+const planBadgeStyle = (planName: string, colorHex?: string) => {
+  if (colorHex) return { background: `${colorHex}1a`, color: colorHex };
+  // Fallback palette for plans without a stored accent color
+  const lower = (planName || "").toLowerCase();
+  if (lower.includes("enterprise")) return { background: "#f3e8ff", color: "#8b5cf6" };
+  if (lower.includes("professional")) return { background: "#eff6ff", color: "#3b82f6" };
+  return { background: "#dcfce7", color: "#22c55e" };
+};
+
 export default function SubscriptionsPage() {
-  const [hostels, setHostels] = useState<Hostel[]>([]);
+  // ── Table data (real, backend-persisted) ────────────────────────────
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(0);
+
+  const [summary, setSummary] = useState<SubscriptionSummary | null>(null);
+
+  const [hostels, setHostels] = useState<Hostel[]>([]);
+  const [plans, setPlans] = useState<Plan[]>([]);
+
+  // ── Filters ──────────────────────────────────────────────────────────
   const [searchTerm, setSearchTerm] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All Status");
+  const [planFilter, setPlanFilter] = useState<string>("All Plans");
+  const [paymentFilter, setPaymentFilter] = useState("All");
+
+  const loadLookups = useCallback(async () => {
+    try {
+      const [hostelList, planList] = await Promise.all([
+        fetchAllPages<Hostel>((pg, size) => getHostels(pg, size), 50),
+        fetchAllPages<Plan>((pg, size) => getPlans(pg, size), 50),
+      ]);
+      setHostels(hostelList);
+      setPlans(planList);
+    } catch {
+      // Non-fatal — only powers the filter/Add-Subscription dropdowns.
+    }
+  }, []);
+
+  const loadSummary = useCallback(async () => {
+    try {
+      setSummary(await getSubscriptionSummary());
+    } catch {
+      // Stat cards just stay blank if this fails; the table below still works.
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await fetchAllPages<Hostel>((pg, size) => getHostels(pg, size), 50);
-      setHostels(list);
+      const selectedPlan = plans.find(p => p.name === planFilter);
+      const res = await getSubscriptions(page, PAGE_SIZE, {
+        status: statusFilter === "All Status" ? undefined : statusFilter,
+        planId: planFilter === "All Plans" ? undefined : selectedPlan?.id,
+        paymentStatus: paymentFilter === "All" ? undefined : paymentFilter,
+        search: searchTerm || undefined,
+      });
+      setSubscriptions(res.content);
+      setTotal(res.totalElements);
     } catch {
-      toast.error("Failed to load hostels");
+      toast.error("Failed to load subscriptions");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page, statusFilter, planFilter, paymentFilter, searchTerm, plans]);
 
+  useEffect(() => { loadLookups(); loadSummary(); }, [loadLookups, loadSummary]);
   useEffect(() => { load(); }, [load]);
 
-  // Derive mock details from real hostel list
-  const plans = ["Enterprise", "Professional", "Professional", "Starter", "Starter"];
-  const statuses = ["Active", "Active", "Expiring Soon", "Active", "Expired"];
-  const paymentStatuses = ["Paid", "Paid", "Paid", "Pending", "Paid"];
-  
-  const subscriptionRows = hostels.map((h, i) => {
-    const plan = (h as any).plan || plans[i % plans.length];
-    const status = (h as any).subscriptionStatus || statuses[i % statuses.length];
-    const paymentStatus = paymentStatuses[i % paymentStatuses.length];
-    
-    // Check if the backend provided an amount, otherwise infer from plan
-    const backendAmount = (h as any).amount;
-    const amountValue = backendAmount ? Number(backendAmount) : (plan === "Enterprise" ? 24999 : plan === "Professional" ? 14999 : 4999);
-    
-    const amount = new Intl.NumberFormat('en-IN', { 
-      style: 'currency', 
-      currency: 'INR', 
-      maximumFractionDigits: 0 
-    }).format(amountValue);
-    
-    // Create deterministic dates based on index to mock expiry
-    const startObj = new Date();
-    startObj.setFullYear(startObj.getFullYear() - 1);
-    startObj.setDate(startObj.getDate() + (30 - i * 7));
-    const endObj = new Date(startObj);
-    endObj.setFullYear(endObj.getFullYear() + 1);
+  // Reset to page 0 whenever a filter changes so the user isn't stranded on
+  // a now-nonexistent page.
+  useEffect(() => { setPage(0); }, [statusFilter, planFilter, paymentFilter, searchTerm]);
 
-    const periodStart = startObj.toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" });
-    const periodEnd = endObj.toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" });
-    const renewalDate = periodEnd;
-    
-    const diffTime = endObj.getTime() - new Date().getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    
-    let renewalDays = "";
-    let renewalStatus = "success";
-    if (diffDays > 0) {
-      renewalDays = `In ${diffDays} days`;
-    } else {
-      renewalDays = "Expired";
-      renewalStatus = "danger";
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const refreshAll = () => { load(); loadSummary(); };
+
+  // ── Add / Renew / Switch Plan dialog ────────────────────────────────
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogHostelId, setDialogHostelId] = useState<number | null>(null);
+  const [dialogPlanId, setDialogPlanId] = useState<number | null>(null);
+  const [dialogPaymentStatus, setDialogPaymentStatus] = useState<"Paid" | "Pending">("Paid");
+  const [dialogTxnId, setDialogTxnId] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const openAddDialog = (hostelId?: number, planId?: number) => {
+    setDialogHostelId(hostelId ?? null);
+    setDialogPlanId(planId ?? null);
+    setDialogPaymentStatus("Paid");
+    setDialogTxnId("");
+    setDialogOpen(true);
+  };
+
+  const handleSaveSubscription = async () => {
+    if (!dialogHostelId) { toast.error("Select a hostel"); return; }
+    if (!dialogPlanId) { toast.error("Select a plan"); return; }
+
+    setSaving(true);
+    try {
+      await saveSubscription({
+        hostelId: dialogHostelId,
+        planId: dialogPlanId,
+        paymentStatus: dialogPaymentStatus,
+        transactionId: dialogTxnId || undefined,
+      });
+      toast.success("Subscription saved");
+      setDialogOpen(false);
+      refreshAll();
+    } catch (e: any) {
+      toast.error(e?.response?.data?.message || "Failed to save subscription");
+    } finally {
+      setSaving(false);
     }
-    
-    if (status === "Expired") {
-      renewalDays = "Expired";
-      renewalStatus = "danger";
+  };
+
+  // ── View / history dialog ────────────────────────────────────────────
+  const [historyFor, setHistoryFor] = useState<Subscription | null>(null);
+  const [history, setHistory] = useState<SubscriptionPayment[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  const openHistory = async (row: Subscription) => {
+    setHistoryFor(row);
+    setHistoryLoading(true);
+    try {
+      setHistory(await getSubscriptionPaymentHistory(row.hostelId));
+    } catch {
+      toast.error("Failed to load payment history");
+    } finally {
+      setHistoryLoading(false);
     }
+  };
 
-    return {
-      id: h.id,
-      hostel: h.name,
-      admin: (h as any).ownerName || "Ravi Kumar",
-      location: h.address || "Bangalore, Karnataka",
-      plan,
-      periodStart,
-      periodEnd,
-      status,
-      paymentStatus,
-      amount,
-      amountValue,
-      renewalDate,
-      renewalDays,
-      renewalStatus
-    };
-  });
+  const handleMarkPaid = async (row: Subscription) => {
+    try {
+      await updateSubscriptionPaymentStatus(row.id, "Paid");
+      toast.success(`Marked ${row.hostelName}'s payment as Paid`);
+      refreshAll();
+    } catch (e: any) {
+      toast.error(e?.response?.data?.message || "Failed to update payment status");
+    }
+  };
 
-  const filtered = subscriptionRows.filter(r =>
-    r.hostel.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    r.plan.toLowerCase().includes(searchTerm.toLowerCase())
+  const handleCancel = async (row: Subscription) => {
+    if (!confirm(`Cancel ${row.hostelName}'s subscription?`)) return;
+    try {
+      await cancelSubscription(row.hostelId);
+      toast.success("Subscription cancelled");
+      refreshAll();
+    } catch (e: any) {
+      toast.error(e?.response?.data?.message || "Failed to cancel subscription");
+    }
+  };
+
+  // Hostels not shown in the current filtered page still need to be
+  // selectable when starting a brand-new subscription from scratch.
+  const hostelOptions = useMemo(
+    () => hostels.slice().sort((a, b) => a.name.localeCompare(b.name)),
+    [hostels]
   );
-
-  const activeCount = subscriptionRows.filter(r => r.status === "Active").length;
-  const expiringSoonCount = subscriptionRows.filter(r => r.status === "Expiring Soon").length;
-  const expiredCount = subscriptionRows.filter(r => r.status === "Expired").length;
-  
-  // Calculate total revenue from data
-  const totalRevenueValue = subscriptionRows.reduce((sum, row) => sum + row.amountValue, 0);
-  const formattedTotalRevenue = new Intl.NumberFormat('en-IN', { 
-    style: 'currency', 
-    currency: 'INR', 
-    maximumFractionDigits: 0 
-  }).format(totalRevenueValue);
 
   return (
     <>
@@ -458,7 +545,7 @@ export default function SubscriptionsPage() {
             </div>
             <div className="sub-stat-content">
               <span className="sub-stat-title">Total Subscriptions</span>
-              <span className="sub-stat-value">{loading ? "—" : subscriptionRows.length}</span>
+              <span className="sub-stat-value">{summary ? summary.totalSubscriptions : "—"}</span>
               <span className="sub-stat-subtext">All Subscriptions</span>
             </div>
           </div>
@@ -469,7 +556,7 @@ export default function SubscriptionsPage() {
             </div>
             <div className="sub-stat-content">
               <span className="sub-stat-title">Active Subscriptions</span>
-              <span className="sub-stat-value">{loading ? "—" : activeCount}</span>
+              <span className="sub-stat-value">{summary ? summary.activeSubscriptions : "—"}</span>
               <span className="sub-stat-subtext">Currently Active</span>
             </div>
           </div>
@@ -480,7 +567,7 @@ export default function SubscriptionsPage() {
             </div>
             <div className="sub-stat-content">
               <span className="sub-stat-title">Expiring Soon</span>
-              <span className="sub-stat-value">{loading ? "—" : expiringSoonCount}</span>
+              <span className="sub-stat-value">{summary ? summary.expiringSoon : "—"}</span>
               <span className="sub-stat-subtext">Next 30 Days</span>
             </div>
           </div>
@@ -491,7 +578,7 @@ export default function SubscriptionsPage() {
             </div>
             <div className="sub-stat-content">
               <span className="sub-stat-title">Expired</span>
-              <span className="sub-stat-value">{loading ? "—" : expiredCount}</span>
+              <span className="sub-stat-value">{summary ? summary.expired : "—"}</span>
               <span className="sub-stat-subtext">Subscriptions</span>
             </div>
           </div>
@@ -502,7 +589,7 @@ export default function SubscriptionsPage() {
             </div>
             <div className="sub-stat-content">
               <span className="sub-stat-title">Total Revenue</span>
-              <span className="sub-stat-value">{loading ? "—" : formattedTotalRevenue}</span>
+              <span className="sub-stat-value">{summary ? formatCurrency(summary.totalRevenueThisMonth) : "—"}</span>
               <span className="sub-stat-subtext">This Month</span>
             </div>
           </div>
@@ -514,8 +601,8 @@ export default function SubscriptionsPage() {
             <div className="sub-filters-left">
               <div className="sub-input-wrap">
                 <Search size={14} color="#94a3b8" />
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   placeholder="Search subscriptions..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
@@ -523,36 +610,53 @@ export default function SubscriptionsPage() {
               </div>
               <div className="sub-filter-group">
                 <span className="sub-filter-label">Status</span>
-                <div className="sub-select">
-                  <span>All Status</span>
-                  <ChevronDown size={14} color="#94a3b8" />
-                </div>
+                <Select value={statusFilter} onValueChange={setStatusFilter}>
+                  <SelectTrigger className="sub-select !h-9 !w-[140px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All Status">All Status</SelectItem>
+                    <SelectItem value="Active">Active</SelectItem>
+                    <SelectItem value="Expiring Soon">Expiring Soon</SelectItem>
+                    <SelectItem value="Expired">Expired</SelectItem>
+                    <SelectItem value="Cancelled">Cancelled</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="sub-filter-group">
                 <span className="sub-filter-label">Plan</span>
-                <div className="sub-select">
-                  <span>All Plans</span>
-                  <ChevronDown size={14} color="#94a3b8" />
-                </div>
+                <Select value={planFilter} onValueChange={setPlanFilter}>
+                  <SelectTrigger className="sub-select !h-9 !w-[140px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All Plans">All Plans</SelectItem>
+                    {plans.map(p => (
+                      <SelectItem key={p.id} value={p.name}>{p.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="sub-filter-group">
                 <span className="sub-filter-label">Payment Status</span>
-                <div className="sub-select">
-                  <span>All</span>
-                  <ChevronDown size={14} color="#94a3b8" />
-                </div>
+                <Select value={paymentFilter} onValueChange={setPaymentFilter}>
+                  <SelectTrigger className="sub-select !h-9 !w-[120px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All">All</SelectItem>
+                    <SelectItem value="Paid">Paid</SelectItem>
+                    <SelectItem value="Pending">Pending</SelectItem>
+                    <SelectItem value="Partial">Partial</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
             <div className="sub-filters-right">
-              <div className="sub-date">
-                <Calendar size={14} />
-                <span>May 28, 2025 - Jun 27, 2025</span>
-                <ChevronDown size={14} color="#94a3b8" />
-              </div>
-              <button type="button" className="sub-add-btn">
+              <button type="button" className="sub-add-btn" onClick={() => openAddDialog()}>
                 <Plus size={14} /> Add Subscription
               </button>
-              <button type="button" className="sub-refresh-btn" onClick={load}>
+              <button type="button" className="sub-refresh-btn" onClick={refreshAll} title="Refresh">
                 <RefreshCw size={14} style={{ animation: loading ? "spin 1s linear infinite" : "none" }} />
               </button>
             </div>
@@ -579,14 +683,14 @@ export default function SubscriptionsPage() {
                       Loading subscriptions...
                     </td>
                   </tr>
-                ) : filtered.length === 0 ? (
+                ) : subscriptions.length === 0 ? (
                   <tr>
                     <td colSpan={8} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
-                      No subscriptions found matching "{searchTerm}".
+                      No subscriptions found{searchTerm ? ` matching "${searchTerm}"` : ""}.
                     </td>
                   </tr>
                 ) : (
-                  filtered.map((row) => (
+                  subscriptions.map((row) => (
                     <tr key={row.id}>
                       <td>
                         <div style={{ display: "flex", gap: "10px", alignItems: "flex-start" }}>
@@ -594,21 +698,19 @@ export default function SubscriptionsPage() {
                             <Building2 size={14} color="#3b82f6" />
                           </div>
                           <div style={{ display: "flex", flexDirection: "column", gap: "1px" }}>
-                            <span style={{ fontSize: 12, fontWeight: 700, color: "#0f172a" }}>{row.hostel}</span>
-                            <span style={{ fontSize: 11, color: "#64748b" }}>{row.admin}</span>
-                            <span style={{ fontSize: 11, color: "#94a3b8" }}>{row.location}</span>
+                            <span style={{ fontSize: 12, fontWeight: 700, color: "#0f172a" }}>{row.hostelName}</span>
+                            <span style={{ fontSize: 11, color: "#64748b" }}>{row.adminName || "—"}</span>
+                            <span style={{ fontSize: 11, color: "#94a3b8" }}>{row.hostelCity || ""}</span>
                           </div>
                         </div>
                       </td>
                       <td>
-                        {row.plan === "Enterprise" && <span className="sub-plan-badge" style={{ background: "#f3e8ff", color: "#8b5cf6" }}>Enterprise</span>}
-                        {row.plan === "Professional" && <span className="sub-plan-badge" style={{ background: "#eff6ff", color: "#3b82f6" }}>Professional</span>}
-                        {row.plan === "Starter" && <span className="sub-plan-badge" style={{ background: "#dcfce7", color: "#22c55e" }}>Starter</span>}
+                        <span className="sub-plan-badge" style={planBadgeStyle(row.planName, row.colorHex)}>{row.planName}</span>
                       </td>
                       <td>
                         <div style={{ display: "flex", flexDirection: "column", gap: "1px", fontSize: 12, color: "#0f172a", fontWeight: 500 }}>
-                          <span>{row.periodStart}</span>
-                          <span style={{ color: "#64748b", fontWeight: 400 }}>to {row.periodEnd}</span>
+                          <span>{formatDate(row.startDate)}</span>
+                          <span style={{ color: "#64748b", fontWeight: 400 }}>to {formatDate(row.endDate)}</span>
                         </div>
                       </td>
                       <td>
@@ -620,6 +722,10 @@ export default function SubscriptionsPage() {
                           <div className="sub-status" style={{ color: "#f97316", background: "#fff7ed", padding: "4px 8px", borderRadius: 4 }}>
                             <div className="sub-status-dot" style={{ background: "#f97316" }} /> Expiring Soon
                           </div>
+                        ) : row.status === "Cancelled" ? (
+                          <div className="sub-status" style={{ color: "#64748b", background: "#f1f5f9", padding: "4px 8px", borderRadius: 4 }}>
+                            Cancelled
+                          </div>
                         ) : (
                           <div className="sub-status" style={{ color: "#ef4444", background: "#fee2e2", padding: "4px 8px", borderRadius: 4 }}>
                             Expired
@@ -629,6 +735,8 @@ export default function SubscriptionsPage() {
                       <td>
                         {row.paymentStatus === "Paid" ? (
                           <div className="sub-pay-badge" style={{ background: "#dcfce7", color: "#22c55e" }}>Paid</div>
+                        ) : row.paymentStatus === "Partial" ? (
+                          <div className="sub-pay-badge" style={{ background: "#e0f2fe", color: "#0ea5e9" }}>Partial</div>
                         ) : (
                           <div className="sub-pay-badge" style={{ background: "#ffedd5", color: "#f97316" }}>
                             <div className="sub-status-dot" style={{ background: "#f97316" }} /> Pending
@@ -637,23 +745,44 @@ export default function SubscriptionsPage() {
                       </td>
                       <td>
                         <div style={{ display: "flex", flexDirection: "column", gap: "1px", fontSize: 12, color: "#0f172a", fontWeight: 700 }}>
-                          <span>{row.amount}</span>
-                          <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 11 }}>/ Year</span>
+                          <span>{formatCurrency(row.amount)}</span>
+                          <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 11 }}>/ {billingPeriodLabel(row.billingPeriod)}</span>
                         </div>
                       </td>
                       <td>
                         <div style={{ display: "flex", flexDirection: "column", gap: "1px", fontSize: 12, color: "#0f172a", fontWeight: 500 }}>
-                          <span>{row.renewalDate}</span>
-                          <span style={{ color: row.renewalStatus === "success" ? "#22c55e" : "#ef4444", fontWeight: 400 }}>{row.renewalDays}</span>
+                          <span>{formatDate(row.nextRenewalDate)}</span>
+                          <span style={{ color: row.daysToRenewal >= 0 ? "#22c55e" : "#ef4444", fontWeight: 400 }}>
+                            {row.status === "Cancelled" ? "—" : row.daysToRenewal >= 0 ? `In ${row.daysToRenewal} days` : "Expired"}
+                          </span>
                         </div>
                       </td>
                       <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
-                        <button type="button" className="sub-action-btn" title="View">
+                        <button type="button" className="sub-action-btn" title="View" onClick={() => openHistory(row)}>
                           <Eye size={12} />
                         </button>
-                        <button type="button" className="sub-action-btn" style={{ marginRight: 0 }} title="More">
-                          <MoreVertical size={12} />
-                        </button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button type="button" className="sub-action-btn" style={{ marginRight: 0 }} title="More">
+                              <MoreVertical size={12} />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onClick={() => openAddDialog(row.hostelId, row.planId)}>
+                              <RotateCw size={14} className="mr-2" /> Renew / Change Plan
+                            </DropdownMenuItem>
+                            {row.paymentStatus !== "Paid" && (
+                              <DropdownMenuItem onClick={() => handleMarkPaid(row)}>
+                                <BadgeCheck size={14} className="mr-2" /> Mark as Paid
+                              </DropdownMenuItem>
+                            )}
+                            {row.status !== "Cancelled" && (
+                              <DropdownMenuItem onClick={() => handleCancel(row)} className="text-red-600">
+                                <Ban size={14} className="mr-2" /> Cancel Subscription
+                              </DropdownMenuItem>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </td>
                     </tr>
                   ))
@@ -663,18 +792,154 @@ export default function SubscriptionsPage() {
           </div>
 
           <div className="sub-footer">
-            <span className="sub-footer-text">Showing {filtered.length > 0 ? 1 : 0} to {filtered.length} of {subscriptionRows.length} subscriptions</span>
+            <span className="sub-footer-text">
+              Showing {subscriptions.length > 0 ? page * PAGE_SIZE + 1 : 0} to {page * PAGE_SIZE + subscriptions.length} of {total} subscriptions
+            </span>
             <div className="sub-pagination">
-              <button type="button" className="sub-page-btn"><ChevronLeft size={14} /></button>
-              <button type="button" className="sub-page-btn active">1</button>
-              <button type="button" className="sub-page-btn"><ChevronRight size={14} /></button>
+              <button type="button" className="sub-page-btn" disabled={page === 0} onClick={() => setPage(p => Math.max(0, p - 1))}>
+                <ChevronLeft size={14} />
+              </button>
+              <button type="button" className="sub-page-btn active">{page + 1}</button>
+              <button type="button" className="sub-page-btn" disabled={page + 1 >= totalPages} onClick={() => setPage(p => p + 1)}>
+                <ChevronRight size={14} />
+              </button>
               <div className="sub-per-page">
-                10 / page <ChevronDown size={12} />
+                {PAGE_SIZE} / page <ChevronDown size={12} />
               </div>
             </div>
           </div>
         </div>
       </div>
+
+      {/* ════ Add / Renew / Switch Plan Dialog ════ */}
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="sm:max-w-[440px] rounded-2xl border border-slate-200 shadow-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold text-slate-900">
+              {dialogHostelId && subscriptions.some(s => s.hostelId === dialogHostelId) ? "Renew / Change Plan" : "Add Subscription"}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-slate-600">Hostel</label>
+              <Select
+                value={dialogHostelId ? String(dialogHostelId) : undefined}
+                onValueChange={(v) => setDialogHostelId(Number(v))}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Select a hostel" />
+                </SelectTrigger>
+                <SelectContent>
+                  {hostelOptions.map(h => (
+                    <SelectItem key={h.id} value={String(h.id)}>{h.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-slate-600">Plan</label>
+              <Select
+                value={dialogPlanId ? String(dialogPlanId) : undefined}
+                onValueChange={(v) => setDialogPlanId(Number(v))}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Select a plan" />
+                </SelectTrigger>
+                <SelectContent>
+                  {plans.map(p => (
+                    <SelectItem key={p.id} value={String(p.id)}>
+                      {p.name} — {formatCurrency(p.price)} / {billingPeriodLabel(p.billingPeriod)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-slate-600">Payment Status</label>
+              <Select value={dialogPaymentStatus} onValueChange={(v) => setDialogPaymentStatus(v as "Paid" | "Pending")}>
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Paid">Paid</SelectItem>
+                  <SelectItem value="Pending">Pending</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-slate-600">Transaction / Reference ID (optional)</label>
+              <Input
+                value={dialogTxnId}
+                onChange={(e) => setDialogTxnId(e.target.value)}
+                placeholder="e.g. UPI ref, invoice no."
+              />
+            </div>
+
+            <p className="text-xs text-slate-400">
+              Picking the hostel's current plan again records a renewal (extends the validity period).
+              Picking a different plan switches the hostel to it and resets the billing period from today.
+            </p>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" className="border-slate-200 text-slate-700" onClick={() => setDialogOpen(false)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button onClick={handleSaveSubscription} disabled={saving} className="bg-blue-600 hover:bg-blue-700">
+              {saving ? "Saving..." : "Save Subscription"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ════ Payment History Dialog ════ */}
+      <Dialog open={!!historyFor} onOpenChange={(open) => !open && setHistoryFor(null)}>
+        <DialogContent className="sm:max-w-[560px] rounded-2xl border border-slate-200 shadow-2xl p-0 overflow-hidden">
+          <DialogHeader className="px-6 py-4 border-b border-slate-100 bg-slate-50/50">
+            <DialogTitle className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+              <Building2 size={18} className="text-blue-500" />
+              {historyFor?.hostelName} — Payment History
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="px-6 py-4 max-h-[400px] overflow-y-auto">
+            {historyLoading ? (
+              <p className="text-sm text-slate-400 text-center py-8">Loading history...</p>
+            ) : history.length === 0 ? (
+              <p className="text-sm text-slate-400 text-center py-8">No payment history yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {history.map((h) => (
+                  <div key={h.id} className="flex items-center justify-between p-3 rounded-xl border border-slate-100">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900">
+                        {h.planName}{" "}
+                        <span className="text-xs font-normal text-slate-400">
+                          ({h.type === "NEW" ? "New" : h.type === "RENEWAL" ? "Renewal" : "Plan Change"})
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {formatDate(h.periodStart)} → {formatDate(h.periodEnd)}
+                      </div>
+                      <div className="text-xs text-slate-400">Paid on {formatDate(h.paidAt)}{h.recordedBy ? ` · ${h.recordedBy}` : ""}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-sm font-bold text-slate-900">{formatCurrency(h.amount)}</div>
+                      <div className={`text-xs font-medium ${h.paymentStatus === "Paid" ? "text-green-600" : "text-orange-500"}`}>
+                        {h.paymentStatus}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

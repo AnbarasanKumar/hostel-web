@@ -10,6 +10,8 @@ import {
   PermissionCatalogItem, UserPermissionsResponse, ResponsibleContact,
   RuleRegulation, RuleRegulationRequest,
   AppNotification, NotificationRequest, Plan, PlanRequest, PlanPageResponse,
+  Subscription, SubscriptionRequest, SubscriptionSummary, SubscriptionPayment,
+  SubscriptionPageResponse,
 } from "./types";
 
 /* ── Shared helpers ───────────────────────────────────────────────────── */
@@ -950,4 +952,71 @@ export const updatePlanStatus = async (id: number, status: "Active" | "Inactive"
 export const assignHostelPlan = async (hostelId: number, planId: number): Promise<import("./types").Hostel> => {
   guard();
   return d(await api.patch(`/hostels/${hostelId}/plan`, { planId }));
+};
+
+/* ── Subscriptions ────────────────────────────────────────────────────────
+   Backend:
+     GET    /subscriptions                       -> paginated list + filters   (SUPER_ADMIN)
+     GET    /subscriptions/summary                -> stat-card totals          (SUPER_ADMIN)
+     GET    /subscriptions/hostel/:hostelId        -> single subscription      (SUPER_ADMIN)
+     GET    /subscriptions/hostel/:hostelId/payments -> payment history        (SUPER_ADMIN)
+     POST   /subscriptions                        -> activate/switch/renew    (SUPER_ADMIN)
+     PATCH  /subscriptions/:id/payment-status      -> mark paid/pending        (SUPER_ADMIN)
+     DELETE /subscriptions/hostel/:hostelId        -> cancel                   (SUPER_ADMIN)
+     GET    /subscriptions/me                      -> own hostel's subscription (ADMIN)
+     GET    /subscriptions/me/payments             -> own payment history       (ADMIN)
+     POST   /subscriptions/me                      -> activate/switch/renew own (ADMIN) */
+
+export const fetchSubscriptions = async (
+  pg = 0,
+  size = 10,
+  filters?: { status?: string; planId?: number; paymentStatus?: string; search?: string }
+): Promise<SubscriptionPageResponse> =>
+  page(
+    await api.get("/subscriptions", {
+      params: { page: pg, size, ...filters },
+    })
+  ) as SubscriptionPageResponse;
+
+export const getSubscriptions = fetchSubscriptions;
+
+export const getSubscriptionSummary = async (): Promise<SubscriptionSummary> =>
+  d(await api.get("/subscriptions/summary"));
+
+export const getSubscriptionByHostel = async (hostelId: number): Promise<Subscription> =>
+  d(await api.get(`/subscriptions/hostel/${hostelId}`));
+
+export const getSubscriptionPaymentHistory = async (hostelId: number): Promise<SubscriptionPayment[]> =>
+  d(await api.get(`/subscriptions/hostel/${hostelId}/payments`));
+
+/** Activate a new plan, switch plans, or renew — for any hostel (SUPER_ADMIN). */
+export const saveSubscription = async (data: SubscriptionRequest): Promise<Subscription> => {
+  guard();
+  return d(await api.post("/subscriptions", data));
+};
+
+export const updateSubscriptionPaymentStatus = async (
+  subscriptionId: number,
+  paymentStatus: "Paid" | "Pending" | "Partial"
+): Promise<Subscription> => {
+  guard();
+  return d(await api.patch(`/subscriptions/${subscriptionId}/payment-status`, { paymentStatus }));
+};
+
+export const cancelSubscription = async (hostelId: number): Promise<void> => {
+  guard();
+  await api.delete(`/subscriptions/hostel/${hostelId}`);
+};
+
+/* ── Admin self-service (own hostel only) ──────────────────────────────── */
+
+export const getMySubscription = async (): Promise<Subscription> =>
+  d(await api.get("/subscriptions/me"));
+
+export const getMySubscriptionPaymentHistory = async (): Promise<SubscriptionPayment[]> =>
+  d(await api.get("/subscriptions/me/payments"));
+
+export const subscribeMyHostel = async (data: SubscriptionRequest): Promise<Subscription> => {
+  guard();
+  return d(await api.post("/subscriptions/me", data));
 };

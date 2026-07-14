@@ -25,7 +25,10 @@ const navItems = [
   { to: "/super-admin/admins",        label: "Admins",              icon: Users,           color: "text-violet-400",  allow: ["SUPER_ADMIN"] },
   { to: "/permissions",               label: "Permissions",         icon: ShieldCheck,     color: "text-indigo-400",  allow: ["SUPER_ADMIN", "ADMIN", "WARDEN"] },
   { to: "/super-admin/plans",         label: "Plans",               icon: Layers,          color: "text-emerald-400", allow: ["SUPER_ADMIN"] },
-  { to: "/super-admin/subscriptions", label: "Subscriptions",       icon: Crown,           color: "text-amber-400",   allow: ["SUPER_ADMIN" , "ADMIN"] },
+  { to: "/super-admin/subscriptions", label: "Subscriptions",       icon: Crown,           color: "text-amber-400",   allow: ["SUPER_ADMIN"] },
+
+  // ── ADMIN — self-service subscription ───────────────────────────────────
+  { to: "/subscription",              label: "My Subscription",     icon: Crown,           color: "text-amber-400",   allow: ["ADMIN"] },
  
 
   // ── ADMIN / WARDEN / TENANT ─────────────────────────────────────────────
