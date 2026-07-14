@@ -1,7 +1,7 @@
 import { Link, useLocation, Outlet, Navigate } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
-import { getUserRole, logout, hasPermission, hasAnyPermission, getUserPermissions } from "@/lib/auth";
-import { getMyProfile, getResponsibleContact } from "@/lib/store";
+import { getUserRole, logout, hasPermission, hasAnyPermission, getUserPermissions, isSubscriptionExpired, setSubscriptionExpired } from "@/lib/auth";
+import { getMyProfile, getResponsibleContact, getMySubscription } from "@/lib/store";
 import type { ResponsibleContact } from "@/lib/types";
 
 import {
@@ -9,7 +9,7 @@ import {
   Menu, X, GitBranch, TableProperties, BedDouble, BookUser,
   Megaphone, MessageSquareWarning, UtensilsCrossed, FileBarChart2,
   ShieldCheck, ChevronRight, ChevronDown, User, Building, CreditCard,
-  Crown, Layers, ScrollText, Search,
+  Crown, Layers, ScrollText, Search, AlertTriangle,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -78,6 +78,14 @@ export default function AppLayout() {
 
   const [contact, setContact] = useState<ResponsibleContact | null>(null);
 
+  // ── Subscription Expired mode (ADMIN only) ──────────────────────────────
+  // Seeded from the flag set at login so there's no flicker into a page the
+  // Admin isn't allowed to see; re-confirmed against the live subscription
+  // below in case it lapsed or was renewed since then.
+  const [subscriptionLocked, setSubscriptionLocked] = useState<boolean>(
+    role === "ADMIN" && isSubscriptionExpired()
+  );
+
   const [userName, setUserName] = useState<string>(
     sessionStorage.getItem("userName") ??
     sessionStorage.getItem("name") ??
@@ -122,6 +130,30 @@ export default function AppLayout() {
     return () => { cancelled = true; };
   }, []);
 
+  // Re-confirm subscription status against the live record — the login-time
+  // flag is only a snapshot, and this catches a plan that lapsed mid-session
+  // or was renewed elsewhere. Skipped for non-ADMIN roles entirely.
+  useEffect(() => {
+    if (role !== "ADMIN") return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const sub = await getMySubscription();
+        if (cancelled) return;
+        const expired = sub.status === "Expired";
+        setSubscriptionExpired(expired);
+        setSubscriptionLocked(expired);
+      } catch {
+        // No subscription activated yet — nothing to lock against.
+        if (cancelled) return;
+        setSubscriptionExpired(false);
+        setSubscriptionLocked(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [role]);
+
+
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
@@ -133,6 +165,7 @@ export default function AppLayout() {
   }, []);
 
   const visibleItems = navItems.filter((item) => {
+    if (subscriptionLocked) return item.to === "/subscription";
     if (!item.allow.includes(role?.toUpperCase() ?? "")) return false;
     if (item.permission && !hasPermission(item.permission)) return false;
     if (item.anyOf && !hasAnyPermission(item.anyOf)) return false;
@@ -140,7 +173,7 @@ export default function AppLayout() {
   });
 
   const noPermissionsAssigned =
-    role !== "SUPER_ADMIN" && getUserPermissions().length === 0;
+    !subscriptionLocked && role !== "SUPER_ADMIN" && getUserPermissions().length === 0;
 
   useEffect(() => {
     let cancelled = false;
@@ -172,6 +205,14 @@ export default function AppLayout() {
       </>
     );
   };
+
+  // Subscription Expired mode: an Admin whose hostel subscription has
+  // lapsed can only ever reach /subscription. Every other route — including
+  // deep links and back-button navigation — bounces back here. Placed after
+  // every hook above so it never changes how many hooks this component runs.
+  if (subscriptionLocked && pathname !== "/subscription") {
+    return <Navigate to="/subscription" replace />;
+  }
 
   return (
     <div className="flex h-screen overflow-hidden bg-[#f5f6f8]">
@@ -218,6 +259,17 @@ export default function AppLayout() {
           <p className="px-3 mb-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/25">
             {role === "SUPER_ADMIN" ? "Platform Management" : "Navigation"}
           </p>
+
+          {subscriptionLocked && (
+            <div className="mx-1 mb-3 rounded-lg bg-red-500/10 border border-red-500/20 px-3 py-2.5">
+              <p className="text-[11px] font-medium text-red-300 leading-snug flex items-center gap-1.5">
+                <AlertTriangle className="h-3 w-3 shrink-0" /> Subscription Expired
+              </p>
+              <p className="text-[10px] text-red-300/70 mt-1 leading-snug">
+                Renew your plan below to restore full access.
+              </p>
+            </div>
+          )}
 
           {noPermissionsAssigned && (
             <div className="mx-1 mb-3 rounded-lg bg-amber-500/10 border border-amber-500/20 px-3 py-2.5">
@@ -309,7 +361,7 @@ export default function AppLayout() {
             </div>
 
             {/* NOTIFICATIONS */}
-            <NotificationBell />
+            {!subscriptionLocked && <NotificationBell />}
 
             {/* PROFILE DROPDOWN */}
             <div className="relative shrink-0" ref={profileRef}>
@@ -351,16 +403,18 @@ export default function AppLayout() {
                     </span>
                   </div>
 
-                  <div className="py-1.5">
-                    <Link
-                      to="/profile"
-                      onClick={() => setProfileOpen(false)}
-                      className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-600 hover:bg-gray-50 transition-colors"
-                    >
-                      <User className="h-4 w-4 text-gray-400" />
-                      Profile
-                    </Link>
-                  </div>
+                  {!subscriptionLocked && (
+                    <div className="py-1.5">
+                      <Link
+                        to="/profile"
+                        onClick={() => setProfileOpen(false)}
+                        className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-600 hover:bg-gray-50 transition-colors"
+                      >
+                        <User className="h-4 w-4 text-gray-400" />
+                        Profile
+                      </Link>
+                    </div>
+                  )}
 
                   <div className="border-t border-gray-100 py-1.5">
                     <button

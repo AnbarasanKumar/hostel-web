@@ -1,4 +1,4 @@
-import { setUserProfile, setUserPermissions } from "./auth";
+import { setUserProfile, setUserPermissions, setSubscriptionExpired } from "./auth";
 import api from "./api";
 import {
   Room, Bed, EBReading, Rent, Tenant, Flat, FlatRequest, Role,
@@ -94,6 +94,9 @@ export const loginUser = async (email: string, password: string): Promise<LoginR
     hostelId: res.hostelId ?? null,
     hostelName: res.hostelName ?? null,
   });
+  // ADMIN-only: lock the app into "Subscription Expired" mode immediately,
+  // before any other API call, if this hostel's plan has lapsed.
+  setSubscriptionExpired(res.role === "ADMIN" ? res.subscriptionExpired : false);
   return res;
 };
 
@@ -1018,5 +1021,9 @@ export const getMySubscriptionPaymentHistory = async (): Promise<SubscriptionPay
 
 export const subscribeMyHostel = async (data: SubscriptionRequest): Promise<Subscription> => {
   guard();
-  return d(await api.post("/subscriptions/me", data));
+  const result = d(await api.post("/subscriptions/me", data));
+  // Every successful call here (activate/switch/renew) leaves the caller's
+  // hostel with a fresh, non-expired billing period — restore full access.
+  setSubscriptionExpired(false);
+  return result;
 };

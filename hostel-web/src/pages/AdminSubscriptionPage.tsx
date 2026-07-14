@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
   getMySubscription, getMySubscriptionPaymentHistory, subscribeMyHostel,
   fetchAllPages, getPlans,
 } from "@/lib/store";
+import { isSubscriptionExpired } from "@/lib/auth";
 import { Subscription, SubscriptionPayment, Plan } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import {
   Crown, CheckCircle2, Clock, XCircle, Calendar, IndianRupee,
-  RotateCw, CheckCircle, Circle,
+  RotateCw, CheckCircle, Circle, ArrowUpCircle,
 } from "lucide-react";
 
 const formatCurrency = (value: number) =>
@@ -28,6 +30,8 @@ const statusStyle: Record<string, { bg: string; color: string; icon: any }> = {
 };
 
 export default function AdminSubscriptionPage() {
+  const navigate = useNavigate();
+  const plansRef = useRef<HTMLDivElement>(null);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [notSubscribed, setNotSubscribed] = useState(false);
   const [history, setHistory] = useState<SubscriptionPayment[]>([]);
@@ -69,9 +73,18 @@ export default function AdminSubscriptionPage() {
     )) return;
 
     setActingPlanId(plan.id);
+    const wasExpired = isSubscriptionExpired();
     try {
       await subscribeMyHostel({ planId: plan.id, paymentStatus: "Paid" });
       toast.success(isRenewal ? "Subscription renewed" : `Switched to ${plan.name}`);
+      if (wasExpired) {
+        // Access Restoration: payment succeeded, full access is back —
+        // send the Admin straight to the Dashboard instead of reloading
+        // this page, which they were only locked into because of the
+        // now-resolved expiry.
+        navigate("/dashboard", { replace: true });
+        return;
+      }
       load();
     } catch (e: any) {
       toast.error(e?.response?.data?.message || "Failed to update subscription");
@@ -86,6 +99,16 @@ export default function AdminSubscriptionPage() {
 
   const StatusIcon = subscription ? (statusStyle[subscription.status]?.icon ?? CheckCircle2) : Crown;
   const statusColors = subscription ? (statusStyle[subscription.status] ?? statusStyle["Active"]) : statusStyle["Active"];
+
+  const currentPlanDetails = subscription ? plans.find((p) => p.id === subscription.planId) : undefined;
+
+  const scrollToUpgrade = () =>
+    plansRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+  const handleRenewCurrent = () => {
+    if (currentPlanDetails) handleChoosePlan(currentPlanDetails);
+    else scrollToUpgrade();
+  };
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -138,11 +161,38 @@ export default function AdminSubscriptionPage() {
               <span className="text-red-500 font-medium">Expired on {formatDate(subscription.endDate)} — renew below to restore access</span>
             )}
           </div>
+
+          {currentPlanDetails && currentPlanDetails.features.length > 0 && (
+            <ul className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5">
+              {currentPlanDetails.features.map((f, i) => (
+                <li key={i} className="flex items-start gap-2 text-xs text-slate-600">
+                  <CheckCircle size={13} className="text-green-500 mt-0.5 flex-shrink-0" />
+                  {f}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="mt-5 pt-5 border-t border-slate-100 flex flex-wrap gap-3">
+            <Button
+              variant="outline"
+              disabled={actingPlanId !== null}
+              onClick={handleRenewCurrent}
+            >
+              <span className="flex items-center gap-1.5"><RotateCw size={14} /> Renew Plan</span>
+            </Button>
+            <Button
+              disabled={actingPlanId !== null}
+              onClick={scrollToUpgrade}
+            >
+              <span className="flex items-center gap-1.5"><ArrowUpCircle size={14} /> Upgrade Plan</span>
+            </Button>
+          </div>
         </div>
       )}
 
       {/* ── Available plans ───────────────────────────────────────────── */}
-      <div>
+      <div ref={plansRef}>
         <h3 className="text-sm font-semibold text-slate-700 mb-3">Available Plans</h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {plans.map((plan) => {

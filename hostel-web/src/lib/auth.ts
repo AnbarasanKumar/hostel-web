@@ -136,6 +136,23 @@ export const hasAllPermissions = (names: string[]): boolean => {
 };
 // ─────────────────────────────────────────────────────────────────
 
+// ─── NEW: subscription-expired gating (ADMIN only) ─────────────────
+// Set right after login (from AuthResponse.subscriptionExpired) and kept
+// in sync by AppLayout's own re-check + AdminSubscriptionPage on a
+// successful payment. Read by ProtectedRoute/AppLayout to lock an Admin
+// into the My Subscription page, and by api.ts to react to a 403 from
+// the backend's SubscriptionAccessFilter.
+const SUBSCRIPTION_EXPIRED_KEY = "subscriptionExpired";
+
+export const setSubscriptionExpired = (expired: boolean | null | undefined) => {
+  if (expired) sessionStorage.setItem(SUBSCRIPTION_EXPIRED_KEY, "true");
+  else sessionStorage.removeItem(SUBSCRIPTION_EXPIRED_KEY);
+};
+
+export const isSubscriptionExpired = (): boolean =>
+  sessionStorage.getItem(SUBSCRIPTION_EXPIRED_KEY) === "true";
+// ─────────────────────────────────────────────────────────────────
+
 export const logout = () => {
   sessionStorage.removeItem("token");
   sessionStorage.removeItem("refreshToken");
@@ -147,5 +164,6 @@ export const logout = () => {
   sessionStorage.removeItem("hostelId");
   sessionStorage.removeItem("hostelName");
   sessionStorage.removeItem("permissions");
+  sessionStorage.removeItem(SUBSCRIPTION_EXPIRED_KEY);
   window.location.href = "/";
 };

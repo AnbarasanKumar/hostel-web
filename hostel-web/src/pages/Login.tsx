@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { getUserRole } from "@/lib/auth";
+import { getUserRole, isSubscriptionExpired } from "@/lib/auth";
 import { loginUser } from "@/lib/store";
 
 export default function Login() {
@@ -11,13 +11,15 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
 
-      useEffect(() => {
+    useEffect(() => {
       const role = getUserRole();  // from auth.ts
       if (!role) return;
 
       // ✅ Same role-based redirect for already-logged-in users
       if (role === "SUPER_ADMIN") {
         navigate("/super-admin", { replace: true });
+      } else if (role === "ADMIN" && isSubscriptionExpired()) {
+        navigate("/subscription", { replace: true });
       } else {
         navigate("/dashboard", { replace: true });
       }
@@ -40,6 +42,9 @@ export default function Login() {
       // ✅ Route each role to its correct landing page
       if (data.role === "SUPER_ADMIN") {
         navigate("/super-admin", { replace: true });
+      } else if (data.role === "ADMIN" && data.subscriptionExpired) {
+        // Subscription Expired mode: skip the dashboard entirely.
+        navigate("/subscription", { replace: true });
       } else {
         navigate("/dashboard", { replace: true });  // ADMIN, WARDEN, TENANT
       }

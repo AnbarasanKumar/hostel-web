@@ -45,7 +45,7 @@
 
 
 import axios from "axios";
-import { getToken, getRefreshToken, setToken, logout } from "./auth";
+import { getToken, getRefreshToken, setToken, logout, setSubscriptionExpired } from "./auth";
 
 const api = axios.create({
   baseURL: "http://localhost:8080/api",
@@ -78,6 +78,14 @@ api.interceptors.response.use(
   (res) => res,
   async (err) => {
     const orig = err.config;
+
+    // The backend's SubscriptionAccessFilter returns this shape when an
+    // ADMIN's hostel subscription has lapsed. Sync the local flag so
+    // AppLayout/ProtectedRoute redirect into My Subscription on the very
+    // next render, even if the frontend's own cached flag was stale.
+    if (err.response?.status === 403 && err.response?.data?.data?.subscriptionExpired) {
+      setSubscriptionExpired(true);
+    }
 
     if (err.response?.status === 401 && !orig._retry) {
       if (isRefreshing) {

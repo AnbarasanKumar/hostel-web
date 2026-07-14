@@ -782,6 +782,11 @@ export interface LoginResponse {
   email?: string;
   name?: string;
   phone?: string;
+  unitName?: string;
+  hostelId?: number | null;
+  hostelName?: string | null;
+  /** ADMIN-only: true when this hostel's subscription end date has passed. */
+  subscriptionExpired?: boolean | null;
 }
 
 export interface AuthResponse {
