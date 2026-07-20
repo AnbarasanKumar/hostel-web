@@ -350,9 +350,9 @@
 import { useEffect, useState, useCallback, useMemo, Fragment } from "react";
 import { getUserRole } from "@/lib/auth";
 import {
-  getAllAdmins, getUsers, getPermissionCatalog, getUserPermissions, assignUserPermissions,
+  getUsers, getPermissionCatalog, getUserPermissions, assignUserPermissions,
 } from "@/lib/store";
-import { Admin, User, PermissionCatalogItem } from "@/lib/types";
+import { User, PermissionCatalogItem } from "@/lib/types";
 import { toast } from "sonner";
 import {
   User as UserIcon, ShieldCheck, Lock, UserMinus, Search, Copy, Save, CheckCircle2, XCircle, Settings,
@@ -424,41 +424,30 @@ export default function PermissionManagementPage() {
     return "Limited Access";
   };
 
+  // NOTE: SUPER_ADMIN no longer has access to this page — they manage only
+  // hostel/admin creation, subscription plans, and account status. New
+  // Admins receive full permissions automatically at creation time, so
+  // there is nothing for a SUPER_ADMIN to configure here. This page is now
+  // reached only by ADMIN (manages WARDEN + TENANT) and WARDEN (manages
+  // TENANT only).
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      if (role === "SUPER_ADMIN") {
-        const res = await getAllAdmins(0, 50);
-        setSubordinates((res.content as Admin[]).map((a, i) => ({
-          id: a.id,
-          name: a.name || "Unknown Admin",
-          email: a.email,
-          role: "ADMIN",
-          // FIX: was a hardcoded alternating mock ("Green Valley Hostel" /
-          // "Sunrise Girls Hostel") unrelated to the admin's real
-          // assignment. Use the hostel the Super Admin actually assigned.
-          hostel: a.hostelName || "Unassigned",
-          access: deriveAccess(a.permissions),
+      const res = await getUsers(0, 50);
+      const allowedRoles = role === "ADMIN" ? ["WARDEN", "TENANT"] : ["TENANT"];
+      setSubordinates((res.content as User[])
+        .filter((u) => allowedRoles.includes(u.role))
+        .map((u, i) => ({
+          id: u.id,
+          name: u.name || "Unknown User",
+          email: u.email,
+          role: u.role,
+          hostel: (u as any).branch?.hostelName || u.unitName || "Assigned Hostel",
+          access: deriveAccess(u.permissions),
           avatarColor: COLORS[i % COLORS.length].color,
           avatarBg: COLORS[i % COLORS.length].bg
-        })));
-      } else {
-        const res = await getUsers(0, 50);
-        const allowedRoles = role === "ADMIN" ? ["WARDEN", "TENANT"] : ["TENANT"];
-        setSubordinates((res.content as User[])
-          .filter((u) => allowedRoles.includes(u.role))
-          .map((u, i) => ({
-            id: u.id,
-            name: u.name || "Unknown User",
-            email: u.email,
-            role: u.role,
-            hostel: (u as any).branch?.hostelName || u.unitName || "Assigned Hostel",
-            access: deriveAccess(u.permissions),
-            avatarColor: COLORS[i % COLORS.length].color,
-            avatarBg: COLORS[i % COLORS.length].bg
-          }))
-        );
-      }
+        }))
+      );
     } catch {
       toast.error("Failed to load users");
     } finally {
@@ -572,6 +561,42 @@ export default function PermissionManagementPage() {
   const limitedAccessCount = subordinates.filter(s => s.access === "Limited Access").length;
   const noAccessCount = subordinates.filter(s => s.access === "No Access").length;
 
+  // FIX: the stat cards, page subtitle, and "Showing X of Y" footer were
+  // hardcoded to say "Admin(s)" no matter who was logged in. That's correct
+  // for SUPER_ADMIN (whose subordinates really are Admins), but wrong for
+  // ADMIN (whose subordinates are a mix of Wardens + Tenants) and WARDEN
+  // (whose subordinates are Tenants only) — e.g. an Admin managing one
+  // Warden used to see a card literally labeled "Total Admins: 1". Derive
+  // role-correct copy and counts instead.
+  const wardenCount = subordinates.filter(s => s.role === "WARDEN").length;
+  const tenantCount = subordinates.filter(s => s.role === "TENANT").length;
+
+  // NOTE: SUPER_ADMIN branches removed below — this page is only ever
+  // reached by ADMIN or WARDEN now (see AppRouter.tsx / ProtectedRoute).
+  const roleNounPlural = role === "ADMIN" ? "wardens & tenants" : "tenants";
+  const pageSubtitle =
+    role === "ADMIN" ? "Manage Warden & Tenant Permissions" : "Manage Tenant Permissions";
+  const pageSubtext =
+    role === "ADMIN" ? "Configure what modules and actions each warden or tenant can access."
+    : "Configure what modules and actions each tenant can access.";
+
+  type StatCard = { title: string; value: number; subtext: string; icon: any; color: string; bg: string };
+
+  const statCards: StatCard[] =
+    role === "ADMIN"
+      ? [
+          { title: "Total Wardens", value: wardenCount, subtext: "Warden Accounts", icon: UserIcon, color: "#a855f7", bg: "#f3e8ff" },
+          { title: "Total Tenants", value: tenantCount, subtext: "Tenant Accounts", icon: Users, color: "#0ea5e9", bg: "#e0f2fe" },
+          { title: "With Full Access", value: fullAccessCount, subtext: "Full Access Accounts", icon: ShieldCheck, color: "#22c55e", bg: "#dcfce7" },
+          { title: "Without Permissions", value: noAccessCount, subtext: "No Permissions Assigned", icon: UserMinus, color: "#3b82f6", bg: "#eff6ff" },
+        ]
+      : [
+          { title: "Total Tenants", value: subordinates.length, subtext: "All Tenant Accounts", icon: UserIcon, color: "#a855f7", bg: "#f3e8ff" },
+          { title: "Tenants with Full Access", value: fullAccessCount, subtext: "Full Access Accounts", icon: ShieldCheck, color: "#22c55e", bg: "#dcfce7" },
+          { title: "Tenants with Limited Access", value: limitedAccessCount, subtext: "Limited Access Accounts", icon: Lock, color: "#f97316", bg: "#ffedd5" },
+          { title: "Without Permissions", value: noAccessCount, subtext: "No Permissions Assigned", icon: UserMinus, color: "#3b82f6", bg: "#eff6ff" },
+        ];
+
   return (
     <>
       <style>{`
@@ -671,61 +696,33 @@ export default function PermissionManagementPage() {
       <div className="perm-wrap">
         {/* Stats */}
         <div className="perm-stats">
-          <div className="perm-stat-card">
-            <div className="perm-stat-icon-wrapper" style={{ background: "#f3e8ff" }}>
-              <UserIcon size={20} color="#a855f7" />
+          {statCards.map((card) => (
+            <div className="perm-stat-card" key={card.title}>
+              <div className="perm-stat-icon-wrapper" style={{ background: card.bg }}>
+                <card.icon size={20} color={card.color} />
+              </div>
+              <div className="perm-stat-content">
+                <span className="perm-stat-title">{card.title}</span>
+                <span className="perm-stat-value">{card.value}</span>
+                <span className="perm-stat-subtext">{card.subtext}</span>
+              </div>
             </div>
-            <div className="perm-stat-content">
-              <span className="perm-stat-title">Total Admins</span>
-              <span className="perm-stat-value">{subordinates.length}</span>
-              <span className="perm-stat-subtext">All Admin Accounts</span>
-            </div>
-          </div>
-          <div className="perm-stat-card">
-            <div className="perm-stat-icon-wrapper" style={{ background: "#dcfce7" }}>
-              <ShieldCheck size={20} color="#22c55e" />
-            </div>
-            <div className="perm-stat-content">
-              <span className="perm-stat-title">Admins with Full Access</span>
-              <span className="perm-stat-value">{fullAccessCount}</span>
-              <span className="perm-stat-subtext">Full Access Accounts</span>
-            </div>
-          </div>
-          <div className="perm-stat-card">
-            <div className="perm-stat-icon-wrapper" style={{ background: "#ffedd5" }}>
-              <Lock size={20} color="#f97316" />
-            </div>
-            <div className="perm-stat-content">
-              <span className="perm-stat-title">Admins with Limited Access</span>
-              <span className="perm-stat-value">{limitedAccessCount}</span>
-              <span className="perm-stat-subtext">Limited Access Accounts</span>
-            </div>
-          </div>
-          <div className="perm-stat-card">
-            <div className="perm-stat-icon-wrapper" style={{ background: "#eff6ff" }}>
-              <UserMinus size={20} color="#3b82f6" />
-            </div>
-            <div className="perm-stat-content">
-              <span className="perm-stat-title">Without Permissions</span>
-              <span className="perm-stat-value">{noAccessCount}</span>
-              <span className="perm-stat-subtext">No Permissions Assigned</span>
-            </div>
-          </div>
+          ))}
         </div>
 
-        <div className="perm-subtitle">Manage Admin Permissions</div>
-        <div className="perm-subtext">Configure what modules and actions each admin can access.</div>
+        <div className="perm-subtitle">{pageSubtitle}</div>
+        <div className="perm-subtext">{pageSubtext}</div>
 
         {/* Split View */}
         <div className="perm-split">
           {/* Sidebar */}
           <div className="perm-sidebar">
-            <div className="perm-sidebar-title">Admins</div>
+            <div className="perm-sidebar-title">{role === "ADMIN" ? "Wardens & Tenants" : "Tenants"}</div>
             <div className="perm-search">
               <Search size={14} color="#94a3b8" />
               <input 
                 type="text" 
-                placeholder="Search admin..." 
+                placeholder={role === "ADMIN" ? "Search warden or tenant..." : "Search tenant..."} 
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
@@ -754,7 +751,7 @@ export default function PermissionManagementPage() {
               ))}
             </div>
             <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 16 }}>
-              Showing 1 to {filteredSubs.length} of {subordinates.length} admins
+              Showing 1 to {filteredSubs.length} of {subordinates.length} {roleNounPlural}
             </div>
           </div>
 

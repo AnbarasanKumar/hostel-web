@@ -30,14 +30,8 @@ const emptyForm: PlanRequest = {
   name: "",
   price: 0,
   billingPeriod: "Month",
-  durationLabel: "1 Month",
-  description: "",
-  hostelLimit: 1,    // Fixed — Admin ↔ Hostel is always 1:1, so this is not editable
-  branchLimit: 1,    // FIX: mandatory now — real default instead of null/"unlimited"
-  bedLimit: null,    // NEW — the only optional limit. null = unlimited beds/hostel
+  bedLimit: null,   // null = unlimited beds/hostel
   features: [],
-  status: "Active",
-  colorHex: "#3b82f6",
 };
 
 export default function PlansPage() {
@@ -158,16 +152,8 @@ export default function PlansPage() {
       name: plan.name,
       price: plan.price,
       billingPeriod: plan.billingPeriod,
-      durationLabel: plan.durationLabel,
-      description: plan.description || "",
-      hostelLimit: 1, // FIX: Admin ↔ Hostel is always 1:1 — hostelLimit is not
-                       // a real scaling knob, so it's forced to 1 regardless of
-                       // whatever was previously stored.
-      branchLimit: plan.branchLimit,
       bedLimit: plan.bedLimit,
-      features: plan.features,
-      status: plan.status,
-      colorHex: plan.colorHex || "#3b82f6",
+      features: plan.features || [],
     });
     setFeatureInput("");
     setDialogOpen(true);
@@ -176,30 +162,20 @@ export default function PlansPage() {
   const addFeature = () => {
     const val = featureInput.trim();
     if (!val) return;
-    setForm(f => ({ ...f, features: [...f.features, val] }));
+    setForm(f => ({ ...f, features: [...(f.features || []), val] }));
     setFeatureInput("");
   };
 
   const removeFeature = (idx: number) => {
-    setForm(f => ({ ...f, features: f.features.filter((_, i) => i !== idx) }));
+    setForm(f => ({ ...f, features: (f.features || []).filter((_, i) => i !== idx) }));
   };
 
   const handleSubmit = async () => {
     if (!form.name.trim()) { toast.error("Plan name is required"); return; }
     if (form.price < 0) { toast.error("Price must be 0 or more"); return; }
-    // FIX: hostelLimit and branchLimit are now mandatory — blank/undefined
-    // is no longer a valid "unlimited" state for these two. bedLimit is
-    // the only field allowed to stay blank (null = unlimited beds).
-    if (form.hostelLimit == null || form.hostelLimit < 1) {
-      toast.error("Hostel limit is required"); return;
-    }
-    if (form.branchLimit == null || form.branchLimit < 1) {
-      toast.error("Branch limit is required"); return;
-    }
     if (form.bedLimit != null && form.bedLimit < 0) {
       toast.error("Bed limit cannot be negative"); return;
     }
-    if (form.features.length === 0) { toast.error("Add at least one feature"); return; }
 
     setSaving(true);
     try {
@@ -381,7 +357,6 @@ export default function PlansPage() {
                 <thead>
                   <tr>
                     <th>Plan Name</th>
-                    <th>Plan Type</th>
                     <th>Price</th>
                     <th>Duration</th>
                     <th>Limits</th>
@@ -409,9 +384,6 @@ export default function PlansPage() {
                           </div>
                         </td>
                         <td>
-                          <span className="plan-type-badge" style={{ background: bg, color }}>{row.name}</span>
-                        </td>
-                        <td>
                           <div style={{ display: "flex", flexDirection: "column", gap: "1px", fontSize: 13, color: "#0f172a", fontWeight: 700, whiteSpace: "nowrap" }}>
                             <span>₹{row.price.toLocaleString("en-IN")}</span>
                             <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 11 }}>/ {billingPeriodLabel(row.billingPeriod)}</span>
@@ -420,20 +392,10 @@ export default function PlansPage() {
                         <td style={{ fontSize: 12, color: "#64748b", fontWeight: 500 }}>
                           {row.durationLabel}
                         </td>
-                        {/* Limits column — hostel count, branch-per-hostel cap
-                            (enforced in BranchServiceImpl.createUnit), and the
-                            new bed-per-hostel cap (enforced in RoomServiceImpl
-                            / BedServiceImpl). */}
+                        {/* Limits column — bed-per-hostel cap only, enforced
+                            in RoomServiceImpl / BedServiceImpl. */}
                         <td style={{ fontSize: 12, color: "#64748b", fontWeight: 500 }}>
-                          <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-                            <span>1 Hostel</span>
-                            <span style={{ color: "#94a3b8" }}>
-                              {row.branchLimit} branch{row.branchLimit > 1 ? "es" : ""}/hostel
-                            </span>
-                            <span style={{ color: "#94a3b8" }}>
-                              {row.bedLimit == null ? "Unlimited beds" : `${row.bedLimit} bed${row.bedLimit > 1 ? "s" : ""} max`}
-                            </span>
-                          </div>
+                          {row.bedLimit == null ? "Unlimited beds" : `${row.bedLimit} bed${row.bedLimit > 1 ? "s" : ""} max`}
                         </td>
                         <td>
                           {/* Status is now a click-to-toggle action, wired to
@@ -606,53 +568,12 @@ export default function PlansPage() {
               </div>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-600">Description</label>
-              <Input
-                placeholder="Short description shown on the plan card"
-                value={form.description}
-                onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
-                className="border-slate-200 focus-visible:ring-indigo-500"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Hostel Limit</label>
-                <Input
-                  type="number"
-                  value={1}
-                  disabled
-                  readOnly
-                  className="border-slate-200 bg-slate-50 text-slate-500 cursor-not-allowed"
-                />
-                <span className="text-[11px] text-slate-400">Fixed & required — 1 hostel per admin</span>
-              </div>
-
-              {/* Branch Limit per Hostel. Maps to Plan.branchLimit, enforced
-                  server-side in BranchServiceImpl.createUnit. FIX: now
-                  MANDATORY — no more "blank = unlimited"; a real number is
-                  always required, defaulting to 1. */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Branch Limit / Hostel *</label>
-                <Input
-                  type="number"
-                  min={1}
-                  placeholder="e.g. 3"
-                  value={form.branchLimit ?? ""}
-                  onChange={e => setForm(f => ({ ...f, branchLimit: e.target.value === "" ? 0 : Number(e.target.value) }))}
-                  className="border-slate-200 focus-visible:ring-indigo-500"
-                />
-                <span className="text-[11px] text-slate-400">Required — at least 1</span>
-              </div>
-            </div>
-
-            {/* NEW — Bed Limit. The ONLY optional limit; blank = unlimited.
+            {/* Bed Limit — the only limit collected here. Blank = unlimited.
                 Enforced hostel-wide in RoomServiceImpl.addRoom/updateRoom
                 and BedServiceImpl.createBed. E.g. bedLimit=100 rejects the
                 101st bed with a clear error toast (via the catch below). */}
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-600">Bed Limit / Hostel</label>
+              <label className="text-xs font-semibold text-slate-600">Number of Beds</label>
               <Input
                 type="number"
                 min={0}
@@ -661,7 +582,7 @@ export default function PlansPage() {
                 onChange={e => setForm(f => ({ ...f, bedLimit: e.target.value === "" ? null : Number(e.target.value) }))}
                 className="border-slate-200 focus-visible:ring-indigo-500"
               />
-              <span className="text-[11px] text-slate-400">Blank = unlimited. E.g. 100 blocks a 101st bed hostel-wide.</span>
+              <span className="text-[11px] text-slate-400">Blank = unlimited beds for this plan.</span>
             </div>
 
             <div className="space-y-1">
@@ -676,9 +597,9 @@ export default function PlansPage() {
                 />
                 <Button type="button" variant="outline" onClick={addFeature} className="border-slate-200">Add</Button>
               </div>
-              {form.features.length > 0 && (
+              {(form.features || []).length > 0 && (
                 <div className="flex flex-wrap gap-2 pt-2">
-                  {form.features.map((feat, idx) => (
+                  {(form.features || []).map((feat, idx) => (
                     <span key={idx} className="feature-chip">
                       {feat}
                       <button type="button" onClick={() => removeFeature(idx)}><X size={12} /></button>
@@ -686,30 +607,6 @@ export default function PlansPage() {
                   ))}
                 </div>
               )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Status</label>
-                <Select value={form.status} onValueChange={v => setForm(f => ({ ...f, status: v as "Active" | "Inactive" }))}>
-                  <SelectTrigger className="border-slate-200 focus:ring-indigo-500">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Active">Active</SelectItem>
-                    <SelectItem value="Inactive">Inactive</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Accent Color</label>
-                <Input
-                  type="color"
-                  value={form.colorHex}
-                  onChange={e => setForm(f => ({ ...f, colorHex: e.target.value }))}
-                  className="border-slate-200 h-9 p-1"
-                />
-              </div>
             </div>
 
             <div className="flex justify-end gap-2 pt-4 border-t border-slate-100 mt-2">

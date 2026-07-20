@@ -17,7 +17,7 @@ import ReportsPage     from "@/pages/ReportsPage";
 import NotFound        from "@/pages/NotFound";
 import Unauthorized    from "@/pages/Unauthorized";
 import BranchPage      from "@/pages/BranchPage";
-import HostelPage      from "@/pages/HostelPage";
+import HostelAdminPage from "@/pages/HostelAdminPage";
 import UserRegisterPage from "@/pages/UserRegisterPage";
 import ComplaintsPage  from "@/pages/ComplaintPage";
 import FlatPage        from "@/pages/FlatPage";
@@ -50,14 +50,6 @@ export const router = createBrowserRouter([
 
       // ── SUPER_ADMIN ────────────────────────────────────────────────────
       {
-        path: "/hostels",
-        element: (
-          <ProtectedRoute allow={["SUPER_ADMIN"]} permission="MANAGE_HOSTELS">
-            <HostelPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
         path: "/super-admin",
         element: (
           <ProtectedRoute allow={["SUPER_ADMIN"]}>
@@ -65,37 +57,44 @@ export const router = createBrowserRouter([
           </ProtectedRoute>
         ),
       },
+      // ── MERGED: Hostels + Admins now live on one URL/screen. The old
+      // /hostels and /super-admin/admins routes redirect here so existing
+      // bookmarks/links keep working. ─────────────────────────────────
       {
-        path: "/super-admin/admins",
+        path: "/super-admin/hostels",
         element: (
-          <ProtectedRoute allow={["SUPER_ADMIN"]}>
-            <SuperAdminPage />
+          <ProtectedRoute allow={["SUPER_ADMIN"]} permission="MANAGE_HOSTELS">
+            <HostelAdminPage />
           </ProtectedRoute>
         ),
       },
-      {
-        path: "/super-admin/subscriptions",
-        element: (
-          <ProtectedRoute allow={["SUPER_ADMIN"]}>
-            <SubscriptionsPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: "/super-admin/plans",
-        element: (
-          <ProtectedRoute allow={["SUPER_ADMIN"]}>
-            <PlansPage />
-          </ProtectedRoute>
-        ),
-      },
+      { path: "/hostels", element: <Navigate to="/super-admin/hostels" replace /> },
+      { path: "/super-admin/admins", element: <Navigate to="/super-admin/hostels" replace /> },
+      // {
+      //   path: "/super-admin/subscriptions",
+      //   element: (
+      //     <ProtectedRoute allow={["SUPER_ADMIN"]}>
+      //       <SubscriptionsPage />
+      //     </ProtectedRoute>
+      //   ),
+      // },
+      // {
+      //   path: "/super-admin/plans",
+      //   element: (
+      //     <ProtectedRoute allow={["SUPER_ADMIN"]}>
+      //       <PlansPage />
+      //     </ProtectedRoute>
+      //   ),
+      // },
 
-      // ── PERMISSION MANAGEMENT (SUPER_ADMIN + ADMIN + WARDEN) ───────────
-      // Tenants do not have permission routing, keeping alignment with your page spec.
+      // ── PERMISSION MANAGEMENT (ADMIN + WARDEN only) ─────────────────────
+      // SUPER_ADMIN manages hostels/admins/plans/status instead; Admins get
+      // full permissions automatically on creation. Tenants do not have
+      // permission routing, keeping alignment with your page spec.
       {
         path: "/permissions",
         element: (
-          <ProtectedRoute allow={["SUPER_ADMIN", "ADMIN", "WARDEN"]}>
+          <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
             <PermissionManagementPage />
           </ProtectedRoute>
         ),
@@ -122,7 +121,7 @@ export const router = createBrowserRouter([
         ),
       },
       {
-        path: "/user-register",
+        path: "/staff-register",
         element: (
           <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
             {/* Registering users covers both wardens (ADMIN) and tenants
@@ -133,22 +132,22 @@ export const router = createBrowserRouter([
           </ProtectedRoute>
         ),
       },
-      {
-        path: "/reports",
-        element: (
-          <ProtectedRoute allow={["ADMIN"]} permission="VIEW_REPORTS">
-            <ReportsPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: "/subscription",
-        element: (
-          <ProtectedRoute allow={["ADMIN"]}>
-            <AdminSubscriptionPage />
-          </ProtectedRoute>
-        ),
-      },
+      // {
+      //   path: "/reports",
+      //   element: (
+      //     <ProtectedRoute allow={["ADMIN"]} permission="VIEW_REPORTS">
+      //       <ReportsPage />
+      //     </ProtectedRoute>
+      //   ),
+      // },
+      // {
+      //   path: "/subscription",
+      //   element: (
+      //     <ProtectedRoute allow={["ADMIN"]}>
+      //       <AdminSubscriptionPage />
+      //     </ProtectedRoute>
+      //   ),
+      // },
 
       // ── ADMIN + WARDEN ─────────────────────────────────────────────────
       {

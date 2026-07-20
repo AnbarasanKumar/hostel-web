@@ -3,10 +3,10 @@ import { useEffect, useState, useCallback } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   createAdmin, getAllAdmins, deleteAdmin, activateAdmin, deactivateAdmin,
-  updateAdmin, getHostels, fetchAllPages, fetchTenants, fetchRents,
-  fetchBranches, getPlans, assignHostelPlan,
+  updateAdmin, getHostels, fetchAllPages, fetchTenants,
+  fetchBranches, getPlans, assignHostelPlan, getSubscriptionSummary,
 } from "@/lib/store";
-import { Admin, Hostel, Tenant, Rent, Branch, Plan } from "@/lib/types";
+import { Admin, Hostel, Tenant, Branch, Plan, SubscriptionSummary } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -78,7 +78,15 @@ export default function SuperAdminPage() {
   // ── Dashboard data ─────────────────────────────────────────────────────
   const [hostels, setHostels]   = useState<Hostel[]>([]);
   const [tenants, setTenants]   = useState<Tenant[]>([]);
-  const [rents,   setRents]     = useState<Rent[]>([]);
+  // FIX: this used to be `rents` (tenant Rent records), and "Monthly Revenue"
+  // summed paid tenant rents. That's a hostel-level number the platform
+  // doesn't collect, and with no rent paid yet this month it silently
+  // showed ₹0 even while the Subscription Management page (which sums
+  // *platform* subscription payments) correctly showed real revenue. Use
+  // the same subscription-summary endpoint that page uses, so both numbers
+  // agree — this is what "Monthly Revenue" should mean on a SUPER_ADMIN
+  // dashboard: money the platform actually collected from hostels' plans.
+  const [subscriptionSummary, setSubscriptionSummary] = useState<SubscriptionSummary | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [statsLoading, setStatsLoading] = useState(true);
 
@@ -109,15 +117,15 @@ export default function SuperAdminPage() {
   const loadStats = useCallback(async () => {
     setStatsLoading(true);
     try {
-      const [hList, tList, rList, bList] = await Promise.allSettled([
+      const [hList, tList, sSummary, bList] = await Promise.allSettled([
         fetchAllPages<Hostel>((pg, size) => getHostels(pg, size), 50),
         fetchAllPages<Tenant>((pg, size) => fetchTenants(pg, size), 100),
-        fetchAllPages<Rent>((pg, size) => fetchRents(pg, size), 100),
+        getSubscriptionSummary(),
         fetchAllPages<Branch>((pg, size) => fetchBranches(pg, size), 50),
       ]);
       if (hList.status === "fulfilled") setHostels(hList.value);
       if (tList.status === "fulfilled") setTenants(tList.value);
-      if (rList.status === "fulfilled") setRents(rList.value);
+      if (sSummary.status === "fulfilled") setSubscriptionSummary(sSummary.value);
       if (bList.status === "fulfilled") setBranches(bList.value);
     } catch {
       // individual errors surfaced via allSettled above
@@ -162,12 +170,11 @@ export default function SuperAdminPage() {
   const activeHostels  = hostels.filter(h => (h as any).active !== false);
   const activeTenants  = tenants.filter(t => t.status === "Active");
 
-  // Monthly revenue = sum of paid/partial rents for current month
-  const now = new Date();
-  const currentMonth = now.getMonth() + 1;
-  const currentYear  = now.getFullYear();
-  const monthlyRents = rents.filter(r => r.rentMonth === currentMonth && r.rentYear === currentYear);
-  const monthlyRevenue = monthlyRents.reduce((sum, r) => sum + (r.paidAmount ?? 0), 0);
+  // Monthly revenue = platform subscription revenue collected this month
+  // (same figure/source as the Subscription Management page's "Total
+  // Revenue" card), not tenant rent — the platform doesn't collect rent,
+  // it collects hostel subscription payments.
+  const monthlyRevenue = subscriptionSummary?.totalRevenueThisMonth ?? 0;
 
   // Active admins count from the already-fetched first page (total gives real count)
   const activeAdminCount = adminTotal;
@@ -398,7 +405,7 @@ export default function SuperAdminPage() {
               type="button"
               className="sa-view-all"
               style={{ fontSize: 13, padding: "7px 14px", border: "1px solid #e0e7ff", borderRadius: 8, background: "#eef2ff", color: "#4f46e5" }}
-              onClick={() => navigate("/super-admin/admins")}
+              onClick={() => navigate("/super-admin/hostels")}
             >
               Manage Admins <ChevronRight size={13} />
             </button>
@@ -525,7 +532,7 @@ export default function SuperAdminPage() {
               <div className="sa-panel">
                 <div className="sa-panel-header">
                   <span className="sa-panel-title">Hostels Overview</span>
-                  <button type="button" className="sa-view-all" onClick={() => navigate("/hostels")}>
+                  <button type="button" className="sa-view-all" onClick={() => navigate("/super-admin/hostels")}>
                     View All <ChevronRight size={12} />
                   </button>
                 </div>
@@ -596,7 +603,7 @@ export default function SuperAdminPage() {
               <div className="sa-panel">
                 <div className="sa-panel-header">
                   <span className="sa-panel-title">Recent Activity</span>
-                  <button type="button" className="sa-view-all" onClick={() => navigate("/super-admin/admins")}>
+                  <button type="button" className="sa-view-all" onClick={() => navigate("/super-admin/hostels")}>
                     View All <ChevronRight size={12} />
                   </button>
                 </div>
@@ -645,7 +652,7 @@ export default function SuperAdminPage() {
             <div className="sa-panel">
               <div className="sa-panel-header">
                 <span className="sa-panel-title">Hostel Directory</span>
-                <button type="button" className="sa-view-all" onClick={() => navigate("/hostels")}>
+                <button type="button" className="sa-view-all" onClick={() => navigate("/super-admin/hostels")}>
                   View All <ChevronRight size={12} />
                 </button>
               </div>
@@ -734,7 +741,7 @@ export default function SuperAdminPage() {
                 <table className="sa-admin-table">
                   <thead>
                     <tr>
-                      <th style={{ width: 50 }}>#</th>
+                      <th style={{ width: 50 }}>ID</th>
                       <th>Profile</th>
                       <th>Email</th>
                       <th>Assigned Hostel</th>

@@ -25,8 +25,13 @@ interface BranchForm {
   unitName: string;
   location: string;
   phone: string;
+  /** Optional bed-capacity split for this branch, out of the hostel's total.
+   *  Kept as a string in form state (same pattern as other numeric inputs
+   *  in this codebase, e.g. RoomsPage's totalBeds) — parsed to number/null
+   *  only when the request is actually sent. */
+  capacityBeds: string;
 }
-const EMPTY_FORM: BranchForm = { unitName: "", location: "", phone: "" };
+const EMPTY_FORM: BranchForm = { unitName: "", location: "", phone: "", capacityBeds: "" };
 
 const BranchPage = () => {
   const [totalCount, setTotalCount] = useState(0);
@@ -75,6 +80,9 @@ const BranchPage = () => {
         location: form.location,
         phone:    form.phone,
         hostelId: myHostelId,
+        // ✅ NEW: optional split of the hostel's total bed capacity —
+        // "" (untouched) is sent as null so this branch has no individual cap.
+        capacityBeds: form.capacityBeds === "" ? null : Number(form.capacityBeds),
       } as BranchRequest);
       toast.success("Branch created");
       setForm(EMPTY_FORM);
@@ -91,6 +99,8 @@ const BranchPage = () => {
         location: editBranch.location,
         phone:    editBranch.phone ?? "",
         hostelId: editBranch.hostelId ?? myHostelId,
+        // ✅ NEW: same optional split, carried through edit
+        capacityBeds: editBranch.capacityBeds ?? null,
       } as BranchRequest);
       toast.success("Branch updated");
       setEditOpen(false);
@@ -113,6 +123,29 @@ const BranchPage = () => {
     { headerName: "Hostel",    field: "hostelName", filter: true },
     { headerName: "Location",  field: "location",   filter: true },
     { headerName: "Phone",     field: "phone",      filter: true },
+    {
+      // Total bed capacity for this branch — its own split allocation
+      // (Branch.capacityBeds) when set, otherwise the actual beds
+      // created so far (bedCount). Shown as a plain number, not a
+      // fraction — see the Occupied column below for usage.
+      headerName: "Total Beds",
+      field: "capacityBeds",
+      width: 120,
+      sortable: false,
+      filter: false,
+      valueGetter: (p) => p.data?.capacityBeds ?? p.data?.bedCount ?? 0,
+    },
+    {
+      // How many of this branch's beds are currently occupied by a
+      // checked-in tenant — from BranchResponse.occupiedBedCount (live
+      // count via Bed.isOccupied). Plain number, matching Total Beds above.
+      headerName: "Occupied",
+      field: "occupiedBedCount",
+      width: 110,
+      sortable: false,
+      filter: false,
+      valueGetter: (p) => p.data?.occupiedBedCount ?? 0,
+    },
     {
       headerName: "Actions", sortable: false, filter: false,
       cellRenderer: ({ data }: { data: Branch }) => {
@@ -209,9 +242,14 @@ const BranchPage = () => {
                 unitName: editBranch.unitName,
                 location: editBranch.location ?? "",
                 phone:    editBranch.phone    ?? "",
+                capacityBeds: editBranch.capacityBeds != null ? String(editBranch.capacityBeds) : "",
               }}
               hostelName={editBranch.hostelName ?? myHostelName ?? "Assigned Hostel"}
-              onChange={(f) => setEditBranch({ ...editBranch, ...f })}
+              onChange={(f) => setEditBranch({
+                ...editBranch,
+                ...f,
+                capacityBeds: f.capacityBeds === "" ? null : Number(f.capacityBeds),
+              })}
             />
           )}
           <DialogFooter>
@@ -279,6 +317,26 @@ const BranchFormFields = ({
           onChange({ ...form, phone: val });
         }}
       />
+    </div>
+
+    {/* ✅ NEW: optional bed-capacity split — this branch's share of the
+        hostel's total capacityBeds (e.g. a 50-bed hostel split 30/20
+        across two branches). Left blank = no individual cap for this
+        branch; it's still bound by the hostel-wide cap. Backend
+        (BranchServiceImpl#validateBranchCapacitySplit) rejects a value
+        that would push the sum of all branches past the hostel's total. */}
+    <div className="space-y-1.5">
+      <Label>Bed Capacity (optional)</Label>
+      <Input
+        type="number"
+        min={0}
+        placeholder="e.g. 20 — this branch's share of the hostel's total beds"
+        value={form.capacityBeds}
+        onChange={(e) => onChange({ ...form, capacityBeds: e.target.value.replace(/\D/g, "") })}
+      />
+      <p className="text-xs text-muted-foreground">
+        Leave blank if this branch doesn't need its own cap — it will still be limited by the hostel's overall bed capacity.
+      </p>
     </div>
   </div>
 );

@@ -62,12 +62,15 @@ export const setUserProfile = (data: {
   email?: string;
   name?: string;
   phone?: string;
+  userId?: number | null;
   hostelId?: number | null;
   hostelName?: string | null;
 }) => {
   if (data.email) sessionStorage.setItem("email", data.email);
   if (data.name)  sessionStorage.setItem("displayName", data.name);
   if (data.phone) sessionStorage.setItem("phone", data.phone);
+  if (data.userId != null) sessionStorage.setItem("userId", String(data.userId));
+  else sessionStorage.removeItem("userId");
   // hostelId/hostelName are only meaningful for ADMIN accounts, and can
   // legitimately be null (no hostel assigned yet) — always sync so a
   // reassignment or a login by an unassigned admin doesn't leave a stale
@@ -86,6 +89,11 @@ export const getUserDisplayName = (): string =>
 
 export const getUserPhone = (): string =>
   sessionStorage.getItem("phone") ?? "";
+
+export const getUserId = (): number | null => {
+  const v = sessionStorage.getItem("userId");
+  return v ? Number(v) : null;
+};
 
 export const getUserHostelId = (): number | null => {
   const v = sessionStorage.getItem("hostelId");
@@ -161,6 +169,7 @@ export const logout = () => {
   sessionStorage.removeItem("email");
   sessionStorage.removeItem("displayName");
   sessionStorage.removeItem("phone");
+  sessionStorage.removeItem("userId");
   sessionStorage.removeItem("hostelId");
   sessionStorage.removeItem("hostelName");
   sessionStorage.removeItem("permissions");

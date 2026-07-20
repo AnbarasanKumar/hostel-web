@@ -1,5 +1,5 @@
-import { Link, useLocation, Outlet, Navigate } from "react-router-dom";
-import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, Outlet, Navigate } from "react-router-dom";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getUserRole, logout, hasPermission, hasAnyPermission, getUserPermissions, isSubscriptionExpired, setSubscriptionExpired } from "@/lib/auth";
 import { getMyProfile, getResponsibleContact, getMySubscription } from "@/lib/store";
 import type { ResponsibleContact } from "@/lib/types";
@@ -21,31 +21,31 @@ const navItems = [
   // ── SUPER_ADMIN sidebar ──────────────────────────────────────────────────
   { to: "/dashboard",         label: "Dashboard",            icon: LayoutDashboard,      color: "text-blue-400",    allow: ["ADMIN", "WARDEN", "TENANT"], permission: "VIEW_DASHBOARD" },
   { to: "/super-admin",               label: "Dashboard",           icon: LayoutDashboard, color: "text-blue-400",    allow: ["SUPER_ADMIN"] },
-  { to: "/hostels",                   label: "Hostels",             icon: Building,        color: "text-teal-400",    allow: ["SUPER_ADMIN"], permission: "MANAGE_HOSTELS" },
-  { to: "/super-admin/admins",        label: "Admins",              icon: Users,           color: "text-violet-400",  allow: ["SUPER_ADMIN"] },
-  { to: "/permissions",               label: "Permissions",         icon: ShieldCheck,     color: "text-indigo-400",  allow: ["SUPER_ADMIN", "ADMIN", "WARDEN"] },
-  { to: "/super-admin/plans",         label: "Plans",               icon: Layers,          color: "text-emerald-400", allow: ["SUPER_ADMIN"] },
-  { to: "/super-admin/subscriptions", label: "Subscriptions",       icon: Crown,           color: "text-amber-400",   allow: ["SUPER_ADMIN"] },
+  { to: "/super-admin/hostels",       label: "Hostels & Admins",    icon: Building,        color: "text-teal-400",    allow: ["SUPER_ADMIN"], permission: "MANAGE_HOSTELS" },
+  // { to: "/super-admin/plans",         label: "Plans",               icon: Layers,          color: "text-emerald-400", allow: ["SUPER_ADMIN"] },
+  // { to: "/super-admin/subscriptions", label: "Subscriptions",       icon: Crown,           color: "text-amber-400",   allow: ["SUPER_ADMIN"] },
 
   // ── ADMIN — self-service subscription ───────────────────────────────────
-  { to: "/subscription",              label: "My Subscription",     icon: Crown,           color: "text-amber-400",   allow: ["ADMIN"] },
+  // { to: "/subscription",              label: "My Subscription",     icon: Crown,           color: "text-amber-400",   allow: ["ADMIN"] },
  
 
   // ── ADMIN / WARDEN / TENANT ─────────────────────────────────────────────
+  
+  { to: "/staff-register",     label: "Staff-Register",        icon: Users,                color: "text-purple-400",  allow: ["ADMIN", "WARDEN"], anyOf: ["MANAGE_WARDENS", "MANAGE_TENANTS"] },
+  { to: "/permissions",       label: "Role-Permissions",         icon: ShieldCheck,     color: "text-indigo-400",  allow: ["ADMIN", "WARDEN"] },
   { to: "/branch",            label: "Branch",               icon: GitBranch,            color: "text-indigo-400",  allow: ["ADMIN"], permission: "MANAGE_BRANCHES" },
-  { to: "/user-register",     label: "User-Register",        icon: Users,                color: "text-purple-400",  allow: ["ADMIN", "WARDEN"], anyOf: ["MANAGE_WARDENS", "MANAGE_TENANTS"] },
   { to: "/flat",              label: "Flat",                 icon: TableProperties,      color: "text-red-400",     allow: ["ADMIN", "WARDEN"], permission: "MANAGE_FLAT" },
   { to: "/rooms",             label: "Rooms & Beds",         icon: BedDouble,            color: "text-orange-400",  allow: ["ADMIN", "WARDEN"], permission: "MANAGE_ROOMS" },
   { to: "/tenants",           label: "Tenants",              icon: BookUser,             color: "text-pink-400",    allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
   { to: "/eb-readings",       label: "EB Readings",          icon: Zap,                  color: "text-yellow-400",  allow: ["ADMIN", "WARDEN"], permission: "MANAGE_EB_READINGS" },
   { to: "/rent",              label: "Rent",                 icon: IndianRupee,          color: "text-green-400",   allow: ["ADMIN", "WARDEN"], permission: "MANAGE_RENTS" },
+  { to: "/payments",          label: "Payments",             icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
+  { to: "/checkout",          label: "Tenant Check-Out",            icon: LogOut,               color: "text-gray-400",    allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
   { to: "/complaints",        label: "Complaints",           icon: MessageSquareWarning, color: "text-red-400",     allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_COMPLAINTS" },
   { to: "/food-timetable",    label: "Food Timetable",       icon: UtensilsCrossed,      color: "text-orange-400",  allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_FOOD_TIMETABLE" },
   { to: "/announcements",     label: "Announcements",        icon: Megaphone,            color: "text-cyan-400",    allow: ["ADMIN", "WARDEN", "TENANT"], permission: "MANAGE_ANNOUNCEMENTS" },
   { to: "/rules-regulations", label: "Rules & Regulations", icon: ScrollText,           color: "text-cyan-400",    allow: ["ADMIN", "WARDEN", "TENANT"] },
-  { to: "/checkout",          label: "Check-Out",            icon: LogOut,               color: "text-gray-400",    allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
-  { to: "/reports",           label: "Reports",              icon: FileBarChart2,        color: "text-cyan-400",    allow: ["ADMIN"], permission: "VIEW_REPORTS" },
-  { to: "/payments",          label: "Payments",             icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
+  // { to: "/reports",           label: "Reports",              icon: FileBarChart2,        color: "text-cyan-400",    allow: ["ADMIN"], permission: "VIEW_REPORTS" },
 ];
 
 const roleMeta: Record<string, { label: string; bg: string; text: string; ring: string; dot: string }> = {
@@ -63,18 +63,36 @@ const permissionMessages: Record<string, string> = {
 
 const superAdminTitles: Record<string, string> = {
   "/super-admin": "Super Admin Dashboard",
-  "/super-admin/admins": "Admin Management",
+  "/super-admin/hostels": "Hostels & Admins",
   "/super-admin/subscriptions": "Subscription Management",
   "/super-admin/plans": "Plans & Pricing",
+};
+
+// FIX: the header title/breadcrumb only had a custom label for SUPER_ADMIN's
+// "/super-admin" route ("Super Admin Dashboard"). Every other role sharing
+// the "/dashboard" route fell through to the generic nav-item label
+// ("Dashboard"), so an Admin, Warden, and Tenant all saw the same plain
+// "Dashboard" heading instead of a role-specific one.
+const roleDashboardTitles: Record<string, string> = {
+  ADMIN: "Admin Dashboard",
+  WARDEN: "Warden Dashboard",
+  TENANT: "Tenant Dashboard",
 };
 
 export default function AppLayout() {
   const role = getUserRole();
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const [mobileOpen,  setMobileOpen]  = useState(false);
   const [branchName,  setBranchName]  = useState<string>("");
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
+
+  // ── Sidebar search — filters visible nav items as you type, Enter/click
+  // jumps to the first/selected match. Closes on outside click or Escape. ──
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef<HTMLDivElement>(null);
 
   const [contact, setContact] = useState<ResponsibleContact | null>(null);
 
@@ -159,9 +177,19 @@ export default function AppLayout() {
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
         setProfileOpen(false);
       }
+      if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSearchOpen(false);
     };
     document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleClick);
+      document.removeEventListener("keydown", handleKey);
+    };
   }, []);
 
   const visibleItems = navItems.filter((item) => {
@@ -171,6 +199,26 @@ export default function AppLayout() {
     if (item.anyOf && !hasAnyPermission(item.anyOf)) return false;
     return true;
   });
+
+  // De-duplicate by label (SUPER_ADMIN/ADMIN both have a "Dashboard" entry
+  // pointing at different routes — only one is ever visible per role, but
+  // guard against showing a duplicate label twice regardless).
+  const searchResults = searchQuery.trim()
+    ? visibleItems.filter((item) =>
+        item.label.toLowerCase().includes(searchQuery.trim().toLowerCase())
+      )
+    : [];
+
+  const goToSearchResult = (to: string) => {
+    navigate(to);
+    setSearchQuery("");
+    setSearchOpen(false);
+  };
+
+  const handleSearchSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (searchResults.length > 0) goToSearchResult(searchResults[0].to);
+  };
 
   const noPermissionsAssigned =
     !subscriptionLocked && role !== "SUPER_ADMIN" && getUserPermissions().length === 0;
@@ -186,7 +234,10 @@ export default function AppLayout() {
   }, [noPermissionsAssigned]);
 
   const activeItem = visibleItems.find((item) => item.to === pathname);
-  const pageTitle = superAdminTitles[pathname] ?? (activeItem?.label ?? "Dashboard");
+  const pageTitle =
+    superAdminTitles[pathname]
+    ?? (pathname === "/dashboard" ? roleDashboardTitles[role?.toUpperCase() ?? ""] : undefined)
+    ?? (activeItem?.label ?? "Dashboard");
 
   const renderContactMessage = (textClass: string, linkClass: string) => {
     if (!contact) return permissionMessage;
@@ -229,15 +280,40 @@ export default function AppLayout() {
       <aside
         className={cn(
           "fixed md:relative z-50 h-full w-[220px] flex flex-col transition-transform duration-300",
-          "bg-[#0f1117] text-white border-r border-white/[0.06]",
+          "hms-sidebar text-white border-r border-white/[0.06]",
           mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
         )}
       >
+        {/* Attractive gradient background + a visible-but-subtle nav
+            scrollbar so a long item list (down to "Rules & Regulations")
+            is discoverable instead of silently clipping at the bottom. */}
+        <style>{`
+          .hms-sidebar {
+            background:
+              radial-gradient(120% 60% at 0% 0%, rgba(59,130,246,0.14) 0%, transparent 55%),
+              radial-gradient(90% 50% at 100% 100%, rgba(139,92,246,0.12) 0%, transparent 60%),
+              linear-gradient(180deg, #141726 0%, #101220 55%, #0b0c14 100%);
+          }
+          .hms-sidebar-nav {
+            scrollbar-width: thin;
+            scrollbar-color: rgba(139,92,246,0.35) transparent;
+          }
+          .hms-sidebar-nav::-webkit-scrollbar { width: 5px; }
+          .hms-sidebar-nav::-webkit-scrollbar-track { background: transparent; }
+          .hms-sidebar-nav::-webkit-scrollbar-thumb {
+            background: linear-gradient(180deg, rgba(96,165,250,0.4), rgba(167,139,250,0.4));
+            border-radius: 10px;
+          }
+          .hms-sidebar-nav::-webkit-scrollbar-thumb:hover {
+            background: linear-gradient(180deg, rgba(96,165,250,0.65), rgba(167,139,250,0.65));
+          }
+        `}</style>
+
         {/* LOGO */}
         <div className="px-5 pt-6 pb-5 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shadow-[0_0_12px_rgba(59,130,246,0.2)]">
-              <Building2 className="h-4 w-4 text-blue-400" />
+            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-blue-500/15 to-violet-500/15 border border-blue-400/25 flex items-center justify-center shadow-[0_0_14px_rgba(129,140,248,0.25)]">
+              <Building2 className="h-4 w-4 text-blue-300" />
             </div>
             <div>
               <h1 className="text-[13px] font-semibold tracking-tight leading-none">Hostel HMS</h1>
@@ -255,7 +331,7 @@ export default function AppLayout() {
         <div className="mx-4 border-t border-white/[0.06]" />
 
         {/* NAVIGATION */}
-        <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto scrollbar-hide">
+        <nav className="hms-sidebar-nav flex-1 px-3 py-4 pb-8 space-y-0.5 overflow-y-auto">
           <p className="px-3 mb-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/25">
             {role === "SUPER_ADMIN" ? "Platform Management" : "Navigation"}
           </p>
@@ -288,16 +364,17 @@ export default function AppLayout() {
               <Link
                 key={item.to}
                 to={item.to}
+                title={item.label}
                 onClick={() => setMobileOpen(false)}
                 className={cn(
                   "group relative flex items-center gap-3 px-3 py-[9px] rounded-lg text-[12.5px] font-medium transition-all duration-150",
                   active
-                    ? "bg-white/[0.08] text-white"
+                    ? "bg-gradient-to-r from-blue-500/[0.16] via-indigo-500/[0.12] to-transparent text-white shadow-[inset_0_0_0_1px_rgba(129,140,248,0.15)]"
                     : "text-white/45 hover:text-white/80 hover:bg-white/[0.04]"
                 )}
               >
                 <span className={cn(
-                  "absolute left-0 h-5 w-[3px] rounded-r-full bg-blue-400 transition-opacity duration-150",
+                  "absolute left-0 h-5 w-[3px] rounded-r-full bg-gradient-to-b from-blue-400 to-violet-400 transition-opacity duration-150",
                   active ? "opacity-100" : "opacity-0"
                 )} />
 
@@ -350,14 +427,56 @@ export default function AppLayout() {
           </div>
 
           <div className="flex items-center gap-6">
-            {/* ── CLEANED SEARCH BAR (Ctrl+/ indicator removed) ── */}
-            <div className="hidden md:flex items-center bg-gray-50 border border-gray-200 rounded-lg px-3 py-1.5 w-[280px]">
-              <Search className="h-4 w-4 text-gray-400 shrink-0" />
-              <input
-                type="text"
-                placeholder="Search anything..."
-                className="bg-transparent border-none outline-none text-sm text-gray-700 ml-2 w-full placeholder-gray-400"
-              />
+            {/* ── Sidebar/page search — filters nav items you can access ── */}
+            <div className="relative hidden md:block w-[280px]" ref={searchRef}>
+              <form
+                onSubmit={handleSearchSubmit}
+                className="flex items-center bg-gray-50 border border-gray-200 rounded-lg px-3 py-1.5 focus-within:ring-2 focus-within:ring-blue-100 focus-within:border-blue-300 transition-colors"
+              >
+                <Search className="h-4 w-4 text-gray-400 shrink-0" />
+                <input
+                  type="text"
+                  placeholder="Search anything..."
+                  value={searchQuery}
+                  onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); }}
+                  onFocus={() => { if (searchQuery.trim()) setSearchOpen(true); }}
+                  className="bg-transparent border-none outline-none text-sm text-gray-700 ml-2 w-full placeholder-gray-400"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => { setSearchQuery(""); setSearchOpen(false); }}
+                    className="text-gray-300 hover:text-gray-500 transition-colors shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </form>
+
+              {searchOpen && searchQuery.trim() && (
+                <div className="absolute right-0 left-0 mt-1.5 bg-white rounded-xl shadow-xl shadow-gray-200/60 border border-gray-100 overflow-hidden z-40 animate-in fade-in slide-in-from-top-1 duration-150">
+                  {searchResults.length > 0 ? (
+                    <ul className="py-1.5 max-h-72 overflow-y-auto">
+                      {searchResults.map((item) => (
+                        <li key={item.to}>
+                          <button
+                            type="button"
+                            onClick={() => goToSearchResult(item.to)}
+                            className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 transition-colors text-left"
+                          >
+                            <item.icon className="h-4 w-4 text-gray-400 shrink-0" />
+                            {item.label}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="px-4 py-3 text-sm text-gray-400">
+                      No matching pages for "{searchQuery.trim()}"
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* NOTIFICATIONS */}

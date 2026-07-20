@@ -346,37 +346,21 @@ const RentPage = () => {
   /* ─────────────────────────────────────────────────────────────────────────
      CORE FIX: loadEBForMonth
      ─────────────────────────────────────────────────────────────────────────
-     Problem: The backend calculateTenantWiseBillByFlat / ByRoom returns
-     TenantEBBillDTO objects. These have roomNumber & flatNumber fields set
-     by the backend Java code. However:
+     ROOT CAUSE CONFIRMED VIA DB: getTenantWiseEBBill({ roomId }) does not
+     reliably scope its response to the roomId passed in — when queried for
+     a room that has no EB reading of its own, the backend can echo back
+     another room's tenant/bill data. The old code trusted the API's
+     b.roomNumber / b.tenantName blindly, which caused one real EB reading
+     (e.g. Anbarasan / Room 101) to be duplicated and mislabeled under
+     unrelated rooms (e.g. D1) in the Rent grid.
 
-     1. FLAT bills (POOL/OOO): backend sets roomNumber="OOO", flatNumber="POOL"
-        correctly. But the matchesMonthYear filter DROPS them because the
-        backend calculateInternal() uses LocalDate.now() — it always returns
-        current-month data with NO month/year fields in the response DTO!
-        So extractMonthYear(b) returns {month:0, year:0} → filtered out.
-
-     2. ROOM 102 (Dhie): same issue — backend returns bills with no month/year
-        in TenantEBBillDTO, so they all get dropped by matchesMonthYear.
-
-     ROOT CAUSE: Backend TenantEBBillDTO has no month/year fields.
-     extractMonthYear returns 0/0 for all bills → matchesMonthYear drops ALL.
-
-     But wait — EB Readings page shows all 14 correctly. Why? Because
-     EBReadingsPage calls getTenantWiseEBBill and does NOT filter by month/year
-     on the bill object — it pre-filters by which EBReading records exist
-     for the current month (filteredReadings), then only calls the API for
-     those. The API always returns current-month bills.
-
-     FIX STRATEGY:
-     - The API always returns current-month data (backend uses LocalDate.now())
-     - So we should NOT filter by month/year on the returned bill objects
-     - Instead, we rely on the fact that we're fetching for the selected month
-       and only store bills if the selected month matches the current month,
-       OR we store all bills for the selected month without month/year filtering
-     - For months other than current: bills won't exist (backend always uses now())
-     - So: skip matchesMonthYear entirely, just store whatever the API returns
-       tagged with the requested month/year
+     FIX:
+     1. After fetching a room's/flat's bills, VALIDATE each bill actually
+        belongs to that room/flat (via tenantId → tenant.roomId, falling
+        back to roomNumber match). Reject anything that can't be verified.
+     2. After merging all bills, DEDUPE by tenantId so the same tenant can
+        never appear twice for the same month even if a validation edge
+        case slips through.
   ───────────────────────────────────────────────────────────────────────── */
   useEffect(() => {
     if (rooms.length === 0) return;
@@ -394,70 +378,67 @@ const RentPage = () => {
         ];
         const standaloneRooms = rooms.filter((r) => !r.flatId);
 
-        // ── FLAT-BASED BILLS ──────────────────────────────────────────────────
-        // Backend always returns current-month data. We map each bill to a room
-        // using the roomNumber field from the API response, falling back to a
-        // rooms-array lookup by tenantId → tenant → room if needed.
+        // Lookup: tenantId → room (via tenants array) — used to validate
+        // that a returned bill genuinely belongs to the room/flat queried.
+        const tenantRoomLookup = new Map<number, Room>();
+        tenants.forEach((t) => {
+          const room = rooms.find((r) => String(r.id) === String(t.roomId));
+          if (room) tenantRoomLookup.set(Number(t.id), room);
+        });
+
+        // ── FLAT-BASED BILLS ──────────────────────────────────────────────
         const flatBillResults = await Promise.all(
           flatIds.map(async (flatId) => {
             try {
               const bills = await getTenantWiseEBBill({ flatId, roomId: null });
               if (!bills || bills.length === 0) return [] as EBBillRow[];
 
-              // ── DEBUG: log first bill to see actual field names ──
-              if (bills.length > 0) {
-                console.log("[RentPage] flatId", flatId, "sample bill keys:", Object.keys(bills[0] as any));
-                console.log("[RentPage] sample bill:", JSON.stringify(bills[0]));
-              }
+              return bills
+                .filter((b: any) => {
+                  // Validate: bill's tenant must actually live in a room
+                  // belonging to this flat.
+                  if (b.tenantId != null) {
+                    const room = tenantRoomLookup.get(Number(b.tenantId));
+                    if (room) return String(room.flatId) === String(flatId);
+                  }
+                  // Fallback: roomNumber echoed by API must belong to this flat
+                  const echoedRoomNumber = extractRoomNumber(b);
+                  if (echoedRoomNumber) {
+                    const room = rooms.find((r) => r.roomNumber === echoedRoomNumber);
+                    if (room) return String(room.flatId) === String(flatId);
+                  }
+                  return false; // can't verify → reject rather than mislabel
+                })
+                .map((b): EBBillRow => {
+                  const bAny = b as any;
 
-              // Build a lookup: tenantId → room (via tenants array)
-              const tenantRoomLookup = new Map<number, Room>();
-              tenants.forEach((t) => {
-                const room = rooms.find((r) => String(r.id) === String(t.roomId));
-                if (room) tenantRoomLookup.set(Number(t.id), room);
-              });
+                  let roomNumber = extractRoomNumber(bAny);
+                  let flatNumber = extractFlatNumber(bAny);
 
-              return bills.map((b): EBBillRow => {
-                const bAny = b as any;
+                  if (!roomNumber && bAny.tenantId) {
+                    const room = tenantRoomLookup.get(Number(bAny.tenantId));
+                    if (room) roomNumber = room.roomNumber;
+                  }
 
-                // 1. Try roomNumber directly from API response
-                let roomNumber = extractRoomNumber(bAny);
-                let flatNumber = extractFlatNumber(bAny);
-
-                // 2. If roomNumber is blank, resolve via tenantId → tenant → room
-                if (!roomNumber && bAny.tenantId) {
-                  const room = tenantRoomLookup.get(Number(bAny.tenantId));
-                  if (room) roomNumber = room.roomNumber;
-                }
-
-                // 3. If flatNumber is blank, resolve via room → flat
-                if (!flatNumber && roomNumber) {
-                  const room = rooms.find((r) => r.roomNumber === roomNumber);
-                  const flatRoom = room ?? rooms.find((r) => String(r.flatId) === String(flatId));
-                  // flatNumber comes from the flat entity — use flatId to find it in rooms
-                  // rooms have flatId but not flatNumber directly; get it from any room in flat
                   if (!flatNumber) {
-                    // Try to get flatNumber from the bill's tenantName context or leave as flatId
                     flatNumber = String(flatId); // fallback: use flatId as identifier
                   }
-                }
 
-                // Tag with the requested month/year (backend always returns current month)
-                return {
-                  ...b,
-                  roomNumber,
-                  flatNumber,
-                  month,
-                  year,
-                };
-              });
+                  return {
+                    ...b,
+                    roomNumber,
+                    flatNumber,
+                    month,
+                    year,
+                  };
+                });
             } catch {
               return [] as EBBillRow[];
             }
           })
         );
 
-        // ── STANDALONE ROOM BILLS ─────────────────────────────────────────────
+        // ── STANDALONE ROOM BILLS ─────────────────────────────────────────
         const roomBillResults = await Promise.all(
           standaloneRooms.map(async (room) => {
             try {
@@ -467,36 +448,59 @@ const RentPage = () => {
               });
               if (!bills || bills.length === 0) return [] as EBBillRow[];
 
-              return bills.map((b): EBBillRow => {
-                const bAny = b as any;
+              const roomTenantIds = new Set(
+                tenants
+                  .filter((t) => String(t.roomId) === String(room.id))
+                  .map((t) => Number(t.id))
+              );
 
-                // Always use the room object's roomNumber as the authoritative source
-                const roomNumber = room.roomNumber;
-                const flatNumber =
-                  extractFlatNumber(bAny) ||
-                  (room as any).flatNumber ||
-                  (room as any).flatName ||
-                  "";
+              return bills
+                .filter((b: any) => {
+                  // Validate: only keep bills whose tenant actually lives
+                  // in THIS room. This is what prevents another room's
+                  // bill (e.g. Room 101) from being echoed and relabeled
+                  // as this room's bill (e.g. D1).
+                  if (b.tenantId != null) return roomTenantIds.has(Number(b.tenantId));
+                  const echoedRoomNumber = extractRoomNumber(b);
+                  if (echoedRoomNumber) return echoedRoomNumber === room.roomNumber;
+                  return false;
+                })
+                .map((b): EBBillRow => {
+                  const bAny = b as any;
 
-                return {
-                  ...b,
-                  roomNumber,
-                  flatNumber,
-                  month,
-                  year,
-                };
-              });
+                  const roomNumber = room.roomNumber;
+                  const flatNumber =
+                    extractFlatNumber(bAny) ||
+                    (room as any).flatNumber ||
+                    (room as any).flatName ||
+                    "";
+
+                  return {
+                    ...b,
+                    roomNumber,
+                    flatNumber,
+                    month,
+                    year,
+                  };
+                });
             } catch {
               return [] as EBBillRow[];
             }
           })
         );
 
-        const bills = [...flatBillResults.flat(), ...roomBillResults.flat()];
+        const rawBills = [...flatBillResults.flat(), ...roomBillResults.flat()];
 
-        console.log("[RentPage] Total EB bills loaded:", bills.length,
-          "for month:", month, "year:", year);
-        console.log("[RentPage] Bills roomNumbers:", bills.map(b => b.roomNumber));
+        // Belt-and-braces: never show the same tenant twice for the same
+        // month, even if a validation edge case above slips through.
+        const seenTenants = new Set<number>();
+        const bills = rawBills.filter((b: any) => {
+          if (b.tenantId == null) return true;
+          const tid = Number(b.tenantId);
+          if (seenTenants.has(tid)) return false;
+          seenTenants.add(tid);
+          return true;
+        });
 
         setEbBillsMap((prev) => {
           const next = new Map(prev);
@@ -610,7 +614,6 @@ const RentPage = () => {
   const filteredBills = useMemo(() => {
     return ebBills.filter((bill) => {
       if (role !== "ADMIN" && branchId) {
-        // Resolve room by roomNumber OR by tenantId → tenant → room
         const room =
           getRoomObj(bill.roomNumber) ??
           (() => {
@@ -634,7 +637,6 @@ const RentPage = () => {
     const ebRows: RentRow[] = filteredBills.map((bill) => {
       const b = bill as any;
 
-      // Resolve room: roomNumber first, then tenantId → tenant → room as fallback
       let room = resolveRoom(bill.roomNumber);
       if (!room && b.tenantId) {
         const tenant = tenants.find((t) => Number(t.id) === Number(b.tenantId));
@@ -671,12 +673,10 @@ const RentPage = () => {
         ? computePreviousPending(b.tenantId, month, year, rents)
         : { previousPending: 0 };
 
-      // Resolve flatNumber: use from bill, or look up flat name via room.flatId
       const flatNumber =
         bill.flatNumber ||
         (() => {
           if (!room?.flatId) return "";
-          // Try to get flat name from any other bill that has it
           const flatBill = ebBills.find(
             (eb) => eb.flatNumber && resolveRoom(eb.roomNumber)?.flatId === room!.flatId
           );
@@ -827,7 +827,6 @@ const RentPage = () => {
 
   /* ── handlers ── */
   const handleGenerate = async (bill: RentRow) => {
-    // Resolve room via roomNumber, then fallback via tenantId → tenant → room
     let room = getRoomObj(bill.roomNumber);
     if (!room) {
       const tenant = tenants.find((t) => Number(t.id) === bill.tenantId);

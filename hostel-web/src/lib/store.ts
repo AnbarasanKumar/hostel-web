@@ -91,6 +91,7 @@ export const loginUser = async (email: string, password: string): Promise<LoginR
     email: res.email,
     name: res.name,
     phone: res.phone,
+    userId: res.userId ?? null,
     hostelId: res.hostelId ?? null,
     hostelName: res.hostelName ?? null,
   });
@@ -401,6 +402,51 @@ export const updateHostelStatus = async (id: number, status: import("./types").H
 
 export const getSuperAdminDashboard = async (): Promise<import("./types").SuperAdminDashboard> =>
   (await api.get("/super-admin/dashboard")).data.data;
+
+/* ── Merged Hostel + Admin (single /super-admin/hostels screen) ────────
+   Replaces the old two-step flow (create Hostel on /hostels, then
+   create/assign an Admin on /super-admin/admins) with one screen and
+   one form that creates/updates both together in a single request. ── */
+
+const hostelAdminsInFlight = new Map<string, Promise<import("./types").HostelAdminPageResponse>>();
+
+export const getAllHostelsWithAdmins = async (
+  pg = 0,
+  size = 50
+): Promise<import("./types").HostelAdminPageResponse> => {
+  const key = `${pg}-${size}`;
+  if (hostelAdminsInFlight.has(key)) return hostelAdminsInFlight.get(key)!;
+
+  const promise = (async () => {
+    try {
+      return page(
+        await api.get("/super-admin/hostels", { params: { page: pg, size } })
+      ) as import("./types").HostelAdminPageResponse;
+    } finally {
+      hostelAdminsInFlight.delete(key);
+    }
+  })();
+
+  hostelAdminsInFlight.set(key, promise);
+  return promise;
+};
+
+export const getHostelWithAdminById = async (id: number): Promise<import("./types").HostelAdmin> =>
+  d(await api.get(`/super-admin/hostels/${id}`));
+
+export const createHostelWithAdmin = async (
+  data: import("./types").HostelAdminRequest | FormData
+): Promise<import("./types").HostelAdmin> =>
+  { guard(); return d(await api.post("/super-admin/hostels", data)); };
+
+export const updateHostelWithAdmin = async (
+  id: number,
+  data: import("./types").HostelAdminRequest | FormData
+): Promise<import("./types").HostelAdmin> =>
+  { guard(); return d(await api.put(`/super-admin/hostels/${id}`, data)); };
+
+export const deleteHostelWithAdmin = async (id: number): Promise<void> =>
+  { guard(); await api.delete(`/super-admin/hostels/${id}`); };
 
 /* ── Branches / Units ─────────────────────────────────────────────────── */
 
