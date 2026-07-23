@@ -20,7 +20,7 @@
 // import { toast } from "sonner";
 // import {
 //   UserPlus, Eye, Search, Pencil, Trash2, FileText,
-//   AlertTriangle, ShieldX, Phone, Camera, User as UserIcon,
+//   AlertTriangle, ShieldX, Phone, Camera, User as UserIcon, KeyRound,
 // } from "lucide-react";
 // import api from "@/lib/api";
 
@@ -165,6 +165,7 @@
 // /* ── Form state ─────────────────────────────────────────────────── */
 // type FormState = {
 //   name: string; phone: string; email: string;
+//   password: string;   // ← NEW: optional login password, paired with email
 //   idProofType: IdProofType | ""; idProofNumber: string;
 //   branchId: number | ""; roomId: number | ""; bedId: number | "";
 //   advance: string; monthlyRent: string;
@@ -174,7 +175,7 @@
 // };
 
 // const EMPTY_FORM: FormState = {
-//   name: "", phone: "", email: "", idProofType: "", idProofNumber: "",
+//   name: "", phone: "", email: "", password: "", idProofType: "", idProofNumber: "",
 //   branchId: "", roomId: "", bedId: "", advance: "", monthlyRent: "",
 //   currentReading: "", acJoinReading: "", checkInDate: "", idProofDoc: null,
 //   tenantPhoto: null,          // ← NEW
@@ -376,6 +377,11 @@
 //   const set = (field: keyof FormState) => (value: any) => dispatch({ type: "set", field, value });
 //   const isAC = rooms.find((r) => r.id === Number(form.roomId))?.hostelType === "AC";
 
+//   // ── NEW: does this tenant already have a login account? (only known
+//   // when editing — Tenant type doesn't carry a `hasUser` flag, so we
+//   // infer it the same way the backend does: userId/user is set.) ──
+//   const alreadyHasLogin = !!(editTenant && ((editTenant as any).userId || (editTenant as any).user));
+
 //   const isBedOccupied = (b: Bed) =>
 //     b.isOccupied === true || (b.isOccupied as any) === 1 || String(b.isOccupied) === "true";
 
@@ -440,6 +446,34 @@
 //       <Input placeholder="Name"  value={form.name}  onChange={(e) => set("name")(e.target.value)} />
 //       <Input placeholder="Phone" value={form.phone} onChange={(e) => set("phone")(e.target.value)} />
 //       <Input placeholder="Email" value={form.email} onChange={(e) => set("email")(e.target.value)} />
+
+//       {/* ── NEW: Password — paired with Email. Filling BOTH creates a
+//           login account for the tenant automatically. Hidden once the
+//           tenant already has a login (editing), since this field only
+//           ever CREATES a new account, never resets an existing one. ── */}
+//       {!alreadyHasLogin && (
+//         <div className="space-y-1.5">
+//           <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+//             <KeyRound className="h-3 w-3" /> Login Password (optional — creates a tenant login)
+//           </label>
+//           <Input
+//             type="password"
+//             placeholder="Leave blank for no login"
+//             value={form.password}
+//             onChange={(e) => set("password")(e.target.value)}
+//           />
+//           {form.email && form.password && (
+//             <p className="text-xs text-muted-foreground">
+//               A login will be created for <span className="font-medium">{form.email}</span> using this password.
+//             </p>
+//           )}
+//         </div>
+//       )}
+//       {alreadyHasLogin && (
+//         <p className="text-xs text-muted-foreground">
+//           This tenant already has a login account. Password changes are handled from the tenant's own profile, not here.
+//         </p>
+//       )}
 
 //       <Select value={form.idProofType} onValueChange={set("idProofType")}>
 //         <SelectTrigger><SelectValue placeholder="ID Proof Type" /></SelectTrigger>
@@ -771,6 +805,9 @@
 //     if (form.name)          fd.append("name", form.name);
 //     if (form.phone)         fd.append("phone", form.phone);
 //     if (form.email)         fd.append("email", form.email);
+//     // ── NEW: only sent when both email + password are filled in, so an
+//     // empty password never accidentally reaches the backend as "". ──
+//     if (form.email && form.password) fd.append("password", form.password);
 //     if (form.idProofType)   fd.append("idProofType", form.idProofType);
 //     if (form.idProofNumber) fd.append("idProofNumber", form.idProofNumber);
 //     if (form.roomId !== "") fd.append("roomId", String(form.roomId));
@@ -790,6 +827,11 @@
 //     if (!form.name || !form.phone || !form.branchId || !form.roomId || !form.bedId) {
 //       toast.error("Fill required fields"); return;
 //     }
+//     // ── NEW: password without email (or vice versa) is almost certainly
+//     // a mistake — catch it before hitting the backend. ──
+//     if (form.password && !form.email) {
+//       toast.error("Enter an email to go with the login password"); return;
+//     }
 //     try {
 //       const newTenant: Tenant = await addTenant(buildFormData());
 //       const fraudCheck = (newTenant as any)?.fraudCheck ?? null;
@@ -800,7 +842,11 @@
 //         setAddOpen(false);
 //         dispatch({ type: "reset" });
 //         setLiveFraud(null);
-//         toast.success("Tenant added");
+//         toast.success(
+//           form.email && form.password
+//             ? "Tenant added and login created"
+//             : "Tenant added"
+//         );
 //       }
 //       await Promise.all([loadTenantsRef.current(), reloadBeds()]);
 //       refreshGrid();
@@ -813,10 +859,17 @@
 //   /* ── EDIT TENANT ── */
 //   const handleEdit = async () => {
 //     if (!editTenant) return;
+//     if (form.password && !form.email) {
+//       toast.error("Enter an email to go with the login password"); return;
+//     }
 //     const savedPage = agCurrentPage;
 //     try {
 //       await updateTenant(editTenant.id, buildFormData());
-//       toast.success("Tenant updated");
+//       toast.success(
+//         form.email && form.password
+//           ? "Tenant updated and login created"
+//           : "Tenant updated"
+//       );
 //       setEditOpen(false);
 //       dispatch({ type: "reset" });
 //       await Promise.all([loadTenantsRef.current(), reloadBeds()]);
@@ -940,7 +993,7 @@
 //             const derivedBranchId = room ? getRoomUnitId(room) : NaN;
 //             setEditTenant(t);
 //             dispatch({ type: "load", payload: {
-//               name: t.name, phone: t.phone, email: t.email || "",
+//               name: t.name, phone: t.phone, email: t.email || "", password: "",
 //               idProofType: t.idProofType, idProofNumber: t.idProofNumber || "",
 //               branchId: isNaN(derivedBranchId) ? "" : derivedBranchId,
 //               roomId: t.roomId, bedId: t.bedId,
@@ -997,7 +1050,9 @@
 //             <DialogContent className="max-h-[90vh] overflow-y-auto">
 //               <DialogHeader>
 //                 <DialogTitle>Add Tenant</DialogTitle>
-//                 <DialogDescription>Enter tenant details and assign an available room and bed.</DialogDescription>
+//                 <DialogDescription>
+//                   Enter tenant details and assign an available room and bed. Fill in Email + Password to also create their login.
+//                 </DialogDescription>
 //               </DialogHeader>
 //               {addResultFraud && (
 //                 <FraudCard fraud={addResultFraud} tenantName={form.name} tenantPhone={form.phone} />
@@ -1247,21 +1302,63 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 import { useEffect, useMemo, useState, useRef, useCallback, useReducer } from "react";
-import { AgGridReact } from "ag-grid-react";
-import type { ColDef, PaginationChangedEvent } from "ag-grid-community";
 import {
   addTenant, updateTenant, deleteTenant,
-  getBranches, importTenantsExcel, getUserRole, getBranchId,
+  importTenantsExcel, getUserRole, getBranchId,
   checkFraud, markAbsconded,
 } from "@/lib/store";
 import { Room, Bed, Tenant, IdProofType, Branch, FraudCheckResponse } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
-  DialogFooter, DialogDescription, DialogClose,
+  DialogFooter, DialogDescription, DialogClose, DialogTrigger,
 } from "@/components/ui/dialog";
 import {
   Select, SelectTrigger, SelectContent, SelectItem, SelectValue,
@@ -1270,6 +1367,8 @@ import { toast } from "sonner";
 import {
   UserPlus, Eye, Search, Pencil, Trash2, FileText,
   AlertTriangle, ShieldX, Phone, Camera, User as UserIcon, KeyRound,
+  Users, ShieldCheck, UserX, FileCheck2,
+  Download, RefreshCw, ChevronLeft, ChevronRight,
 } from "lucide-react";
 import api from "@/lib/api";
 
@@ -1312,16 +1411,11 @@ const fetchTenantsPage = async (
 };
 
 /* ── Cache-busted rooms/beds fetchers ──
-   Room L1 (created after page load) was correctly returned by /rooms
-   but NOT by /beds, no matter how many times we refetched — the exact
-   signature of a stale server-side cache (or an intermediate HTTP
-   cache) still serving the response from before L1's beds existed.
-   Appending a unique `_` query param defeats any GET-based caching
-   layer that keys on the full request URL. This does NOT fix a
-   Spring-side @Cacheable method cache keyed only on (page, size) —
-   that needs a matching @CacheEvict on whatever service method
-   creates a Room + its Beds — but it's a safe, free thing to also do
-   here in case any other caching layer is involved. */
+   A room created after page load could be returned by /rooms but NOT
+   by /beds no matter how many refetches — the signature of a stale
+   server-side (or intermediate HTTP) cache. Appending a unique `_`
+   query param defeats any GET-based caching layer keyed on the full
+   request URL. */
 const fetchRoomsFresh = async (pg = 0, size = 10) => {
   const res = await api.get("/rooms", { params: { page: pg, size, _: Date.now() } });
   return {
@@ -1339,20 +1433,10 @@ const fetchBedsFresh = async (pg = 0, size = 10) => {
 };
 
 /* ══════════════════════════════════════════════════════════════════
-   BRANCH RESOLUTION HELPERS
-
-   The root cause of "Branch 2" / "-" showing instead of "UNIT 2":
-   The /units API returns { unit_name: "UNIT 2" } (snake_case) but
-   the Branch TypeScript type declares unitName (camelCase).
-   Jackson's default is camelCase but it depends on your config.
-
-   Solution: normalize at fetch time AND try all field variants here.
+   BRANCH RESOLUTION HELPERS — /units may return unit_name (snake) or
+   unitName (camel) depending on Jackson config. Normalize + try every
+   field variant so display never silently falls back to "Branch N".
    ══════════════════════════════════════════════════════════════════ */
-
-/**
- * Fetch and normalize all branches so unitName is always populated
- * regardless of whether the backend sends unit_name or unitName.
- */
 const fetchAndNormalizeBranches = async (): Promise<Branch[]> => {
   try {
     const res = await api.get("/units", { params: { page: 0, size: 200 } });
@@ -1364,12 +1448,11 @@ const fetchAndNormalizeBranches = async (): Promise<Branch[]> => {
     else if (Array.isArray(res.data?.content)) rawList = res.data.content;
     else if (Array.isArray(res.data))    rawList = res.data;
 
-    // Normalize: ensure unitName is always set from whatever field the API uses
     return rawList.map((b: any) => {
       const resolvedName =
-        b?.unitName   ??  // Jackson camelCase (most common)
-        b?.unit_name  ??  // Jackson snake_case (if NamingStrategy configured)
-        b?.name       ??  // generic
+        b?.unitName   ??
+        b?.unit_name  ??
+        b?.name       ??
         b?.branchName ??
         "";
       return { ...b, unitName: resolvedName, unit_name: resolvedName } as Branch;
@@ -1379,18 +1462,12 @@ const fetchAndNormalizeBranches = async (): Promise<Branch[]> => {
   }
 };
 
-/** Safely get numeric ID from any branch object shape */
 const getBranchRawId = (b: any): number =>
   Number(b?.id ?? b?.branchId ?? b?.unitId ?? NaN);
 
-/** Safely get display name from a normalized branch object */
 const getBranchDisplayName = (b: any): string =>
   b?.unitName ?? b?.unit_name ?? b?.name ?? b?.branchName ?? "";
 
-/**
- * Get unitId from a room object.
- * Tries scalar fields first, then nested relation object.
- */
 const getRoomUnitId = (r: any): number => {
   const direct = r?.unitId ?? r?.unit_id ?? r?.branchId ?? r?.branch_id;
   if (direct != null && !isNaN(Number(direct))) return Number(direct);
@@ -1399,10 +1476,6 @@ const getRoomUnitId = (r: any): number => {
   return NaN;
 };
 
-/**
- * Get branch display name DIRECTLY from a room's nested unit object.
- * This works even when the branches array lookup fails.
- */
 const getRoomUnitName = (r: any): string =>
   r?.unit?.unitName  ??
   r?.unit?.unit_name ??
@@ -1414,20 +1487,20 @@ const getRoomUnitName = (r: any): string =>
 /* ── Form state ─────────────────────────────────────────────────── */
 type FormState = {
   name: string; phone: string; email: string;
-  password: string;   // ← NEW: optional login password, paired with email
+  password: string;
   idProofType: IdProofType | ""; idProofNumber: string;
   branchId: number | ""; roomId: number | ""; bedId: number | "";
   advance: string; monthlyRent: string;
   currentReading: string; acJoinReading: string;
   checkInDate: string; idProofDoc: File | null;
-  tenantPhoto: File | null;   // ← NEW
+  tenantPhoto: File | null;
 };
 
 const EMPTY_FORM: FormState = {
   name: "", phone: "", email: "", password: "", idProofType: "", idProofNumber: "",
   branchId: "", roomId: "", bedId: "", advance: "", monthlyRent: "",
   currentReading: "", acJoinReading: "", checkInDate: "", idProofDoc: null,
-  tenantPhoto: null,          // ← NEW
+  tenantPhoto: null,
 };
 
 type FormAction =
@@ -1470,7 +1543,7 @@ const IdProofUploadField = ({
       />
       {idProofDoc && (
         <p className="text-xs text-green-600 flex items-center gap-1">
-          <FileText className="h-3 w-3" />
+          <FileText className="h-3 w-3 shrink-0" />
           {idProofDoc.name}
           <span className="text-muted-foreground">({(idProofDoc.size / 1024).toFixed(1)} KB)</span>
         </p>
@@ -1478,18 +1551,14 @@ const IdProofUploadField = ({
       {!idProofDoc && existing && (
         <a href={`${getApiOrigin()}${existing}`} target="_blank" rel="noopener noreferrer"
           className="text-xs text-blue-600 underline flex items-center gap-1">
-          <FileText className="h-3 w-3" /> View current document
+          <FileText className="h-3 w-3 shrink-0" /> View current document
         </a>
       )}
     </div>
   );
 };
 
-/* ── TenantPhotoUploadField ──────────────────────────────────────
-   Same pattern as IdProofUploadField but:
-     - images only (no PDF) — matches the backend's savePhoto() check
-     - shows a circular live preview (new file, or the existing
-       uploaded photo when editing) instead of just a filename/link ── */
+/* ── TenantPhotoUploadField ── */
 const TenantPhotoUploadField = ({
   tenantPhoto, existing, onChange,
 }: { tenantPhoto: File | null; existing?: string | null; onChange: (f: File | null) => void }) => {
@@ -1515,7 +1584,7 @@ const TenantPhotoUploadField = ({
           {displaySrc ? (
             <img src={displaySrc} alt="Tenant" className="h-full w-full object-cover" />
           ) : (
-            <UserIcon className="h-6 w-6 text-muted-foreground" />
+            <UserIcon className="h-6 w-6 text-muted-foreground shrink-0" />
           )}
         </div>
         <div className="flex-1 space-y-1">
@@ -1538,7 +1607,7 @@ const TenantPhotoUploadField = ({
           />
           {tenantPhoto && (
             <p className="text-xs text-green-600 flex items-center gap-1">
-              <Camera className="h-3 w-3" />
+              <Camera className="h-3 w-3 shrink-0" />
               {tenantPhoto.name}
               <span className="text-muted-foreground">({(tenantPhoto.size / 1024).toFixed(1)} KB)</span>
             </p>
@@ -1575,7 +1644,7 @@ const FraudCard = ({
   return (
     <div className="rounded-md border border-red-300 bg-red-50 p-3 space-y-2">
       <div className="flex items-center gap-2 text-red-700 font-semibold text-sm">
-        <AlertTriangle className="h-4 w-4" /> Fraud Alert — Defaulter history found
+        <AlertTriangle className="h-4 w-4 shrink-0" /> Fraud Alert — Defaulter history found
       </div>
       {fraud.records.map((r, i) => (
         <div key={i} className="text-xs text-red-800 border-t border-red-200 pt-2 space-y-0.5">
@@ -1586,12 +1655,12 @@ const FraudCard = ({
               <span className="flex items-center gap-2">
                 <a href={`tel:${r.branchContact}`}
                   className="inline-flex items-center gap-0.5 text-blue-700 underline hover:text-blue-900">
-                  <Phone className="h-3 w-3" />{r.branchContact}
+                  <Phone className="h-3 w-3 shrink-0" />{r.branchContact}
                 </a>
                 <a href={`https://wa.me/91${r.branchContact.replace(/\D/g,"")}?text=${buildFraudWhatsAppMsg(r, tenantName, tenantPhone)}`}
                   target="_blank" rel="noopener noreferrer"
                   className="inline-flex items-center gap-0.5 rounded bg-green-100 px-1.5 py-0.5 text-green-700 hover:bg-green-200 font-medium">
-                  <svg viewBox="0 0 24 24" className="h-3 w-3 fill-current" xmlns="http://www.w3.org/2000/svg">
+                  <svg viewBox="0 0 24 24" className="h-3 w-3 fill-current shrink-0" xmlns="http://www.w3.org/2000/svg">
                     <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
                   </svg>
                   WhatsApp
@@ -1619,41 +1688,17 @@ const TenantForm = ({
   form: FormState; dispatch: React.Dispatch<FormAction>;
   rooms: Room[]; beds: Bed[]; branches: Branch[]; editTenant?: Tenant | null;
   existingDoc?: string | null; existingPhoto?: string | null; fraudResult?: FraudCheckResponse | null;
-  /** When true (warden), the Branch select is disabled — it's pre-locked to their own branch. */
   branchLocked?: boolean;
 }) => {
   const [roomSearch, setRoomSearch] = useState("");
   const set = (field: keyof FormState) => (value: any) => dispatch({ type: "set", field, value });
   const isAC = rooms.find((r) => r.id === Number(form.roomId))?.hostelType === "AC";
 
-  // ── NEW: does this tenant already have a login account? (only known
-  // when editing — Tenant type doesn't carry a `hasUser` flag, so we
-  // infer it the same way the backend does: userId/user is set.) ──
   const alreadyHasLogin = !!(editTenant && ((editTenant as any).userId || (editTenant as any).user));
 
   const isBedOccupied = (b: Bed) =>
     b.isOccupied === true || (b.isOccupied as any) === 1 || String(b.isOccupied) === "true";
 
-  /* ══════════════════════════════════════════════════════════════
-     ROOM LIST — branch match ONLY.
-
-     Previously this ALSO required "the room has at least one free
-     bed" via a beds.some(...) lookup, chained onto the branch filter.
-     That second condition was fragile — any mismatch in how roomId
-     comes back on a Bed vs a Room's id (stale beds array, type
-     coercion, backend quirks) silently emptied the ENTIRE room list,
-     even when the branch match itself was perfectly fine. That's
-     what caused "Unit 2 selected → No room found" even though
-     Room L1 genuinely existed under Unit 2 with free beds.
-
-     Now: Room list only depends on branch. Bed availability is
-     checked separately, only once a room is picked — so a bad match
-     there can only ever empty the Bed list, never hide the Room.
-
-     Primary match is by numeric branch id. If that ever comes back
-     empty (e.g. /units and /rooms disagree on what "id" means for a
-     branch), we fall back to matching by branch display name, so a
-     genuine backend id mismatch doesn't reproduce this same bug. ── */
   const selectedBranchObj = branches.find((b) => Number(getBranchRawId(b)) === Number(form.branchId));
   const selectedBranchName = getBranchDisplayName(selectedBranchObj).trim().toLowerCase();
 
@@ -1665,13 +1710,6 @@ const TenantForm = ({
     ? roomsById
     : rooms.filter((r) => getRoomUnitName(r).trim().toLowerCase() === selectedBranchName);
 
-  /* ══════════════════════════════════════════════════════════════
-     BED LIST — room match + occupancy, de-duplicated.
-
-     De-duping by id guards against the backend occasionally returning
-     the same bed row more than once (e.g. from a join), which is what
-     produced the repeating "Bed 2, Bed 3, Bed 4, Bed 2, Bed 3, ..."
-     list you saw. ── */
   const bedsInRoomMap = new Map<number, Bed>();
   for (const b of beds) {
     if (Number(b.roomId) !== Number(form.roomId)) continue;
@@ -1685,7 +1723,6 @@ const TenantForm = ({
     <div className="grid gap-3">
       {fraudResult && <FraudCard fraud={fraudResult} tenantName={form.name} tenantPhone={form.phone} />}
 
-      {/* ── NEW: tenant photo, up front so it feels like a profile field ── */}
       <TenantPhotoUploadField
         tenantPhoto={form.tenantPhoto}
         existing={existingPhoto}
@@ -1696,14 +1733,10 @@ const TenantForm = ({
       <Input placeholder="Phone" value={form.phone} onChange={(e) => set("phone")(e.target.value)} />
       <Input placeholder="Email" value={form.email} onChange={(e) => set("email")(e.target.value)} />
 
-      {/* ── NEW: Password — paired with Email. Filling BOTH creates a
-          login account for the tenant automatically. Hidden once the
-          tenant already has a login (editing), since this field only
-          ever CREATES a new account, never resets an existing one. ── */}
       {!alreadyHasLogin && (
         <div className="space-y-1.5">
           <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
-            <KeyRound className="h-3 w-3" /> Login Password (optional — creates a tenant login)
+            <KeyRound className="h-3 w-3 shrink-0" /> Login Password (optional — creates a tenant login)
           </label>
           <Input
             type="password"
@@ -1736,13 +1769,12 @@ const TenantForm = ({
 
       <IdProofUploadField idProofDoc={form.idProofDoc} existing={existingDoc} onChange={set("idProofDoc")} />
 
-      {/* ── Branch — selecting a branch filters Room, which filters Bed ── */}
       <Select
         value={form.branchId ? String(form.branchId) : ""}
         disabled={branchLocked}
         onValueChange={(v) => {
           set("branchId")(Number(v));
-          set("roomId")("");   // reset dependent selections
+          set("roomId")("");
           set("bedId")("");
           setRoomSearch("");
         }}
@@ -1761,7 +1793,7 @@ const TenantForm = ({
         disabled={!form.branchId}
         onValueChange={(v) => {
           set("roomId")(Number(v));
-          set("bedId")("");    // reset bed when room changes
+          set("bedId")("");
           setRoomSearch("");
         }}>
         <SelectTrigger><SelectValue placeholder={form.branchId ? "Room" : "Select a branch first"} /></SelectTrigger>
@@ -1817,45 +1849,24 @@ const TenantsPage = () => {
   const branchId = getBranchId();
   const isWarden = role === "WARDEN";
 
-  /*
-   * `rooms` = rooms visible to selects/dropdowns (filtered to the
-   *           warden's own branch when applicable).
-   * `allRoomsRef` = FULL unfiltered room list, used ONLY for name
-   *           lookups (branchName/roomNo). This fixes the bug where
-   *           a warden's tenant list could include a tenant whose
-   *           room lives in a different branch, and the display
-   *           helpers would return "-" because that room wasn't in
-   *           the filtered `rooms` state.
-   */
   const [rooms,    setRooms]    = useState<Room[]>([]);
   const allRoomsRef = useRef<Room[]>([]);
 
   const [beds,     setBeds]     = useState<Bed[]>([]);
   const allBedsRef = useRef<Bed[]>([]);
 
-  /*
-   * branches state holds NORMALIZED branch objects where unitName is
-   * guaranteed to be populated (see fetchAndNormalizeBranches above).
-   */
   const [branches, setBranches] = useState<Branch[]>([]);
   const [wardenBranchName, setWardenBranchName] = useState("");
 
-  /*
-   * `formBranches` = branch list handed to TenantForm's Branch select.
-   * For a warden this is locked down to just their own branch (they
-   * can't check a tenant into a different branch's room), for
-   * everyone else it's the full normalized branches list.
-   */
   const formBranches = useMemo(() => {
     if (!isWarden) return branches;
     const own = branches.find((b) => Number(getBranchRawId(b)) === Number(branchId));
     return own ? [own] : [];
   }, [branches, isWarden, branchId]);
 
-  const [tenants,       setTenants]       = useState<Tenant[]>([]);
-  const [loading,       setLoading]       = useState(false);
-  const [agCurrentPage, setAgCurrentPage] = useState(0);
-  const gridRef = useRef<AgGridReact<Tenant>>(null);
+  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [page,    setPage]    = useState(0);
 
   const [search,         setSearch]         = useState("");
   const [selectedBranch, setSelectedBranch] = useState<string>(
@@ -1905,19 +1916,9 @@ const TenantsPage = () => {
     }
   }, [addOpen, isWarden, branchId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ── Refresh reference data (rooms + beds + branches) ──
-     IMPORTANT: this must be called any time the Add/Edit dialog opens,
-     and after every tenant CRUD action — NOT just once on page mount.
-     Otherwise a branch/room created *after* the Tenants page first
-     loaded (e.g. via Rooms & Beds in another tab, or just navigated to
-     earlier and back) stays invisible: the page keeps serving the
-     stale in-memory rooms/beds/branches list, so a brand-new room
-     under a brand-new branch shows "No room found" even though it
-     genuinely exists on the server.
-
-     Keeps BOTH the full unfiltered lists (allRoomsRef/allBedsRef, for
-     display lookups) and the filtered `rooms`/`beds` state (for warden
-     selects/availability). */
+  /* ── Refresh reference data (rooms + beds + branches) — must run on
+     mount, whenever Add/Edit opens, and after every CRUD action, or a
+     branch/room created elsewhere stays invisible to this page. ── */
   const refreshReferenceData = useCallback(async () => {
     try {
       const [allRooms, allBeds, allBranches] = await Promise.all([
@@ -1951,10 +1952,11 @@ const TenantsPage = () => {
     } catch { /* non-critical */ }
   }, [isWarden, branchId]);
 
-  /* Back-compat alias — some handlers below only need beds/rooms refreshed. */
   const reloadBeds = refreshReferenceData;
 
-  /* ── Load tenants ── */
+  /* ── Load tenants (fetches every page — `tenants` always holds the
+     full matching set, not just one page, so stats/counts below are
+     real global figures, not "this page only") ── */
   const loadTenants = useCallback(async (branch?: string) => {
     setLoading(true);
     try {
@@ -1978,9 +1980,7 @@ const TenantsPage = () => {
   const loadTenantsRef = useRef(loadTenants);
   useEffect(() => { loadTenantsRef.current = loadTenants; }, [loadTenants]);
 
-  /* ══════════════════════════════════════════════════════════════
-     INITIAL LOAD
-     ══════════════════════════════════════════════════════════════ */
+  /* ── Initial load ── */
   const refLoaded = useRef(false);
   useEffect(() => {
     if (refLoaded.current) return;
@@ -1996,8 +1996,6 @@ const TenantsPage = () => {
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ── Re-sync rooms/beds/branches every time a dialog that offers
-     Branch/Room/Bed selects is opened. ── */
   useEffect(() => {
     if (addOpen || editOpen) refreshReferenceData();
   }, [addOpen, editOpen, refreshReferenceData]);
@@ -2005,10 +2003,13 @@ const TenantsPage = () => {
   const branchFilterMounted = useRef(false);
   useEffect(() => {
     if (!branchFilterMounted.current) { branchFilterMounted.current = true; return; }
+    setPage(0);
     loadTenants(selectedBranch);
-  }, [selectedBranch]);
+  }, [selectedBranch]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ── DISPLAY HELPERS ── */
+  /* ── DISPLAY HELPERS — always read from the unfiltered *Ref lists so
+     a tenant whose room belongs to a different branch still resolves
+     correctly instead of falling back to "-". ── */
   const roomNo = useCallback((id?: number | null) =>
     allRoomsRef.current.find((r) => Number(r.id) === Number(id))?.roomNumber ?? "-",
   []);
@@ -2038,24 +2039,13 @@ const TenantsPage = () => {
   const extractError = (e: any, fallback: string) =>
     e?.response?.data?.message || e?.response?.data?.error || e?.message || fallback;
 
-  const restoreAgPage = useCallback((target: number) => {
-    setTimeout(() => gridRef.current?.api?.paginationGoToPage(target), 50);
-  }, []);
-
-  const refreshGrid = useCallback(() => {
-    setTimeout(() => gridRef.current?.api?.refreshCells({ force: true }), 100);
-  }, []);
-
-  /* ── FormData builder ──
-     Note: branchId is UI-only (used to filter Room/Bed selects) and is
-     never sent to the backend — the server derives branch from roomId. */
+  /* ── FormData builder — branchId is UI-only (filters Room/Bed
+     selects); the server derives branch from roomId, never sent. ── */
   const buildFormData = () => {
     const fd = new FormData();
     if (form.name)          fd.append("name", form.name);
     if (form.phone)         fd.append("phone", form.phone);
     if (form.email)         fd.append("email", form.email);
-    // ── NEW: only sent when both email + password are filled in, so an
-    // empty password never accidentally reaches the backend as "". ──
     if (form.email && form.password) fd.append("password", form.password);
     if (form.idProofType)   fd.append("idProofType", form.idProofType);
     if (form.idProofNumber) fd.append("idProofNumber", form.idProofNumber);
@@ -2067,7 +2057,7 @@ const TenantsPage = () => {
     if (form.acJoinReading) fd.append("acJoinReading", form.acJoinReading);
     if (form.checkInDate)   fd.append("checkInDate", form.checkInDate);
     if (form.idProofDoc)    fd.append("idProofDocument", form.idProofDoc);
-    if (form.tenantPhoto)   fd.append("tenantPhoto", form.tenantPhoto); // ← NEW
+    if (form.tenantPhoto)   fd.append("tenantPhoto", form.tenantPhoto);
     return fd;
   };
 
@@ -2076,8 +2066,6 @@ const TenantsPage = () => {
     if (!form.name || !form.phone || !form.branchId || !form.roomId || !form.bedId) {
       toast.error("Fill required fields"); return;
     }
-    // ── NEW: password without email (or vice versa) is almost certainly
-    // a mistake — catch it before hitting the backend. ──
     if (form.password && !form.email) {
       toast.error("Enter an email to go with the login password"); return;
     }
@@ -2098,8 +2086,7 @@ const TenantsPage = () => {
         );
       }
       await Promise.all([loadTenantsRef.current(), reloadBeds()]);
-      refreshGrid();
-      restoreAgPage(0);
+      setPage(0);
     } catch (e: any) {
       toast.error(extractError(e, "Failed to add tenant"));
     }
@@ -2111,7 +2098,6 @@ const TenantsPage = () => {
     if (form.password && !form.email) {
       toast.error("Enter an email to go with the login password"); return;
     }
-    const savedPage = agCurrentPage;
     try {
       await updateTenant(editTenant.id, buildFormData());
       toast.success(
@@ -2122,8 +2108,6 @@ const TenantsPage = () => {
       setEditOpen(false);
       dispatch({ type: "reset" });
       await Promise.all([loadTenantsRef.current(), reloadBeds()]);
-      refreshGrid();
-      restoreAgPage(savedPage);
     } catch (e: any) {
       toast.error(extractError(e, "Update failed"));
     }
@@ -2132,13 +2116,10 @@ const TenantsPage = () => {
   /* ── DELETE TENANT ── */
   const handleDeleteTenant = async (tenant: Tenant) => {
     if (!confirm(`Delete tenant "${tenant.name}" ?`)) return;
-    const savedPage = agCurrentPage;
     try {
       await deleteTenant(tenant.id);
       toast.success("Tenant deleted");
       await Promise.all([loadTenantsRef.current(), reloadBeds()]);
-      refreshGrid();
-      restoreAgPage(savedPage);
     } catch (e: any) {
       toast.error(extractError(e, "Delete failed"));
     }
@@ -2152,7 +2133,6 @@ const TenantsPage = () => {
       toast.success(`${abscondTarget.name} marked as absconded`);
       setAbscondOpen(false); setAbscondTarget(null); setAbscondReason("");
       await Promise.all([loadTenantsRef.current(), reloadBeds()]);
-      refreshGrid();
     } catch (e: any) {
       toast.error(extractError(e, "Failed to mark absconded"));
     }
@@ -2167,204 +2147,339 @@ const TenantsPage = () => {
       setExcelFile(null);
       if (excelInputRef.current) excelInputRef.current.value = "";
       await Promise.all([loadTenantsRef.current(), reloadBeds()]);
-      refreshGrid(); restoreAgPage(0);
+      setPage(0);
       window.dispatchEvent(new Event("beds-updated"));
     } catch (e: any) {
       toast.error(extractError(e, "Excel import failed"), { duration: 8000 });
     }
   };
 
-  /* ── Filtered rows ── */
+  /* ── Filtered / paginated rows ── */
   const filteredTenants = useMemo(
     () => search ? tenants.filter((t) => t.name.toLowerCase().includes(search.toLowerCase())) : tenants,
     [tenants, search]
   );
+  const paginatedTenants = filteredTenants.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
-  /* ── AG Grid columns ── */
-  const columnDefs: ColDef[] = useMemo(() => [
-    {
-      headerName: "Photo",
-      width: 70, minWidth: 70, sortable: false, filter: false,
-      cellRenderer: (p: any) => {
-        const photo = p.data?.tenantPhoto as string | undefined | null;
-        return (
-          <div className="flex justify-center items-center h-full">
-            <div className="h-8 w-8 rounded-full overflow-hidden border bg-muted flex items-center justify-center">
-              {photo ? (
-                <img src={`${getApiOrigin()}${photo}`} alt={p.data?.name} className="h-full w-full object-cover" />
-              ) : (
-                <UserIcon className="h-4 w-4 text-muted-foreground" />
-              )}
-            </div>
-          </div>
-        );
-      },
-    },
-    { headerName: "Name",  field: "name",  flex: 1, cellClass: "text-left" },
-    { headerName: "Phone", field: "phone", flex: 1, cellClass: "text-left" },
-    {
-      headerName: "Branch",
-      valueGetter: (p) => branchName(p.data?.roomId),
-      flex: 1, cellClass: "text-center",
-    },
-    {
-      headerName: "Room",
-      valueGetter: (p) => roomNo(p.data?.roomId),
-      flex: 1, cellClass: "text-center",
-    },
-    {
-      headerName: "Type",
-      valueGetter: (p) => {
-        const room = allRoomsRef.current.find((r) => r.id === p.data?.roomId);
-        return room?.hostelType === "AC" ? "AC" : "Non-AC";
-      },
-      cellRenderer: (p: any) => <Badge variant={p.value === "AC" ? "default" : "secondary"}>{p.value}</Badge>,
-    },
-    {
-      headerName: "Status", field: "status", flex: 1, cellClass: "text-center",
-      cellRenderer: (p: any) => (
-        <Badge variant={p.value === "Absconded" ? "destructive" : "default"}>
-          {p.value === "Absconded" && <ShieldX className="h-3 w-3 mr-1 inline" />}
-          {p.value}
-        </Badge>
-      ),
-    },
-    {
-      headerName: "Action", flex: 1, minWidth: 220,
-      cellRenderer: (p: any) => (
-        <div className="flex justify-center gap-1">
-          <Button size="icon" variant="ghost" onClick={() => { setViewTenant(p.data); setViewOpen(true); }}>
-            <Eye className="h-4 w-4" />
-          </Button>
-          <Button size="icon" variant="ghost" onClick={() => {
-            const t = p.data;
-            const room = allRoomsRef.current.find((r) => r.id === t.roomId);
-            const derivedBranchId = room ? getRoomUnitId(room) : NaN;
-            setEditTenant(t);
-            dispatch({ type: "load", payload: {
-              name: t.name, phone: t.phone, email: t.email || "", password: "",
-              idProofType: t.idProofType, idProofNumber: t.idProofNumber || "",
-              branchId: isNaN(derivedBranchId) ? "" : derivedBranchId,
-              roomId: t.roomId, bedId: t.bedId,
-              advance: String(t.advance), monthlyRent: String(t.monthlyRent),
-              currentReading: String(t.joinReading), acJoinReading: String(t.acJoinReading ?? ""),
-              checkInDate: t.checkInDate, idProofDoc: null, tenantPhoto: null,
-            }});
-            setEditOpen(true);
-          }}>
-            <Pencil className="h-4 w-4" />
-          </Button>
-          <Button size="icon" variant="ghost" onClick={() => handleDeleteTenant(p.data)}>
-            <Trash2 className="h-4 w-4 text-red-500" />
-          </Button>
-          {p.data.status === "Active" && (
-            <Button size="icon" variant="ghost"
-              title="Mark as absconded (vacated without notice)"
-              onClick={() => { setAbscondTarget(p.data); setAbscondOpen(true); }}>
-              <ShieldX className="h-4 w-4 text-orange-500" />
-            </Button>
-          )}
-        </div>
-      ),
-      cellClass: "text-center",
-    },
-  ], [branches, branchName, roomNo, bedNo]);
+  /* ── Stats — real, computed over the FULL loaded (branch-filtered)
+     tenant list, not a mocked or page-scoped figure. ── */
+  const stats = useMemo(() => {
+    const active     = tenants.filter(t => t.status === "Active").length;
+    const absconded  = tenants.filter(t => t.status === "Absconded").length;
+    const withDoc    = tenants.filter(t => !!t.idProofDocument).length;
+    return { active, absconded, withDoc };
+  }, [tenants]);
 
-  const defaultColDef: ColDef = { sortable: true, filter: true, resizable: true, minWidth: 120 };
+  const getInitials = (name?: string) => name ? name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase() : 'U';
+
+  const COLORS = [
+    { color: '#8b5cf6', bg: '#f3e8ff' },
+    { color: '#3b82f6', bg: '#eff6ff' },
+    { color: '#22c55e', bg: '#dcfce7' },
+    { color: '#f97316', bg: '#ffedd5' },
+    { color: '#ec4899', bg: '#fce7f3' },
+    { color: '#64748b', bg: '#f1f5f9' },
+    { color: '#14b8a6', bg: '#ccfbf1' },
+  ];
 
   /* ── Render ── */
   return (
-    <div className="space-y-4">
+    <div className="min-h-full bg-[#fcfcfc] text-gray-900 font-sans pb-10">
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        .tn-wrap { font-family: 'Inter', sans-serif; padding: 24px 32px; max-width: 1600px; margin: 0 auto; }
 
-      {/* Header */}
-      <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold">Tenants</h1>
-        <div className="flex gap-2 items-center">
-          <Input ref={excelInputRef} type="file" accept=".xlsx,.xls" className="w-44"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              if (file.size > MAX_FILE_SIZE) { toast.error("File size must be below 10 MB"); e.target.value = ""; return; }
-              setExcelFile(file);
-            }} />
-          <Button variant="outline" size="sm" onClick={handleExcelImport}>Import Excel</Button>
+        .tn-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 24px; }
+        .tn-stat-card { background: #fff; border-radius: 16px; padding: 20px 24px; border: 1px solid #f1f5f9; box-shadow: 0 1px 2px rgba(0,0,0,0.02); display: flex; align-items: center; justify-content: space-between; gap: 16px; transition: all 0.2s; }
+        .tn-stat-card:hover { box-shadow: 0 4px 12px rgba(16,24,40,0.06); transform: translateY(-1px); }
+        .tn-stat-icon-wrapper { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; }
+        .tn-stat-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: #94a3b8; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .tn-stat-value { font-size: 26px; font-weight: 700; color: #0f172a; line-height: 1.1; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .tn-stat-subtext { font-size: 12px; font-weight: 500; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
 
-          <Dialog open={addOpen} onOpenChange={(open) => {
-            setAddOpen(open);
-            if (!open) { dispatch({ type: "reset" }); setLiveFraud(null); setAddResultFraud(null); }
-          }}>
-            <Button size="sm" onClick={() => setAddOpen(true)}>
-              <UserPlus className="mr-2 h-4 w-4" /> Check-In
-            </Button>
-            <DialogContent className="max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Add Tenant</DialogTitle>
-                <DialogDescription>
-                  Enter tenant details and assign an available room and bed. Fill in Email + Password to also create their login.
-                </DialogDescription>
-              </DialogHeader>
-              {addResultFraud && (
-                <FraudCard fraud={addResultFraud} tenantName={form.name} tenantPhone={form.phone} />
-              )}
-              {!addResultFraud && (
-                <TenantForm
-                  form={form} dispatch={dispatch} rooms={rooms} beds={beds}
-                  branches={formBranches} branchLocked={isWarden} fraudResult={liveFraud}
-                />
-              )}
-              <DialogFooter>
-                <DialogClose asChild>
-                  <Button variant="outline" onClick={() => { setAddResultFraud(null); setLiveFraud(null); }}>
-                    {addResultFraud ? "Close" : "Cancel"}
-                  </Button>
-                </DialogClose>
-                {!addResultFraud && <Button onClick={handleAdd}>Check-In</Button>}
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+        .tn-main-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px; }
+        .tn-main-title { font-size: 18px; font-weight: 700; color: #0f172a; }
+
+        .tn-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .tn-btn-outline { display: flex; align-items: center; gap: 8px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0 16px; height: 38px; font-size: 13px; font-weight: 500; color: #475569; background: #fff; cursor: pointer; transition: all 0.2s; }
+        .tn-btn-outline:hover { background: #f8fafc; }
+        .tn-btn-primary { display: flex; align-items: center; gap: 8px; background: #5200FF; border: none; border-radius: 8px; padding: 0 16px; height: 38px; font-size: 13px; font-weight: 600; color: #fff; cursor: pointer; transition: background 0.2s; }
+        .tn-btn-primary:hover { background: #4200cc; }
+
+        .tn-filters-row { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
+        .tn-search-main { display: flex; align-items: center; gap: 8px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0 12px; height: 38px; background: #fff; width: 220px; }
+        .tn-search-main input { border: none; outline: none; width: 100%; font-size: 13px; background: transparent; }
+        .tn-clear-btn { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: #64748b; cursor: pointer; background: transparent; border: none; padding: 6px 12px; }
+
+        .tn-table-container { background: #fff; border-radius: 16px; border: 1px solid #f1f5f9; box-shadow: 0 1px 3px rgba(0,0,0,0.02); overflow: hidden; }
+        .tn-table { width: 100%; border-collapse: collapse; min-width: 1000px; }
+        .tn-table th { font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; padding: 16px 20px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fafafa; letter-spacing: 0.5px; }
+        .tn-table td { padding: 16px 20px; border-bottom: 1px solid #f8fafc; vertical-align: middle; }
+        .tn-table tr:last-child td { border-bottom: none; }
+        .tn-table tr:hover { background: #fdfcff; }
+
+        .tn-avatar { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; flex-shrink: 0; overflow: hidden; }
+        .tn-avatar img { width: 100%; height: 100%; object-fit: cover; }
+        .tn-name { font-size: 14px; font-weight: 600; color: #0f172a; }
+        .tn-email { font-size: 12px; color: #64748b; margin-top: 2px; }
+
+        .tn-room-name { font-size: 13px; font-weight: 600; color: #0f172a; }
+        .tn-type-badge { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; margin-top: 6px; }
+
+        .tn-branch-name { font-size: 13px; font-weight: 600; color: #0f172a; }
+
+        .tn-contact { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: #475569; }
+
+        .tn-date { font-size: 13px; font-weight: 500; color: #0f172a; }
+        .tn-rent { font-size: 13px; font-weight: 600; color: #0f172a; }
+
+        .tn-status-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; }
+        .tn-status-badge.active { color: #16a34a; background: #f0fdf4; border: 1px solid #bbf7d0; }
+        .tn-status-badge.absconded { color: #ef4444; background: #fef2f2; border: 1px solid #fecaca; }
+        .tn-status-badge.other { color: #64748b; background: #f1f5f9; border: 1px solid #e2e8f0; }
+
+        .tn-action-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; color: #64748b; background: #fff; cursor: pointer; transition: all 0.2s; }
+        .tn-action-btn:hover { background: #f8fafc; color: #0f172a; }
+
+        /* ── Icon-visibility safeguards ──────────────────────────
+           These rules exist because in some builds the flex layout
+           of .tn-action-btn / .tn-contact could shrink or hide the
+           lucide-react <svg> children (flex items shrink by default).
+           Forcing an explicit size + flex-shrink:0 + inline-block
+           guarantees the icon always occupies visible space
+           regardless of surrounding layout or a stale bundler cache. */
+        .tn-action-btn svg { width: 16px !important; height: 16px !important; flex-shrink: 0; display: inline-block; }
+        .tn-contact svg { width: 14px !important; height: 14px !important; flex-shrink: 0; display: inline-block; }
+
+        .tn-pagination { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-top: 1px solid #f1f5f9; background: #fff; }
+        .tn-page-info { font-size: 13px; color: #64748b; }
+        .tn-page-controls { display: flex; align-items: center; gap: 8px; }
+        .tn-page-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 500; color: #475569; background: #fff; cursor: pointer; }
+        .tn-page-btn.active { background: #5200FF; color: #fff; border-color: #5200FF; }
+      `}</style>
+
+      <div className="tn-wrap">
+
+        {/* Main Content Header */}
+        <div className="tn-main-header">
+          <div className="tn-main-title">All Tenants</div>
+
+          <div className="tn-controls">
+            <Input ref={excelInputRef} type="file" accept=".xlsx,.xls" className="w-44"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                if (file.size > MAX_FILE_SIZE) { toast.error("File size must be below 10 MB"); e.target.value = ""; return; }
+                setExcelFile(file);
+              }} />
+            <button className="tn-btn-outline" onClick={handleExcelImport} disabled={!excelFile}>
+              <Download size={16} className="shrink-0" /> Import Excel
+            </button>
+
+            <Dialog open={addOpen} onOpenChange={(open) => {
+              setAddOpen(open);
+              if (!open) { dispatch({ type: "reset" }); setLiveFraud(null); setAddResultFraud(null); }
+            }}>
+              <DialogTrigger asChild>
+                <button className="tn-btn-primary">
+                  <UserPlus size={16} className="shrink-0" /> Check-In
+                </button>
+              </DialogTrigger>
+              <DialogContent className="max-h-[90vh] overflow-y-auto">
+                <DialogHeader>
+                  <DialogTitle>Add Tenant</DialogTitle>
+                  <DialogDescription>
+                    Enter tenant details and assign an available room and bed. Fill in Email + Password to also create their login.
+                  </DialogDescription>
+                </DialogHeader>
+                {addResultFraud && (
+                  <FraudCard fraud={addResultFraud} tenantName={form.name} tenantPhone={form.phone} />
+                )}
+                {!addResultFraud && (
+                  <TenantForm
+                    form={form} dispatch={dispatch} rooms={rooms} beds={beds}
+                    branches={formBranches} branchLocked={isWarden} fraudResult={liveFraud}
+                  />
+                )}
+                <DialogFooter>
+                  <DialogClose asChild>
+                    <Button variant="outline" onClick={() => { setAddResultFraud(null); setLiveFraud(null); }}>
+                      {addResultFraud ? "Close" : "Cancel"}
+                    </Button>
+                  </DialogClose>
+                  {!addResultFraud && <Button onClick={handleAdd}>Check-In</Button>}
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </div>
         </div>
-      </div>
 
-      {/* Branch filter / warden label */}
-      <div className="w-60">
-        {!isWarden ? (
-          <Select value={selectedBranch} onValueChange={setSelectedBranch}>
-            <SelectTrigger><SelectValue placeholder="Select Branch" /></SelectTrigger>
+        {/* Filters */}
+        <div className="tn-filters-row">
+          <div className="tn-search-main">
+            <Search size={16} color="#94a3b8" className="shrink-0" />
+            <input
+              type="text"
+              placeholder="Search tenants..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          <Select value={selectedBranch} onValueChange={setSelectedBranch} disabled={isWarden}>
+            <SelectTrigger className="w-[160px] h-[38px] bg-white border border-slate-200"><SelectValue placeholder="All Branches" /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All</SelectItem>
-              {branches.map((b) => (
-                <SelectItem key={getBranchRawId(b)} value={String(getBranchRawId(b))}>
-                  {getBranchDisplayName(b)}
-                </SelectItem>
+              <SelectItem value="all">All Branches</SelectItem>
+              {branches.map(b => (
+                <SelectItem key={getBranchRawId(b)} value={String(getBranchRawId(b))}>{getBranchDisplayName(b)}</SelectItem>
               ))}
             </SelectContent>
           </Select>
-        ) : (
-          /* ── Warden label: now shows "UNIT 2" instead of "Branch 2" ── */
-          <div className="flex items-center gap-2 px-3 py-2 rounded-md border bg-muted text-sm font-medium text-muted-foreground">
-            <span className="text-foreground font-semibold">
-              {wardenBranchName || `Branch ${branchId}`}
-            </span>
+
+          <button className="tn-clear-btn" onClick={() => { setSearch(""); setSelectedBranch(isWarden ? String(branchId ?? "all") : "all"); setPage(0); }}>
+            <RefreshCw size={14} className="shrink-0" /> Clear Filters
+          </button>
+        </div>
+
+        {/* Table */}
+        <div className="tn-table-container">
+          <div className="overflow-x-auto">
+            <table className="tn-table">
+              <thead>
+                <tr>
+                  <th>TENANT</th>
+                  <th>ROOM & BED</th>
+                  <th>BRANCH</th>
+                  <th>CONTACT</th>
+                  <th>CHECK-IN DATE</th>
+                  <th>RENT (₹)</th>
+                  <th>STATUS</th>
+                  <th className="text-center">ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr><td colSpan={8} className="text-center py-12 text-slate-400">Loading tenants...</td></tr>
+                ) : paginatedTenants.length === 0 ? (
+                  <tr><td colSpan={8} className="text-center py-12 text-slate-400">No tenants found.</td></tr>
+                ) : (
+                  paginatedTenants.map((t) => {
+                    const avatarColor = COLORS[t.id % COLORS.length];
+                    const rNo = roomNo(t.roomId);
+                    const bNo = bedNo(t.bedId);
+
+                    const room = allRoomsRef.current.find((r) => r.id === t.roomId);
+                    let typeName = "Standard";
+                    let typeColor = { color: '#64748b', bg: '#f1f5f9' };
+                    if (room) {
+                      const rBeds = room.totalBeds || 1;
+                      const prefix = rBeds === 1 ? 'Single' : rBeds === 2 ? 'Double' : rBeds === 3 ? 'Triple' : rBeds === 4 ? 'Quad' : `${rBeds} Bed`;
+                      const suffix = room.hostelType === 'AC' ? 'AC' : room.hostelType === 'NON_AC' ? 'Non-AC' : room.hostelType;
+                      typeName = `${prefix} ${suffix}`;
+                      if (typeName.includes('Single')) typeColor = { color: '#3b82f6', bg: '#eff6ff' };
+                      if (typeName.includes('Double')) typeColor = { color: '#22c55e', bg: '#dcfce7' };
+                      if (typeName.includes('Triple')) typeColor = { color: '#8b5cf6', bg: '#f3e8ff' };
+                      if (typeName.includes('Quad')) typeColor = { color: '#f97316', bg: '#ffedd5' };
+                    }
+
+                    const rent = new Intl.NumberFormat('en-IN').format(t.monthlyRent || 0);
+                    const statusClass = t.status === "Active" ? "active" : t.status === "Absconded" ? "absconded" : "other";
+
+                    return (
+                      <tr key={t.id}>
+                        <td>
+                          <div className="flex items-center gap-3">
+                            <div className="tn-avatar" style={{ background: avatarColor.bg, color: avatarColor.color }}>
+                              {t.tenantPhoto ? (
+                                <img src={`${getApiOrigin()}${t.tenantPhoto}`} alt={t.name} />
+                              ) : getInitials(t.name)}
+                            </div>
+                            <div>
+                              <div className="tn-name">{t.name || "Unknown"}</div>
+                              <div className="tn-email">{t.email || "No email provided"}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <div className="tn-room-name">{rNo} - Bed {bNo}</div>
+                          <div className="tn-type-badge" style={{ background: typeColor.bg, color: typeColor.color }}>
+                            {typeName}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="tn-branch-name">{branchName(t.roomId)}</div>
+                        </td>
+                        <td>
+                          <div className="tn-contact">
+                            <Phone size={14} className="shrink-0" /> {t.phone}
+                          </div>
+                        </td>
+                        <td><div className="tn-date">{t.checkInDate}</div></td>
+                        <td><div className="tn-rent">₹{rent}</div></td>
+                        <td>
+                          <div className={`tn-status-badge ${statusClass}`}>
+                            <div className={`w-1.5 h-1.5 rounded-full ${t.status === 'Active' ? 'bg-green-500' : t.status === 'Absconded' ? 'bg-red-500' : 'bg-slate-400'}`}></div>
+                            {t.status}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="flex justify-center gap-2">
+                            <button className="tn-action-btn" onClick={() => { setViewTenant(t); setViewOpen(true); }} title="View">
+                              <Eye size={16} color="#64748b" strokeWidth={2} className="shrink-0" />
+                            </button>
+                            <button className="tn-action-btn" onClick={() => {
+                              const derivedBranchId = room ? getRoomUnitId(room) : NaN;
+                              setEditTenant(t);
+                              dispatch({ type: "load", payload: {
+                                name: t.name, phone: t.phone, email: t.email || "", password: "",
+                                idProofType: t.idProofType, idProofNumber: t.idProofNumber || "",
+                                branchId: isNaN(derivedBranchId) ? "" : derivedBranchId,
+                                roomId: t.roomId, bedId: t.bedId,
+                                advance: String(t.advance), monthlyRent: String(t.monthlyRent),
+                                currentReading: String(t.joinReading), acJoinReading: String(t.acJoinReading ?? ""),
+                                checkInDate: t.checkInDate, idProofDoc: null, tenantPhoto: null,
+                              }});
+                              setEditOpen(true);
+                            }} title="Edit">
+                              <Pencil size={16} color="#64748b" strokeWidth={2} className="shrink-0" />
+                            </button>
+                            <button className="tn-action-btn" onClick={() => handleDeleteTenant(t)} title="Delete">
+                              <Trash2 size={16} color="#ef4444" strokeWidth={2} className="shrink-0" />
+                            </button>
+                            {t.status === "Active" && (
+                              <button className="tn-action-btn" onClick={() => { setAbscondTarget(t); setAbscondOpen(true); }} title="Mark as Absconded">
+                                <ShieldX size={16} color="#f97316" strokeWidth={2} className="shrink-0" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
-        )}
-      </div>
 
-      {/* Search */}
-      <div className="relative">
-        <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-        <Input className="pl-9" placeholder="Search tenants..." value={search}
-          onChange={(e) => setSearch(e.target.value)} />
-      </div>
+          <div className="tn-pagination">
+            <div className="tn-page-info">
+              Showing {filteredTenants.length === 0 ? 0 : page * PAGE_SIZE + 1} to {Math.min((page + 1) * PAGE_SIZE, filteredTenants.length)} of {filteredTenants.length} tenants
+            </div>
+            <div className="tn-page-controls">
+              <Button size="icon" variant="outline" className="w-8 h-8 rounded-lg" disabled={page === 0} onClick={() => setPage(p => p - 1)}>
+                <ChevronLeft className="h-4 w-4 shrink-0" />
+              </Button>
+              <button className="tn-page-btn active">{page + 1}</button>
+              {page + 1 < Math.ceil(filteredTenants.length / PAGE_SIZE) && (
+                <button className="tn-page-btn" onClick={() => setPage(page + 1)}>{page + 2}</button>
+              )}
+              <Button size="icon" variant="outline" className="w-8 h-8 rounded-lg" disabled={(page + 1) * PAGE_SIZE >= filteredTenants.length} onClick={() => setPage(p => p + 1)}>
+                <ChevronRight className="h-4 w-4 shrink-0" />
+              </Button>
+            </div>
+          </div>
+        </div>
 
-      {/* Grid */}
-      <div className="ag-theme-alpine" style={{ height: 513 }}>
-        <AgGridReact<Tenant>
-          ref={gridRef} rowData={filteredTenants} columnDefs={columnDefs} defaultColDef={defaultColDef}
-          pagination paginationPageSize={PAGE_SIZE} paginationPageSizeSelector={[10,20,50,100]}
-          onPaginationChanged={(e: PaginationChangedEvent) => setAgCurrentPage(e.api.paginationGetCurrentPage())}
-          overlayLoadingTemplate='<span class="ag-overlay-loading-center">Loading…</span>'
-          loading={loading}
-        />
       </div>
 
       {/* Edit Dialog */}
@@ -2397,14 +2512,13 @@ const TenantsPage = () => {
           </DialogHeader>
           {viewTenant && (
             <div className="grid gap-2 text-sm">
-              {/* ── NEW: photo header ── */}
               <div className="flex justify-center mb-1">
                 <div className="h-20 w-20 rounded-full overflow-hidden border bg-muted flex items-center justify-center">
                   {viewTenant.tenantPhoto ? (
                     <img src={`${getApiOrigin()}${viewTenant.tenantPhoto}`} alt={viewTenant.name}
                       className="h-full w-full object-cover" />
                   ) : (
-                    <UserIcon className="h-8 w-8 text-muted-foreground" />
+                    <UserIcon className="h-8 w-8 text-muted-foreground shrink-0" />
                   )}
                 </div>
               </div>
@@ -2430,7 +2544,7 @@ const TenantsPage = () => {
                   <a href={`${getApiOrigin()}${viewTenant.idProofDocument}`}
                     target="_blank" rel="noopener noreferrer"
                     className="text-blue-600 underline flex items-center gap-1">
-                    <FileText className="h-3 w-3" /> View / Download
+                    <FileText className="h-3 w-3 shrink-0" /> View / Download
                   </a>
                 </p>
               ) : (
@@ -2439,7 +2553,7 @@ const TenantsPage = () => {
               {viewTenant.status === "Absconded" && (
                 <div className="mt-1 rounded-md border border-orange-300 bg-orange-50 p-3 text-xs text-orange-800 space-y-1">
                   <p className="font-semibold flex items-center gap-1">
-                    <ShieldX className="h-3 w-3" /> This tenant is marked Absconded
+                    <ShieldX className="h-3 w-3 shrink-0" /> This tenant is marked Absconded
                   </p>
                 </div>
               )}
@@ -2456,7 +2570,7 @@ const TenantsPage = () => {
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-orange-600">
-              <ShieldX className="h-5 w-5" /> Mark as Absconded
+              <ShieldX className="h-5 w-5 shrink-0" /> Mark as Absconded
             </DialogTitle>
             <DialogDescription>
               Use this when a tenant has vacated the bed without giving notice.

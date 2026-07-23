@@ -561,6 +561,8 @@ export interface ResponsibleContact {
 export type NotificationType =
   | "CHECK_IN"
   | "CHECK_OUT"
+  | "ROOM_ADDED"
+  | "FLAT_ADDED"
   | "EB_READING"
   | "ANNOUNCEMENT"
   | "RULE_REGULATION"
@@ -570,7 +572,11 @@ export type NotificationType =
   | "PAYMENT_DUE"
   | "PAYMENT_SUBMITTED"
   | "PAYMENT_CONFIRMATION"
-  | "PAYMENT_REJECTED";
+  | "PAYMENT_REJECTED"
+  | "TICKET_CREATED"
+  | "TICKET_REPLY"
+  | "TICKET_STATUS_UPDATE"
+  | "BED_LIMIT_DECISION";
 
 export interface AppNotification {
   id: number;
@@ -696,4 +702,142 @@ export interface SubscriptionPageResponse {
   content: Subscription[];
   totalElements: number;
   totalPages: number;
+}
+
+// ── Raise Ticket module (Admin ↔ Super Admin) ──────────────────────────
+export type TicketCategory =
+  | "TECHNICAL_ISSUE"
+  | "SUBSCRIPTION_ISSUE"
+  | "BED_LIMIT_INCREASE"
+  | "ACCOUNT_ISSUE"
+  | "FEATURE_REQUEST"
+  | "BILLING_ISSUE"
+  | "OTHER";
+
+export type TicketPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+
+export type TicketStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED";
+
+export type BedLimitDecision = "PENDING" | "APPROVED" | "REJECTED";
+
+export type TicketReplyType = "REPLY" | "STATUS_CHANGE";
+
+export const TICKET_CATEGORY_OPTIONS: { value: TicketCategory; label: string }[] = [
+  { value: "TECHNICAL_ISSUE",    label: "Technical Issue" },
+  { value: "BED_LIMIT_INCREASE", label: "Bed Size / Bed Limit Increase Request" },
+  { value: "FEATURE_REQUEST",    label: "Feature Request" },
+  { value: "BILLING_ISSUE",      label: "Billing Issue" },
+  { value: "OTHER",              label: "Other" },
+];
+
+export const TICKET_PRIORITY_OPTIONS: { value: TicketPriority; label: string }[] = [
+  { value: "LOW",    label: "Low" },
+  { value: "MEDIUM", label: "Medium" },
+  { value: "HIGH",   label: "High" },
+  { value: "URGENT", label: "Urgent" },
+];
+
+export const TICKET_STATUS_OPTIONS: { value: TicketStatus; label: string }[] = [
+  { value: "OPEN",        label: "Open" },
+  { value: "IN_PROGRESS", label: "In Progress" },
+  { value: "RESOLVED",    label: "Resolved" },
+];
+
+/** Payload for ADMIN raising a new support ticket. */
+export interface TicketRequest {
+  subject: string;
+  description: string;
+  category: TicketCategory;
+  priority?: TicketPriority;
+  /** Required only when category === "BED_LIMIT_INCREASE". */
+  requestedBedLimit?: number;
+}
+
+/** Payload for either ADMIN or SUPER_ADMIN posting a reply on a ticket. */
+export interface TicketReplyRequest {
+  message: string;
+}
+
+/** Payload for SUPER_ADMIN updating a ticket's status. */
+export interface TicketStatusUpdateRequest {
+  status: TicketStatus;
+  note?: string;
+}
+
+/** Payload for SUPER_ADMIN approving/rejecting a BED_LIMIT_INCREASE ticket. */
+export interface BedLimitDecisionRequest {
+  decision: "APPROVED" | "REJECTED";
+  approvedBedLimit?: number;
+  remarks?: string;
+}
+
+export interface TicketReply {
+  id: number;
+  type: TicketReplyType;
+  message: string;
+  statusFrom?: TicketStatus | null;
+  statusTo?: TicketStatus | null;
+  authorId?: number | null;
+  authorName?: string | null;
+  authorRole?: Role | null;
+  createdAt: string;
+}
+
+/** Lightweight row for ticket list views (Admin's "My Tickets", Super Admin dashboard table). */
+export interface TicketSummary {
+  id: number;
+  ticketNumber: string;
+  subject: string;
+  category: TicketCategory;
+  categoryLabel: string;
+  status: TicketStatus;
+  statusLabel: string;
+  priority: TicketPriority;
+  priorityLabel: string;
+  bedLimitDecision?: BedLimitDecision | null;
+  hostelId?: number | null;
+  hostelName?: string | null;
+  raisedByUserId: number;
+  raisedByName: string;
+  replyCount: number;
+  createdAt: string;
+  updatedAt?: string | null;
+}
+
+/** Full ticket detail, including its complete reply/status-change history. */
+export interface Ticket {
+  id: number;
+  ticketNumber: string;
+  subject: string;
+  description: string;
+  category: TicketCategory;
+  categoryLabel: string;
+  status: TicketStatus;
+  statusLabel: string;
+  priority: TicketPriority;
+  priorityLabel: string;
+  currentBedLimit?: number | null;
+  requestedBedLimit?: number | null;
+  bedLimitDecision?: BedLimitDecision | null;
+  bedLimitDecisionLabel?: string | null;
+  raisedByUserId: number;
+  raisedByName: string;
+  raisedByEmail?: string | null;
+  hostelId?: number | null;
+  hostelName?: string | null;
+  createdAt: string;
+  updatedAt?: string | null;
+  resolvedAt?: string | null;
+  closedAt?: string | null;
+  resolutionNotes?: string | null;
+  replies: TicketReply[];
+}
+
+export interface TicketStats {
+  total: number;
+  open: number;
+  inProgress: number;
+  resolved: number;
+  closed: number;
+  pendingBedLimitRequests: number;
 }

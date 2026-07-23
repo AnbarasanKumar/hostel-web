@@ -360,47 +360,6 @@
 //     setFormAcPrev(String(getRoomStartingACReading(formRoomId)));
 //   }, [formRoomId, getRoomStartingReading, getRoomStartingACReading]);
 
-//   /* ─────────────────────────────────────────────────────────────────────────
-//      CORE FIX: loadTenantBills
-//      ─────────────────────────────────────────────────────────────────────────
-//      ROOT CAUSE CONFIRMED VIA DB: two genuinely different EB readings exist
-//      (Room 101 / room_id 1: 1024→1078, and Room D1 / room_id 5: 1035→1078),
-//      but the grid displayed BOTH rows as "Room 101 / Anbarasan". This
-//      happened because getTenantWiseEBBill({ roomId }) can return bill data
-//      that doesn't actually belong to the roomId that was queried, and the
-//      old code trusted the API's echoed b.roomNumber / b.tenantName /
-//      previousReading / currentReading fields to build the row instead of
-//      using the EBReading record (`r`) we already know is correct for this
-//      room.
-
-//      FIX: build each row's identity (roomId, roomNumber, previousReading,
-//      currentReading) from the EBReading record we already fetched for this
-//      specific room, and only accept enrichment data (tenantName, amount,
-//      AC readings) from the bill API whose tenantId actually maps to a
-//      tenant living in this room. Anything that can't be verified against
-//      the tenants list is dropped rather than mislabeled — the raw reading
-//      is still shown so nothing silently disappears from the grid.
-
-//      ─────────────────────────────────────────────────────────────────────────
-//      NEW FIX (this update) — per-tenant Units were wrong for shared rooms
-//      ─────────────────────────────────────────────────────────────────────────
-//      ROOT CAUSE CONFIRMED: Room F1 has two tenants (Esther, Shree) sharing
-//      one meter reading (1102→1190, 88 units total). The backend already
-//      splits that 88 units correctly between them (calculateRoomMode's
-//      segment logic) — that's why their Tenant Amount correctly differs
-//      (₹923 vs ₹221). But the "Units" column was being computed here as
-//      `r.currentReading - r.previousReading` — the RAW ROOM METER diff,
-//      which is identical for every tenant sharing that room (88 for both),
-//      instead of each tenant's own split share (b.totalUnits from the bill
-//      API, which already reflects their unequal portion). Amount was never
-//      affected by this bug since it already used b.amount directly.
-
-//      FIX: unitsConsumed now takes b.totalUnits (the per-tenant split)
-//      instead of re-deriving it from the shared room reading. previousReading/
-//      currentReading intentionally stay as the room's full meter bounds —
-//      those still feed the "Total Units"/"Total Amount" aggregate columns,
-//      which correctly ARE the same across every tenant in that room.
-//   ───────────────────────────────────────────────────────────────────────── */
 //   useEffect(() => {
 //     const loadTenantBills = async () => {
 //       const rows: any[] = [];
@@ -421,8 +380,6 @@
 //         try {
 //           const bills = await getTenantWiseEBBill({ flatId: r.flatId });
 
-//           // Validate: only keep bills whose tenant actually lives in a
-//           // room belonging to this flat.
 //           const flatTenantIds = new Set(
 //             tenants
 //               .filter(t => {
@@ -441,6 +398,11 @@
 //                 flatId: r.flatId,
 //                 roomNumber: b.roomNumber,
 //                 flatNumber: b.flatNumber,
+//                 // ── NEW: carry the reading's own branch through, so the
+//                 // grid's Branch column can use it directly without a
+//                 // room→branch lookup when present.
+//                 branchId: (r as any).branchId ?? null,
+//                 branchName: (r as any).branchName ?? null,
 //                 tenantName: b.tenantName,
 //                 previousReading: b.previousReading,
 //                 currentReading: b.currentReading,
@@ -466,10 +428,6 @@
 //         try {
 //           const bills = await getTenantWiseEBBill({ roomId: r.roomId });
 
-//           // Validate: only keep bills whose tenant actually lives in THIS
-//           // room. This is what stops another room's bill (e.g. Room 101)
-//           // from being echoed back and displayed as this room's (e.g. D1)
-//           // reading.
 //           const roomTenantIds = new Set(
 //             tenants
 //               .filter(t => String(t.roomId) === String(room.id))
@@ -484,46 +442,31 @@
 //             matchedBills.forEach((b: any) => {
 //               rows.push({
 //                 id: r.id,
-//                 roomId: room.id,               // authoritative — the room we queried
+//                 roomId: room.id,
 //                 flatId: room.flatId,
-//                 roomNumber: room.roomNumber,   // authoritative
+//                 roomNumber: room.roomNumber,
 //                 flatNumber: b.flatNumber,
+//                 // ── NEW: same as above — prefer the reading's own branch.
+//                 branchId: (r as any).branchId ?? null,
+//                 branchName: (r as any).branchName ?? null,
 //                 tenantName: b.tenantName,
-//                 // Prefer the reading record's own values (guaranteed
-//                 // correct for this room) over whatever the bill API echoed.
-//                 // These are the room's FULL meter bounds — intentionally
-//                 // identical across every tenant sharing this room, since
-//                 // they feed the "Total Units"/"Total Amount" aggregate
-//                 // columns (see roomTotals above), which correctly ARE
-//                 // shared across tenants in the same room.
 //                 previousReading: r.previousReading ?? b.previousReading,
 //                 currentReading: r.currentReading ?? b.currentReading,
 //                 acPreviousReading: b.acPreviousReading,
 //                 acCurrentReading: b.acCurrentReading,
-//                 // FIX: this must be THIS tenant's own split share of the
-//                 // room's units, not the raw room-wide meter diff. Using
-//                 // r.currentReading - r.previousReading here made every
-//                 // tenant sharing a room show the SAME Units value
-//                 // regardless of their actual (possibly very unequal)
-//                 // split — e.g. Room F1's Esther (₹923) and Shree (₹221)
-//                 // both showed "88" instead of their real individual
-//                 // shares. b.totalUnits is the correct per-tenant value,
-//                 // already computed server-side by calculateRoomMode's
-//                 // segment split — the same source tenantAmount already
-//                 // correctly uses via b.amount below.
 //                 unitsConsumed: Number(b.totalUnits ?? 0),
 //                 tenantAmount: b.amount,
 //               });
 //             });
 //           } else {
-//             // No verifiable bill for this room — still show the raw
-//             // reading so it isn't silently dropped from the grid.
 //             rows.push({
 //               id: r.id,
 //               roomId: room.id,
 //               flatId: room.flatId,
 //               roomNumber: room.roomNumber,
 //               flatNumber: "-",
+//               branchId: (r as any).branchId ?? null,
+//               branchName: (r as any).branchName ?? null,
 //               tenantName: "-",
 //               previousReading: r.previousReading,
 //               currentReading: r.currentReading,
@@ -786,6 +729,22 @@
 //           return flatMap[String(room.flatId)] || "-";
 //         },
 //       },
+//       {
+//         // ── NEW: Branch column ─────────────────────────────────────────
+//         // Prefer the reading's own stored branchName (returned by the
+//         // backend's EBReadingDTO once EBReading.branch is populated).
+//         // Fall back to looking up the room's branch by unitId, so old
+//         // readings saved before the branch column existed still show a
+//         // branch instead of blank.
+//         headerName: "Branch", flex: 1,
+//         valueGetter: (p: any) => {
+//           if (p.data.branchName) return p.data.branchName;
+//           const room = rooms.find(r => r.id === p.data.roomId);
+//           if (!room) return "-";
+//           const branch = branches.find(b => Number(b.id) === Number(room.unitId));
+//           return branch?.unitName ?? "-";
+//         },
+//       },
 //       { headerName: "Room",   flex: 1, valueGetter: (p: any) => roomMap[p.data.roomId] ?? "-" },
 //       { headerName: "Tenant", flex: 1, field: "tenantName" },
 //       { headerName: "Previous", flex: 1, field: "previousReading" },
@@ -799,15 +758,10 @@
 //         valueFormatter: (p: any) => { const v = Number(p.value); return v ? String(Math.round(v)) : "-"; },
 //       },
 //       {
-//         // Each tenant's OWN split share of units (see the fix note above
-//         // loadTenantBills) — not the raw room meter diff, which is what
-//         // "Total Units" (next column) is for.
 //         headerName: "Units", field: "unitsConsumed", flex: 1,
 //         valueFormatter: (p: any) => String(Math.round(Number(p.value ?? 0))),
 //       },
 //       {
-//         // Aggregate room-wide meter diff — correctly the SAME across every
-//         // tenant sharing a room, unlike "Units" above.
 //         headerName: "Total Units", flex: 1,
 //         valueGetter: (p: any) =>
 //           Math.round(Number(p.data.currentReading ?? 0) - Number(p.data.previousReading ?? 0)),
@@ -850,7 +804,10 @@
 //         ),
 //       },
 //     ],
-//     [roomMap, flatMap, rooms, roomTotals, hasAccess]
+//     // ── NEW: `branches` added — the Branch column reads from it in its
+//     // fallback lookup, so it must be a dependency or the column will use
+//     // a stale (possibly empty) branches list on first render.
+//     [roomMap, flatMap, rooms, roomTotals, hasAccess, branches]
 //   );
 
 //   /* ══════════════════════════════════════════════════════════
@@ -1140,56 +1097,6 @@
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import {
   getRooms,
@@ -1242,10 +1149,18 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { toast } from "sonner";
-import { Plus, Trash2, MessageCircle } from "lucide-react";
+import { Plus, Download, RefreshCw, Send, Trash2, ChevronLeft, ChevronRight } from "lucide-react";
 
-import { AgGridReact } from "ag-grid-react";
-import { ColDef } from "ag-grid-community";
+/* ─── Icons ──────────────────────────────────────────────────
+   Previously these action/pagination icons were hand-rolled
+   inline SVGs, and they weren't rendering (blank boxes) no
+   matter what stroke color was used. Meanwhile the lucide-react
+   icons used elsewhere on this same page (Download, Plus,
+   ChevronDown) render correctly. So the custom SVGs — not the
+   color — were the problem. Switched these four to lucide-react
+   (Send, Trash2, ChevronLeft, ChevronRight) to match what's
+   already proven to work in this build.
+   ─────────────────────────────────────────────────────────── */
 
 const EBReadingsPage = () => {
   // ── role is uppercased for all comparisons ────────────────────────────
@@ -1254,6 +1169,7 @@ const EBReadingsPage = () => {
 
   const isAdmin   = role === "ADMIN" || role === "WARDEN";
   const hasAccess = isAdmin;
+  const canPickBranch = role === "ADMIN" || role === "SUPER_ADMIN";
 
   // ── WARDEN always scoped to their branch; ADMIN/SUPER_ADMIN see "all" ─
   const defaultBranch =
@@ -1262,6 +1178,14 @@ const EBReadingsPage = () => {
       : branchId != null ? String(branchId) : "all";
 
   const [selectedBranch, setSelectedBranch] = useState<string>(defaultBranch);
+
+  // Page-level "All Rooms" table filter (by the ROOM/BED column). Kept
+  // separate from `formFlatId` below — that one drives the Add-dialog's
+  // Flat picker and was being reused for this dropdown too, which meant
+  // the "All Rooms" filter was actually listing Flats. If a branch has no
+  // flats (only standalone rooms), that made the dropdown show nothing
+  // but the default option. This filter now lists actual rooms instead.
+  const [selectedRoomId, setSelectedRoomId] = useState<string>("all");
 
   const [rooms,        setRooms]        = useState<Room[]>([]);
   const [readings,     setReadings]     = useState<EBReading[]>([]);
@@ -1282,7 +1206,8 @@ const EBReadingsPage = () => {
   const [manualMode,      setManualMode]      = useState(false);
   const [roomManualRates, setRoomManualRates] = useState<Record<string, number>>({});
 
-  const [formFlatId,      setFormFlatId]      = useState("");
+  // Page-level "flat" filter shown in the table's filter row.
+  const [formFlatId,      setFormFlatId]      = useState("all");
   const [formRoomId,      setFormRoomId]      = useState("");
   const [formPrevReading, setFormPrevReading] = useState("");
   const [formCurrReading, setFormCurrReading] = useState("");
@@ -1291,8 +1216,38 @@ const EBReadingsPage = () => {
   const [roomSearch,      setRoomSearch]      = useState("");
   const [billRoom,        setBillRoom]        = useState("");
 
-  const selMonth = new Date().getMonth() + 1;
-  const selYear  = new Date().getFullYear();
+  // ── Add-dialog-scoped branch selection. Kept separate from the page's
+  // `selectedBranch` filter (which can be "all") — a reading always
+  // belongs to exactly one branch, and this makes that explicit rather
+  // than relying on the backend inferring it from room/flat.
+  const [formBranchId, setFormBranchId] = useState("");
+
+  // Month/Year filter. Previously `selMonth`/`selYear` were hardcoded to
+  // today's date, and the "May 2025" box next to the filters was just a
+  // static <div> with a decorative chevron — it didn't open anything and
+  // wasn't wired to these values at all. Now it's real state, driven by
+  // an actual dropdown below.
+  const now = new Date();
+  const [selMonth, setSelMonth] = useState(now.getMonth() + 1);
+  const [selYear,  setSelYear]  = useState(now.getFullYear());
+
+  // Last 24 months, newest first, for the Month/Year picker.
+  const monthYearOptions = useMemo(() => {
+    const opts: { month: number; year: number; label: string; value: string }[] = [];
+    const base = new Date();
+    for (let i = 0; i < 24; i++) {
+      const d = new Date(base.getFullYear(), base.getMonth() - i, 1);
+      const month = d.getMonth() + 1;
+      const year = d.getFullYear();
+      opts.push({
+        month,
+        year,
+        label: d.toLocaleString("en-US", { month: "long", year: "numeric" }),
+        value: `${year}-${month}`,
+      });
+    }
+    return opts;
+  }, []);
 
   /* ─── RATE ─────────────────────────────────────────────── */
   const getRateForRoom = (roomId: string | number) => {
@@ -1389,7 +1344,7 @@ const EBReadingsPage = () => {
     return map;
   }, [tenantRows]);
 
-  /* ─── FILTERED ROOMS ────────────────────────────────────── */
+  /* ─── FILTERED ROOMS (page-level view filter, driven by selectedBranch) ── */
   const filteredRooms = useMemo(() => {
     if (selectedBranch === "all") return rooms;
     return rooms.filter(r => Number(r.unitId) === Number(selectedBranch));
@@ -1401,9 +1356,37 @@ const EBReadingsPage = () => {
   );
 
   const flatFilteredRooms = useMemo(() => {
-    if (!formFlatId) return standaloneRooms;
+    if (!formFlatId || formFlatId === "all") return standaloneRooms;
     return filteredRooms.filter(r => String(r.flatId) === String(formFlatId));
   }, [filteredRooms, standaloneRooms, formFlatId]);
+
+  /* ─── DIALOG-SCOPED ROOMS/FLATS (Add EB Reading dialog only) ────────────
+     Driven by `formBranchId`, NOT the page-level `selectedBranch`. This
+     matters when the page filter is "All" — without this, the dialog's
+     Flat/Room dropdowns would show rooms from every branch mixed together.
+  ───────────────────────────────────────────────────────────────────────── */
+  const dialogRooms = useMemo(() => {
+    if (!formBranchId) return rooms;
+    return rooms.filter(r => Number(r.unitId) === Number(formBranchId));
+  }, [rooms, formBranchId]);
+
+  const dialogStandaloneRooms = useMemo(
+    () => dialogRooms.filter(r => !r.flatId),
+    [dialogRooms]
+  );
+
+  const dialogFlatFilteredRooms = useMemo(() => {
+    if (!formFlatId || formFlatId === "all") return dialogStandaloneRooms;
+    return dialogRooms.filter(r => String(r.flatId) === String(formFlatId));
+  }, [dialogRooms, dialogStandaloneRooms, formFlatId]);
+
+  const dialogFlats = useMemo(() => {
+    if (!formBranchId) return flats;
+    const flatIdsInBranch = new Set(
+      dialogRooms.map(r => r.flatId).filter((id): id is number => id != null)
+    );
+    return flats.filter(f => flatIdsInBranch.has(Number(f.id)));
+  }, [flats, formBranchId, dialogRooms]);
 
   const flatMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -1513,10 +1496,10 @@ const EBReadingsPage = () => {
     reload();
   }, []);
 
-  /* ─── FLAT ROOM ROWS ─────────────────────────────────────── */
+  /* ─── FLAT ROOM ROWS (uses dialog-scoped rooms) ─────────── */
   useEffect(() => {
-    if (!formFlatId) { setFlatRoomRows([]); return; }
-    const roomsInFlat = filteredRooms.filter(
+    if (!formFlatId || formFlatId === "all") { setFlatRoomRows([]); return; }
+    const roomsInFlat = dialogRooms.filter(
       r => String(r.flatId) === String(formFlatId)
     );
     const rows = roomsInFlat.map(room => {
@@ -1543,7 +1526,7 @@ const EBReadingsPage = () => {
       };
     });
     setFlatRoomRows(rows);
-  }, [formFlatId, filteredRooms, readings, getRoomStartingReading, getRoomStartingACReading]);
+  }, [formFlatId, dialogRooms, readings, getRoomStartingReading, getRoomStartingACReading]);
 
   /* ─── SYNC FORM READINGS ON ROOM CHANGE ─────────────────── */
   useEffect(() => {
@@ -1552,6 +1535,7 @@ const EBReadingsPage = () => {
     setFormAcPrev(String(getRoomStartingACReading(formRoomId)));
   }, [formRoomId, getRoomStartingReading, getRoomStartingACReading]);
 
+  /* ─── BUILD TENANT BILL ROWS ─────────────────────────────── */
   useEffect(() => {
     const loadTenantBills = async () => {
       const rows: any[] = [];
@@ -1590,9 +1574,6 @@ const EBReadingsPage = () => {
                 flatId: r.flatId,
                 roomNumber: b.roomNumber,
                 flatNumber: b.flatNumber,
-                // ── NEW: carry the reading's own branch through, so the
-                // grid's Branch column can use it directly without a
-                // room→branch lookup when present.
                 branchId: (r as any).branchId ?? null,
                 branchName: (r as any).branchName ?? null,
                 tenantName: b.tenantName,
@@ -1638,7 +1619,6 @@ const EBReadingsPage = () => {
                 flatId: room.flatId,
                 roomNumber: room.roomNumber,
                 flatNumber: b.flatNumber,
-                // ── NEW: same as above — prefer the reading's own branch.
                 branchId: (r as any).branchId ?? null,
                 branchName: (r as any).branchName ?? null,
                 tenantName: b.tenantName,
@@ -1683,9 +1663,20 @@ const EBReadingsPage = () => {
   /* ─── ADD READING ───────────────────────────────────────── */
   const handleAdd = async () => {
     if (isSaving) return;
+
+    // Require an explicit branch for roles that can see multiple branches.
+    // WARDEN never hits this because formBranchId is pre-filled to their
+    // own branch when the dialog opens.
+    if (canPickBranch && !formBranchId) {
+      toast.error("Select a branch first");
+      return;
+    }
+
     setIsSaving(true);
     try {
-      if (formFlatId) {
+      const branchIdNum = formBranchId ? Number(formBranchId) : undefined;
+
+      if (formFlatId && formFlatId !== "all") {
         const validRows = flatRoomRows.filter(row => row.currentReading !== "");
         if (validRows.length === 0) { toast.error("Enter at least one room reading"); return; }
         for (const row of validRows) {
@@ -1696,6 +1687,7 @@ const EBReadingsPage = () => {
           if (curr < prev) { toast.error(`Invalid reading for Room ${row.roomNumber}`); continue; }
           await addEBReading({
             flatId: Number(formFlatId), roomId: Number(row.roomId),
+            branchId: branchIdNum,
             month: selMonth, year: selYear,
             previousReading: prev, currentReading: curr,
             acPreviousReading: acPrev, acCurrentReading: acCurr,
@@ -1711,7 +1703,9 @@ const EBReadingsPage = () => {
         const acCurr = isRoomAc(formRoomId) ? Number(formAcCurr) : 0;
         if (curr < prev) { toast.error("Current reading cannot be less than previous"); return; }
         await addEBReading({
-          roomId: Number(formRoomId), month: selMonth, year: selYear,
+          roomId: Number(formRoomId),
+          branchId: branchIdNum,
+          month: selMonth, year: selYear,
           previousReading: prev, currentReading: curr,
           acPreviousReading: acPrev, acCurrentReading: acCurr,
           ebRate: getRateForRoom(formRoomId), isCheckout: true,
@@ -1719,11 +1713,7 @@ const EBReadingsPage = () => {
         toast.success("Room reading saved");
       }
       setAddOpen(false);
-      setRoomSearch(""); setFormFlatId(""); setFormRoomId("");
-      setFormPrevReading(""); setFormCurrReading("");
-      setFormAcPrev(""); setFormAcCurr("");
-      setFlatRoomRows([]); setManualMode(false);
-      setManualRate(13); setRoomManualRates({});
+      resetAddDialog();
       reload();
     } catch (err) {
       console.error(err);
@@ -1756,7 +1746,10 @@ const EBReadingsPage = () => {
         if (curr < prev) { toast.error(`Invalid reading for Room ${row.RoomNumber}`); skippedCount++; continue; }
         if (!row.Current && row.Current !== 0) { skippedCount++; continue; }
         await addEBReading({
-          roomId: room.id, flatId: formFlatId ? Number(formFlatId) : undefined,
+          roomId: room.id, flatId: (formFlatId && formFlatId !== "all") ? Number(formFlatId) : undefined,
+          // Use the room's own branch (unitId) when uploading via Excel,
+          // since there's no per-row branch selector for bulk upload.
+          branchId: room.unitId != null ? Number(room.unitId) : undefined,
           month: selMonth, year: selYear,
           previousReading: prev, currentReading: curr,
           acPreviousReading: room.hostelType === "AC" ? acPrev : 0,
@@ -1886,14 +1879,11 @@ const EBReadingsPage = () => {
         return Number(room?.unitId) === Number(selectedBranch);
       });
     }
-    if (formFlatId) {
-      data = data.filter(row => {
-        const room = rooms.find(r => r.id === row.roomId);
-        return String(room?.flatId) === String(formFlatId);
-      });
+    if (selectedRoomId !== "all") {
+      data = data.filter(row => String(row.roomId) === String(selectedRoomId));
     }
     return data;
-  }, [tenantRows, selectedBranch, rooms, formFlatId]);
+  }, [tenantRows, selectedBranch, rooms, selectedRoomId]);
 
   /* ─── SELECTED ROOM OBJ ─────────────────────────────────── */
   const selectedRoomObj = useMemo(
@@ -1903,136 +1893,277 @@ const EBReadingsPage = () => {
 
   /* ─── RESET DIALOG ──────────────────────────────────────── */
   const resetAddDialog = () => {
-    setRoomSearch(""); setFormFlatId(""); setFormRoomId("");
+    setRoomSearch(""); setFormFlatId("all"); setFormRoomId(""); setFormBranchId("");
     setFormPrevReading(""); setFormCurrReading("");
     setFormAcPrev(""); setFormAcCurr("");
     setFlatRoomRows([]); setManualMode(false);
     setManualRate(13); setRoomManualRates({});
   };
 
-  /* ─── AG-GRID COLUMNS ───────────────────────────────────── */
-  const columns: ColDef[] = useMemo(
-    () => [
-      {
-        headerName: "Flat", flex: 1,
-        valueGetter: (p: any) => {
-          const room = rooms.find(r => r.id === p.data.roomId);
-          if (!room?.flatId) return "-";
-          return flatMap[String(room.flatId)] || "-";
-        },
-      },
-      {
-        // ── NEW: Branch column ─────────────────────────────────────────
-        // Prefer the reading's own stored branchName (returned by the
-        // backend's EBReadingDTO once EBReading.branch is populated).
-        // Fall back to looking up the room's branch by unitId, so old
-        // readings saved before the branch column existed still show a
-        // branch instead of blank.
-        headerName: "Branch", flex: 1,
-        valueGetter: (p: any) => {
-          if (p.data.branchName) return p.data.branchName;
-          const room = rooms.find(r => r.id === p.data.roomId);
-          if (!room) return "-";
-          const branch = branches.find(b => Number(b.id) === Number(room.unitId));
-          return branch?.unitName ?? "-";
-        },
-      },
-      { headerName: "Room",   flex: 1, valueGetter: (p: any) => roomMap[p.data.roomId] ?? "-" },
-      { headerName: "Tenant", flex: 1, field: "tenantName" },
-      { headerName: "Previous", flex: 1, field: "previousReading" },
-      { headerName: "Current",  flex: 1, field: "currentReading"  },
-      {
-        headerName: "AC Previous", field: "acPreviousReading", flex: 1,
-        valueFormatter: (p: any) => { const v = Number(p.value); return v ? String(Math.round(v)) : "-"; },
-      },
-      {
-        headerName: "AC Current", field: "acCurrentReading", flex: 1,
-        valueFormatter: (p: any) => { const v = Number(p.value); return v ? String(Math.round(v)) : "-"; },
-      },
-      {
-        headerName: "Units", field: "unitsConsumed", flex: 1,
-        valueFormatter: (p: any) => String(Math.round(Number(p.value ?? 0))),
-      },
-      {
-        headerName: "Total Units", flex: 1,
-        valueGetter: (p: any) =>
-          Math.round(Number(p.data.currentReading ?? 0) - Number(p.data.previousReading ?? 0)),
-      },
-      {
-        headerName: "Tenant Amount", field: "tenantAmount", flex: 1,
-        valueFormatter: (p: any) => `₹${Math.round(Number(p.value ?? 0))}`,
-      },
-      {
-        headerName: "Total Amount", flex: 1,
-        valueGetter: (p: any) => {
-          const key   = p.data.flatId ? `flat-${p.data.flatId}` : `room-${p.data.roomId}`;
-          const total = roomTotals[key];
-          return total ? `₹${Math.round(total.amount)}` : "₹0";
-        },
-      },
-      {
-        headerName: "Actions", minWidth: 120, maxWidth: 140, suppressSizeToFit: true,
-        cellRenderer: (p: any) => (
-          <div className="flex gap-2 items-center h-full">
-            <Button size="icon" variant="ghost" onClick={() => handleSendWhatsApp(p.data.roomId)}>
-              <MessageCircle className="h-4 w-4 text-green-500" />
-            </Button>
-            {hasAccess && (
-              <Button size="icon" variant="ghost"
-                onClick={() => {
-                  if (window.confirm("Delete this EB reading? This cannot be undone.")) {
-                    handleDelete(
-                      String(p.data.id),
-                      p.data.flatId ? Number(p.data.flatId) : undefined,
-                      p.data.roomId ? Number(p.data.roomId) : undefined
-                    );
-                  }
-                }}
-              >
-                <Trash2 className="h-4 w-4 text-destructive" />
-              </Button>
-            )}
-          </div>
-        ),
-      },
-    ],
-    // ── NEW: `branches` added — the Branch column reads from it in its
-    // fallback lookup, so it must be a dependency or the column will use
-    // a stale (possibly empty) branches list on first render.
-    [roomMap, flatMap, rooms, roomTotals, hasAccess, branches]
-  );
+  // Default the dialog's branch when it's opened.
+  // WARDEN: locked to their own branch (they never see the selector).
+  // ADMIN/SUPER_ADMIN: pre-fill from the page-level filter if one is set,
+  // otherwise leave blank so they must pick explicitly.
+  const openAddDialog = () => {
+    setFormBranchId(
+      role === "WARDEN" && branchId != null
+        ? String(branchId)
+        : selectedBranch !== "all" ? selectedBranch : ""
+    );
+    setAddOpen(true);
+  };
+
+  /* ─── Pagination ─── */
+  const [currentPage, setCurrentPage] = useState(0);
+  const pageSize = 8;
+  const paginatedRows = filteredTenantRows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
   /* ══════════════════════════════════════════════════════════
      RENDER
   ══════════════════════════════════════════════════════════ */
   return (
-    <div>
-      {/* ── Header ── */}
-      <div className="flex justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold">EB Readings</h1>
-          <p className="text-sm text-muted-foreground">Monthly electricity readings</p>
+    <div className="min-h-full bg-[#fcfcfc] text-gray-900 font-sans pb-10">
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        .eb-wrap { font-family: 'Inter', sans-serif; padding: 24px 32px; max-width: none; margin: 0 auto; }
+
+        .eb-layout { display: flex; flex-direction: column; gap: 24px; align-items: stretch; }
+        @media (min-width: 1536px) { .eb-layout { flex-direction: row; } .eb-content { flex: 1; min-width: 0; } .eb-sidebar { width: 340px; flex-shrink: 0; } }
+
+        .eb-panel { background: #fff; border-radius: 16px; border: 1px solid #f1f5f9; box-shadow: 0 1px 3px rgba(0,0,0,0.02); overflow: hidden; margin-bottom: 24px; }
+        .eb-panel-header { padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f1f5f9; }
+        .eb-panel-title { font-size: 16px; font-weight: 700; color: #0f172a; }
+
+        .eb-table { width: 100%; border-collapse: collapse; min-width: 900px; }
+        .eb-table th { font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; padding: 14px 20px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fafafa; letter-spacing: 0.5px; }
+        .eb-table td { padding: 14px 20px; border-bottom: 1px solid #f8fafc; vertical-align: middle; }
+        .eb-table tr:hover { background: #fdfcff; }
+
+        .eb-room-name { font-size: 13px; font-weight: 600; color: #0f172a; }
+        .eb-tenant-name { font-size: 12px; color: #64748b; margin-top: 2px; }
+        .eb-reading-val { font-size: 13px; font-weight: 600; color: #0f172a; }
+        .eb-amount { font-size: 13px; font-weight: 600; color: #0f172a; }
+
+        .eb-status { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; }
+        .eb-status.collected { color: #16a34a; background: #f0fdf4; border: 1px solid #bbf7d0; }
+        .eb-status.pending { color: #f97316; background: #fff7ed; border: 1px solid #fed7aa; }
+        .eb-status.not-read { color: #64748b; background: #f1f5f9; border: 1px solid #e2e8f0; }
+
+        .eb-action-btn { width: 28px; height: 28px; border-radius: 6px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; color: #64748b; background: #fff; cursor: pointer; transition: all 0.2s; flex-shrink: 0; padding: 0; line-height: 0; }
+        /* !important here is deliberate: something elsewhere in the app's
+           global CSS is hiding/zeroing SVGs inside these buttons specifically
+           (lucide icons that render fine elsewhere on this same page were
+           still blank here). Rather than hunt for that rule, these overrides
+           just guarantee the icon paints regardless of what else applies. */
+        .eb-action-btn svg {
+          display: inline-block !important;
+          visibility: visible !important;
+          opacity: 1 !important;
+          width: 14px !important;
+          height: 14px !important;
+          min-width: 14px !important;
+          min-height: 14px !important;
+          stroke: #64748b !important;
+          color: #64748b !important;
+          flex-shrink: 0 !important;
+          pointer-events: none;
+        }
+        .eb-action-btn:hover svg { stroke: #0f172a !important; color: #0f172a !important; }
+        /* Disabled buttons (e.g. pagination arrows when there's only one
+           page) were stacking two dimming effects — button opacity AND a
+           very light icon stroke — which combined to make them basically
+           invisible rather than just "grayed out". Dim via icon color only
+           so the button/icon stay visibly present. */
+        .eb-action-btn:disabled { cursor: not-allowed; background: #f8fafc; }
+        .eb-action-btn:disabled svg { stroke: #94a3b8 !important; color: #94a3b8 !important; }
+        .eb-action-btn.active { background: #5200FF; border-color: #5200FF; color: #fff; }
+
+        .eb-chart-container { padding: 20px; }
+      `}</style>
+
+      <div className="eb-wrap">
+        <div className="eb-layout">
+          <div>
+            <div className="eb-panel">
+              <div className="eb-panel-header">
+                <div className="eb-panel-title">EB Readings List</div>
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" onClick={handleDownloadExcel} className="h-8">
+                    <Download size={14} className="mr-2" /> Export
+                  </Button>
+                  {hasAccess && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button size="sm" className="h-8 bg-[#5200FF] hover:bg-[#4200cc] text-white">
+                          <Plus size={14} className="mr-2" /> Add EB Reading
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={openAddDialog}>Single Room Reading</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => setUploadOpen(true)}>Upload Excel Reading</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </div>
+              </div>
+
+              {/* Filters */}
+              <div className="flex items-center gap-3 p-4 border-b border-[#f1f5f9] bg-[#fafafa]">
+                <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[180px]">
+                  <Select value={selectedBranch} onValueChange={setSelectedBranch} disabled={!hasAccess || !canPickBranch}>
+                    <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
+                      <SelectValue placeholder="All Branches" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Branches</SelectItem>
+                      {branches.map(b => (
+                        <SelectItem key={b.id} value={String(b.id)}>{b.unitName}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[150px]">
+                  <Select value={selectedRoomId} onValueChange={setSelectedRoomId}>
+                    <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
+                      <SelectValue placeholder="All Rooms" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Rooms</SelectItem>
+                      {filteredRooms.map(r => (
+                        <SelectItem key={r.id} value={String(r.id)}>{r.roomNumber}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[160px]">
+                  <Select
+                    value={`${selYear}-${selMonth}`}
+                    onValueChange={val => {
+                      const [y, m] = val.split("-").map(Number);
+                      setSelYear(y);
+                      setSelMonth(m);
+                    }}
+                  >
+                    <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
+                      <SelectValue placeholder="Select month" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {monthYearOptions.map(opt => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <button className="flex items-center gap-1.5 text-sm text-[#64748b] font-medium hover:text-[#0f172a]" onClick={() => {
+                  setSelectedBranch(defaultBranch);
+                  setSelectedRoomId("all");
+                  setSelMonth(now.getMonth() + 1);
+                  setSelYear(now.getFullYear());
+                }}>
+                  <RefreshCw size={14} /> Clear
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="eb-table">
+                  <thead>
+                    <tr>
+                      <th>ROOM / BED</th>
+                      <th>PREV READING</th>
+                      <th>CURR READING</th>
+                      <th>UNITS</th>
+                      <th>AMOUNT (₹)</th>
+                      <th>STATUS</th>
+                      <th>ACTIONS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paginatedRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="text-center py-12 text-slate-400">No EB readings found.</td>
+                      </tr>
+                    ) : (
+                      paginatedRows.map((row, i) => {
+                        const rName = roomMap[row.roomId] || "Unknown";
+                        const tenantName = row.tenantName || "Unassigned";
+                        const prev = Number(row.previousReading ?? 0);
+                        const curr = Number(row.currentReading ?? 0);
+                        const units = Math.round(curr - prev);
+                        const amount = Math.round(Number(row.tenantAmount ?? 0));
+                        // NOTE: there's no real "paid" flag coming back from the
+                        // backend yet (getTenantWiseEBBill doesn't return payment
+                        // status). Previously this alternated Pending/Collected
+                        // based on row position (i % 5), which was fake data.
+                        // Until real payment tracking is wired up, anything with
+                        // a billed amount is honestly "Pending".
+                        const status = row.tenantAmount ? "Pending" : "Not Read";
+
+                        return (
+                          <tr key={row.id || `${row.roomId}-${i}`}>
+                            <td>
+                              <div className="eb-room-name">{rName}</div>
+                              <div className="eb-tenant-name">{tenantName}</div>
+                            </td>
+                            <td><span className="eb-reading-val">{prev}</span></td>
+                            <td><span className="eb-reading-val">{curr || "—"}</span></td>
+                            <td><span className="eb-reading-val">{units || "—"}</span></td>
+                            <td><span className="eb-amount">{amount ? `₹${new Intl.NumberFormat('en-IN').format(amount)}` : "—"}</span></td>
+                            <td><div className={`eb-status ${status.toLowerCase().replace(' ', '-')}`}>{status}</div></td>
+                            <td>
+                              <div className="flex gap-2">
+                                <button className="eb-action-btn" onClick={() => handleSendWhatsApp(row.roomId)} title="Send Bill">
+                                  <Send size={14} />
+                                </button>
+                                {hasAccess && (
+                                  <button className="eb-action-btn" onClick={() => {
+                                    if (window.confirm("Delete this EB reading?")) {
+                                      handleDelete(String(row.id), row.flatId ? Number(row.flatId) : undefined, row.roomId ? Number(row.roomId) : undefined);
+                                    }
+                                  }} title="Delete">
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex items-center justify-between px-5 py-4 border-t border-[#f1f5f9]">
+                <div className="text-[13px] text-[#64748b]">
+                  Showing {paginatedRows.length === 0 ? 0 : currentPage * pageSize + 1} to {Math.min((currentPage + 1) * pageSize, filteredTenantRows.length)} of {filteredTenantRows.length} readings
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    className="eb-action-btn w-8"
+                    disabled={currentPage === 0}
+                    onClick={() => setCurrentPage(p => p - 1)}
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                  <button className="eb-action-btn w-8 active">{currentPage + 1}</button>
+                  <button
+                    className="eb-action-btn w-8"
+                    disabled={(currentPage + 1) * pageSize >= filteredTenantRows.length}
+                    onClick={() => setCurrentPage(p => p + 1)}
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         {hasAccess && (
           <>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="sm">
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add Reading
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => setAddOpen(true)}>
-                  Single Room Reading
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setUploadOpen(true)}>
-                  Upload Excel Reading
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
             {/* ── Add Dialog ── */}
             <Dialog open={addOpen} onOpenChange={open => { setAddOpen(open); if (!open) resetAddDialog(); }}>
               <DialogContent>
@@ -2041,17 +2172,53 @@ const EBReadingsPage = () => {
                   <DialogDescription>Enter the electricity meter readings for this month.</DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4">
+                  {/* Branch selector — ADMIN/SUPER_ADMIN pick explicitly
+                      (required before Flat/Room become available); WARDEN's
+                      branch is fixed, so it's shown read-only instead. */}
+                  <Label>Branch</Label>
+                  {canPickBranch ? (
+                    <Select
+                      value={formBranchId}
+                      onValueChange={val => {
+                        setFormBranchId(val);
+                        setFormFlatId("all");
+                        setFormRoomId("");
+                        setRoomSearch("");
+                      }}
+                    >
+                      <SelectTrigger><SelectValue placeholder="Select Branch" /></SelectTrigger>
+                      <SelectContent>
+                        {branches.map(b => (
+                          <SelectItem key={b.id} value={String(b.id)}>{b.unitName}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <div className="flex items-center px-3 py-2 rounded-md border bg-muted text-sm font-medium text-muted-foreground">
+                      <span className="text-foreground font-semibold">
+                        {branches.find(b => Number(b.id) === Number(formBranchId))?.unitName ?? "Unit"}
+                      </span>
+                    </div>
+                  )}
+
                   <Label>Flat</Label>
-                  <Select value={formFlatId} onValueChange={setFormFlatId}>
-                    <SelectTrigger><SelectValue placeholder="Select Flat" /></SelectTrigger>
+                  <Select
+                    value={formFlatId}
+                    onValueChange={setFormFlatId}
+                    disabled={canPickBranch && !formBranchId}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder={canPickBranch && !formBranchId ? "Select branch first" : "Select Flat"} />
+                    </SelectTrigger>
                     <SelectContent>
-                      {flats.map(f => (
+                      <SelectItem value="all">No Flat (standalone room)</SelectItem>
+                      {dialogFlats.map(f => (
                         <SelectItem key={f.id} value={String(f.id)}>{f.flatNumber}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
 
-                  {formFlatId ? (
+                  {(formFlatId && formFlatId !== "all") ? (
                     <div className="space-y-3 max-h-[300px] overflow-y-auto">
                       {flatRoomRows.map(row => {
                         const cols = row.isAc ? "grid-cols-5" : "grid-cols-3";
@@ -2082,8 +2249,14 @@ const EBReadingsPage = () => {
                   ) : (
                     <>
                       <Label>Room</Label>
-                      <Select value={formRoomId} onValueChange={val => { setFormRoomId(val); setRoomSearch(""); }}>
-                        <SelectTrigger><SelectValue placeholder="Select room" /></SelectTrigger>
+                      <Select
+                        value={formRoomId}
+                        onValueChange={val => { setFormRoomId(val); setRoomSearch(""); }}
+                        disabled={canPickBranch && !formBranchId}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder={canPickBranch && !formBranchId ? "Select branch first" : "Select room"} />
+                        </SelectTrigger>
                         <SelectContent>
                           <div className="px-2 py-1.5 sticky top-0 bg-background z-10">
                             <Input placeholder="Search room..." value={roomSearch}
@@ -2091,12 +2264,12 @@ const EBReadingsPage = () => {
                               onKeyDown={e => e.stopPropagation()}
                               className="h-8 text-sm" autoFocus />
                           </div>
-                          {flatFilteredRooms
+                          {dialogFlatFilteredRooms
                             .filter(r => r.roomNumber.toLowerCase().includes(roomSearch.toLowerCase()))
                             .map(r => (
                               <SelectItem key={r.id} value={String(r.id)}>{r.roomNumber}</SelectItem>
                             ))}
-                          {flatFilteredRooms.filter(r =>
+                          {dialogFlatFilteredRooms.filter(r =>
                             r.roomNumber.toLowerCase().includes(roomSearch.toLowerCase())
                           ).length === 0 && (
                             <div className="px-3 py-2 text-sm text-muted-foreground">No room found</div>
@@ -2126,12 +2299,12 @@ const EBReadingsPage = () => {
                   {manualMode && (
                     <div className="space-y-2">
                       <Label>Unit Rate (₹)</Label>
-                      {!formFlatId && (
+                      {(!formFlatId || formFlatId === "all") && (
                         <Input type="number" value={roomManualRates[formRoomId] ?? ""}
                           onChange={e => setRoomManualRates(prev => ({ ...prev, [formRoomId]: Number(e.target.value) }))}
                           placeholder="Enter rate for this room" />
                       )}
-                      {formFlatId && (
+                      {(formFlatId && formFlatId !== "all") && (
                         <div className="space-y-2">
                           {flatRoomRows.map(row => (
                             <div key={row.roomId} className="flex gap-2 items-center">
@@ -2206,41 +2379,6 @@ const EBReadingsPage = () => {
         </DialogContent>
       </Dialog>
 
-      {/* ── Branch Filter ── */}
-      <div className="mb-4 w-60">
-        {role === "ADMIN" || role === "SUPER_ADMIN" ? (
-          <Select value={selectedBranch} onValueChange={setSelectedBranch}>
-            <SelectTrigger><SelectValue placeholder="Select Branch" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All</SelectItem>
-              {branches.map(b => (
-                <SelectItem key={b.id} value={String(b.id)}>{b.unitName}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-md border bg-muted text-sm font-medium text-muted-foreground">
-            <span className="text-foreground font-semibold">
-              {branches.find(b => Number(b.id) === Number(selectedBranch))?.unitName ?? "Unit"}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* ── AG Grid ── */}
-      <div className="ag-theme-alpine" style={{ height: 513 }}>
-        <AgGridReact
-          rowData={filteredTenantRows}
-          columnDefs={columns}
-          pagination={true}
-          paginationPageSize={10}
-          paginationPageSizeSelector={[10, 20, 50, 100]}
-        />
-      </div>
-
-      <div className="flex justify-end mt-2">
-        <Button size="sm" onClick={handleDownloadExcel}>Download Excel</Button>
-      </div>
     </div>
   );
 };

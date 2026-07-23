@@ -2,17 +2,16 @@ import {
   useEffect,
   useMemo,
   useState,
-  useRef,
   useCallback,
 } from "react";
 
-import api from "@/lib/api";
 import {
   createRuleRegulation,
   updateRuleRegulation,
   deleteRuleRegulation,
   getUserRole,
   getBranches,
+  fetchRulesRegulations,
 } from "@/lib/store";
 
 import { RuleRegulation, RuleRegulationRequest, Branch } from "@/lib/types";
@@ -26,7 +25,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
   DialogDescription,
   DialogFooter,
   DialogClose,
@@ -53,39 +51,27 @@ import {
 } from "@/components/ui/alert-dialog";
 
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, BookOpenCheck, Eye, EyeOff } from "lucide-react";
+import {
+  Plus, Pencil, Trash2, Download, Search, RefreshCw
+} from "lucide-react";
 
-import { AgGridReact } from "ag-grid-react";
-import type { ColDef, IGetRowsParams } from "ag-grid-community";
-
-/* ===============================================================
-   GENERIC HELPER — fetch every page of any paginated store fn.
-   (used only for branches, which are small and needed in full for
-   the create/edit dropdowns — mirrors RoomsPage's fetchAllPages)
-=============================================================== */
+/* ================= HELPERS ================= */
 async function fetchAllPages<T>(
   fetchFn: (page: number, size: number) => Promise<any>,
-  pageSize = 10
+  pageSize = 100
 ): Promise<T[]> {
   const first = await fetchFn(0, pageSize);
-
   const firstContent: T[] = first?.content ?? first ?? [];
   const total: number = first?.totalElements ?? firstContent.length;
-
   if (total <= pageSize) return firstContent;
-
   const totalPages = Math.ceil(total / pageSize);
-
   const rest = await Promise.all(
     Array.from({ length: totalPages - 1 }, (_, i) =>
       fetchFn(i + 1, pageSize).then((r: any) => r?.content ?? r ?? [])
     )
   );
-
   return [...firstContent, ...rest.flat()];
 }
-
-/* ================= HELPERS ================= */
 
 function formatDate(raw?: string | null): string {
   if (!raw) return "";
@@ -102,34 +88,19 @@ function formatDate(raw?: string | null): string {
   }
 }
 
-const BROADCAST_VALUE = "all";
+const CATEGORY_BADGE_CLASS: Record<string, string> = {
+  finance: "finance",
+  visitors: "visitors",
+  safety: "safety",
+  security: "security",
+};
 
-/* ================= COMPONENT =================
-   RBAC — enforced again here for UI visibility (the backend is the source
-   of truth via @PreAuthorize; this just hides controls the user can't use):
-     ADMIN (+ SUPER_ADMIN) -> Create, Edit, Delete, View (incl. drafts)
-     WARDEN                -> View only (published rules only)
-     TENANT                -> View only (published rules only)
-
-   PAGINATION — server-side via AG Grid's infinite row model + datasource,
-   same pattern as RoomsPage.tsx. AG Grid drives page/size itself and
-   renders its own native pagination footer; we just answer getRows()
-   with a page of data + the total count from the backend Page<> response.
-*/
-
+/* ================= COMPONENT ================= */
 const RuleRegulationPage = () => {
-  /* ================= STATE ================= */
-
+  const [rules, setRules] = useState<RuleRegulation[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-
-  // Snapshot of the currently-loaded page, kept only for the stat cards
-  // below (Published/Drafts on this page) — the grid itself doesn't need
-  // this, AG Grid holds its own row cache internally.
-  const [currentPageRules, setCurrentPageRules] = useState<RuleRegulation[]>([]);
-
-  const [supporting, setSupporting] = useState<"idle" | "loading" | "done">("idle");
   const [loading, setLoading] = useState(false);
+  const [initialLoad, setInitialLoad] = useState(true);
 
   // Add dialog
   const [addOpen, setAddOpen] = useState(false);
@@ -146,19 +117,11 @@ const RuleRegulationPage = () => {
   const [editOpen, setEditOpen] = useState(false);
   const [editRule, setEditRule] = useState<RuleRegulation | null>(null);
 
-  const gridRef = useRef<AgGridReact>(null);
-
   const role = getUserRole()?.toUpperCase();
   const isSuperAdmin = role === "SUPER_ADMIN";
-  // Only Admin (and Super Admin) can Create / Edit / Delete. Warden and
-  // Tenant are strictly view-only, per the permission matrix.
   const canManage = role === "ADMIN" || role === "SUPER_ADMIN";
 
   /* ================= RESET HELPERS ================= */
-
-  const defaultBranchId = (): number | undefined =>
-    !isSuperAdmin && branches.length > 0 ? branches[0].id : undefined;
-
   const resetCreateForm = () => {
     setForm({
       title: "",
@@ -166,7 +129,7 @@ const RuleRegulationPage = () => {
       category: "",
       published: true,
       createdBy: "Admin",
-      branchId: defaultBranchId(),
+      branchId: undefined,
     });
   };
 
@@ -180,90 +143,48 @@ const RuleRegulationPage = () => {
     setEditRule(null);
   };
 
-  /* ================= LOAD SUPPORTING DATA (branches) ================= */
-
-  const loadSupportingData = useCallback(async () => {
-    if (supporting !== "idle" || !canManage) return;
-    setSupporting("loading");
+  /* ================= LOAD DATA ================= */
+  const loadData = useCallback(async () => {
     try {
-      const branchesData = await fetchAllPages<Branch>(getBranches);
+      if (initialLoad) setLoading(true);
+      const [rulesData, branchesData] = await Promise.all([
+        fetchAllPages<RuleRegulation>(fetchRulesRegulations, 100),
+        canManage ? fetchAllPages<Branch>(getBranches, 100) : Promise.resolve([]),
+      ]);
+      setRules(canManage ? rulesData : rulesData.filter((r) => r.published));
       setBranches(branchesData);
     } catch (err) {
       console.error(err);
-      toast.error("Failed to load branches");
+      toast.error("Failed to load data");
     } finally {
-      setSupporting("done");
+      setLoading(false);
+      setInitialLoad(false);
     }
-  }, [canManage, supporting]);
+  }, [canManage, initialLoad]);
 
   useEffect(() => {
-    loadSupportingData();
-  }, [loadSupportingData]);
-
-  useEffect(() => {
-    if (!isSuperAdmin && branches.length > 0 && form.branchId === undefined) {
-      setForm((f) => ({ ...f, branchId: branches[0].id }));
-    }
+    loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branches, isSuperAdmin]);
-
-  /* ================= REFRESH GRID ================= */
-
-  const refreshGrid = useCallback(() => {
-    gridRef.current?.api?.refreshInfiniteCache();
   }, []);
 
-  /* ================= DATASOURCE ================= */
-
-  const datasource = useMemo(
-    () => ({
-      getRows: async (params: IGetRowsParams) => {
-        const pageSize = 10;
-        const page = Math.floor(params.startRow / pageSize);
-
-        try {
-          const res = await api.get(`/rules-regulations`, {
-            params: { page, size: pageSize },
-          });
-
-          const content: RuleRegulation[] =
-            res.data?.data?.content ?? res.data?.content ?? [];
-          const totalElements: number =
-            res.data?.data?.totalElements ?? res.data?.totalElements ?? 0;
-
-          setTotalCount(totalElements);
-          setCurrentPageRules(content);
-          params.successCallback(content, totalElements);
-        } catch (err) {
-          console.error(err);
-          params.failCallback();
-          toast.error("Failed to load rules and regulations");
-        }
-      },
-    }),
-    []
-  );
-
-  /* ================= CRUD (ADMIN only — buttons are hidden for
-     Warden/Tenant, and the backend rejects these calls regardless) ======= */
-
+  /* ================= CRUD ================= */
   const handleCreate = async () => {
-    if (!form.title.trim() || !form.description.trim()) {
-      toast.error("Title and description are required");
+    if (!form.branchId) {
+      toast.error("Please select a branch");
       return;
     }
 
-    if (!isSuperAdmin && !form.branchId) {
-      toast.error("Please select a branch");
+    if (!form.title.trim() || !form.description.trim()) {
+      toast.error("Title and description are required");
       return;
     }
 
     try {
       setLoading(true);
       await createRuleRegulation(form);
-      toast.success("Rule/Regulation created");
+      toast.success("Rule created");
       closeCreateDialog();
-      refreshGrid();
+      await loadData();
     } catch (e: any) {
       toast.error(e?.response?.data?.message ?? "Create failed");
     } finally {
@@ -274,13 +195,13 @@ const RuleRegulationPage = () => {
   const handleEdit = async () => {
     if (!editRule) return;
 
-    if (!editRule.title?.trim() || !editRule.description?.trim()) {
-      toast.error("Title and description are required");
+    if (!editRule.branchId) {
+      toast.error("Please select a branch");
       return;
     }
 
-    if (!isSuperAdmin && !editRule.branchId) {
-      toast.error("Please select a branch");
+    if (!editRule.title?.trim() || !editRule.description?.trim()) {
+      toast.error("Title and description are required");
       return;
     }
 
@@ -292,12 +213,11 @@ const RuleRegulationPage = () => {
         category: editRule.category,
         published: editRule.published,
         createdBy: editRule.createdBy,
-        branchId: editRule.branchId ?? undefined,
+        branchId: editRule.branchId,
       } as RuleRegulationRequest);
-
-      toast.success("Rule/Regulation updated");
+      toast.success("Rule updated");
       closeEditDialog();
-      refreshGrid();
+      await loadData();
     } catch (e: any) {
       toast.error(e?.response?.data?.message ?? "Update failed");
     } finally {
@@ -305,182 +225,297 @@ const RuleRegulationPage = () => {
     }
   };
 
-  const handleDelete = useCallback(
-    async (id: number) => {
-      try {
-        await deleteRuleRegulation(id);
-        toast.success("Rule/Regulation deleted");
-        refreshGrid();
-      } catch (e: any) {
-        toast.error(e?.response?.data?.message ?? "Delete failed");
-      }
-    },
-    [refreshGrid]
-  );
+  const handleDelete = async (id: number) => {
+    try {
+      await deleteRuleRegulation(id);
+      toast.success("Rule deleted");
+      await loadData();
+    } catch (e: any) {
+      toast.error(e?.response?.data?.message ?? "Delete failed");
+    }
+  };
 
-  const openEditDialog = useCallback((rule: RuleRegulation) => {
-    setEditRule({ ...rule });
-    setEditOpen(true);
-  }, []);
+  /* ================= FILTER & PAGINATION ================= */
+  const [searchText, setSearchText] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("all");
+  const [selectedStatus, setSelectedStatus] = useState("all");
+  const [selectedBranch, setSelectedBranch] = useState("all");
+  const [currentPage, setCurrentPage] = useState(0);
+  const pageSize = 8;
 
-  /* ================= GRID (Admin/Super Admin) ================= */
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>();
+    rules.forEach((r) => { if (r.category) set.add(r.category); });
+    return Array.from(set).sort();
+  }, [rules]);
 
-  const columnDefs: ColDef<RuleRegulation>[] = useMemo(
-    () => [
-      { headerName: "Title", field: "title", filter: true },
-      { headerName: "Category", field: "category", filter: true, valueFormatter: (p) => p.value ?? "—" },
-      { headerName: "Description", field: "description", filter: true, flex: 2 },
-      {
-        headerName: "Branch",
-        field: "branchName",
-        filter: true,
-        valueFormatter: (params) => params.value ?? "All Branches",
-      },
-      ...(canManage
-        ? [
-            {
-              headerName: "Status",
-              field: "published",
-              filter: true,
-              cellRenderer: (params: { data: RuleRegulation }) => {
-                if (!params.data) return null;
-                return (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium ${
-                      params.data.published
-                        ? "bg-emerald-100 text-emerald-700"
-                        : "bg-slate-200 text-slate-600"
-                    }`}
-                  >
-                    {params.data.published ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                    {params.data.published ? "Published" : "Draft"}
-                  </span>
-                );
-              },
-            },
-          ]
-        : []),
-      {
-        headerName: "Created By",
-        field: "createdBy",
-        filter: true,
-      },
-      {
-        headerName: "Created At",
-        field: "createdAt",
-        filter: true,
-        valueFormatter: (params) => formatDate(params.value),
-      },
+  const filteredRules = useMemo(() => {
+    return rules.filter((r) => {
+      const matchSearch =
+        r.title.toLowerCase().includes(searchText.toLowerCase()) ||
+        r.description.toLowerCase().includes(searchText.toLowerCase());
+      const matchCat =
+        selectedCategory === "all" ||
+        (r.category && r.category.toLowerCase() === selectedCategory.toLowerCase());
+      const matchStatus =
+        selectedStatus === "all" ||
+        (selectedStatus === "active" ? r.published : !r.published);
+      const matchBranch =
+        selectedBranch === "all" ||
+        (r.branchId === null || r.branchId === undefined ? true : String(r.branchId) === selectedBranch);
+      return matchSearch && matchCat && matchStatus && matchBranch;
+    });
+  }, [rules, searchText, selectedCategory, selectedStatus, selectedBranch]);
 
-      ...(canManage
-        ? [
-            {
-              headerName: "Actions",
-              sortable: false,
-              filter: false,
-              cellRenderer: (params: { data: RuleRegulation }) => {
-                if (!params.data) return null;
-                return (
-                  <div className="flex items-center justify-center gap-2 h-full">
-                    {/* EDIT — Admin only */}
-                    <Button
-                      size="icon"
-                      className="h-9 w-9 rounded-xl bg-blue-500 hover:bg-blue-600 text-white"
-                      title="Edit rule"
-                      onClick={() => openEditDialog(params.data)}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-
-                    {/* DELETE — Admin only */}
-                    <AlertDialog>
-                      <AlertDialogTrigger asChild>
-                        <Button
-                          size="icon"
-                          className="h-9 w-9 rounded-xl bg-red-500 hover:bg-red-600 text-white"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </AlertDialogTrigger>
-
-                      <AlertDialogContent>
-                        <AlertDialogHeader>
-                          <AlertDialogTitle>
-                            Delete "{params.data.title}"?
-                          </AlertDialogTitle>
-                          <AlertDialogDescription>
-                            This action cannot be undone.
-                          </AlertDialogDescription>
-                        </AlertDialogHeader>
-
-                        <AlertDialogFooter>
-                          <AlertDialogCancel>Cancel</AlertDialogCancel>
-                          <AlertDialogAction
-                            onClick={async (e) => {
-                              e.preventDefault();
-                              await handleDelete(params.data.id);
-                            }}
-                          >
-                            Delete
-                          </AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
-                  </div>
-                );
-              },
-            },
-          ]
-        : []),
-    ],
-    [canManage, handleDelete, openEditDialog]
-  );
-
-  const defaultColDef = useMemo(
-    () => ({
-      sortable: true,
-      resizable: true,
-      flex: 1,
-    }),
-    []
-  );
+  const paginatedRules = filteredRules.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const totalPages = Math.ceil(filteredRules.length / pageSize) || 1;
 
   /* ================= UI ================= */
-
   return (
-    <div className="space-y-6">
+    <div className="min-h-full bg-[#fcfcfc] text-slate-900 font-sans pb-10">
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        .rr-wrap { font-family: 'Inter', sans-serif; padding: 24px 32px; max-width: 1600px; margin: 0 auto; }
 
-      {/* HEADER */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        .rr-main { display: flex; gap: 24px; align-items: flex-start; }
+        .rr-content { flex: 1; min-width: 0; background: #fff; border-radius: 16px; border: 1px solid #f1f5f9; box-shadow: 0 1px 3px rgba(0,0,0,0.02); overflow: hidden; }
 
-        <div>
-          <h1 className="text-3xl font-bold text-slate-800">
-            Rules &amp; Regulations
-          </h1>
+        .rr-panel-header { padding: 20px 24px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f1f5f9; }
+        .rr-panel-title { font-size: 16px; font-weight: 700; color: #0f172a; }
 
-          <p className="text-sm text-slate-500 mt-1">
-            {canManage
-              ? "Create and manage hostel rules and regulations"
-              : "View hostel rules and regulations"}
-          </p>
+        .rr-table { width: 100%; border-collapse: collapse; min-width: 800px; }
+        .rr-table th { font-size: 11px; font-weight: 600; color: #94a3b8; text-transform: uppercase; padding: 16px 24px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fff; letter-spacing: 0.5px; }
+        .rr-table td { padding: 16px 24px; border-bottom: 1px solid #f8fafc; vertical-align: middle; }
+        .rr-table tr:hover { background: #fdfcff; }
+
+        .rr-cat-badge { display: inline-flex; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: 600; color: #3b82f6; background: #eff6ff; }
+        .rr-cat-badge.finance { color: #10b981; background: #ecfdf5; }
+        .rr-cat-badge.visitors { color: #8b5cf6; background: #f5f3ff; }
+        .rr-cat-badge.safety { color: #f97316; background: #fff7ed; }
+        .rr-cat-badge.security { color: #ef4444; background: #fef2f2; }
+
+        .rr-action-btn { width: 32px; height: 32px; border-radius: 6px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; color: #64748b; margin-right: 8px; background: #fff; cursor: pointer; transition: 0.2s; }
+        .rr-action-btn svg { width: 16px; height: 16px; min-width: 16px; min-height: 16px; stroke: currentColor; fill: none; display: block; }
+        .rr-action-btn:last-child { margin-right: 0; }
+        .rr-action-btn:hover { background: #f8fafc; color: #0f172a; border-color: #cbd5e1; }
+        .rr-action-btn.del { color: #ef4444; }
+        .rr-action-btn.del:hover { background: #fef2f2; border-color: #fca5a5; }
+      `}</style>
+
+      <div className="rr-wrap">
+        {/* MAIN LAYOUT */}
+        <div className="rr-main flex-col 2xl:flex-row">
+
+          {/* TABLE */}
+          <div className="rr-content w-full">
+            <div className="rr-panel-header">
+              <div className="rr-panel-title">Rules &amp; Regulations List</div>
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" className="h-10 font-semibold text-slate-700 px-4">
+                  <Download size={16} className="mr-2" /> Export
+                </Button>
+
+                {canManage && (
+                  <Button size="sm" className="h-10 bg-[#5200FF] hover:bg-[#4200cc] text-white px-4 font-semibold" onClick={() => setAddOpen(true)}>
+                    <Plus className="h-4 w-4 mr-2" /> Add New Rule
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* FILTERS */}
+            <div className="flex items-center gap-3 p-5 border-b border-[#f1f5f9] bg-white flex-wrap">
+              <div className="flex bg-white border border-[#e2e8f0] rounded-md h-10 px-3 w-[260px] items-center gap-2">
+                <Search size={16} className="text-slate-400" />
+                <input type="text" placeholder="Search rules..." value={searchText} onChange={(e) => { setSearchText(e.target.value); setCurrentPage(0); }} className="border-0 bg-transparent outline-none text-sm w-full font-medium text-slate-600 placeholder:font-normal" />
+              </div>
+
+              <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-10 w-[160px]">
+                <Select value={selectedCategory} onValueChange={(v) => { setSelectedCategory(v); setCurrentPage(0); }}>
+                  <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600"><SelectValue placeholder="All Categories" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Categories</SelectItem>
+                    {categoryOptions.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {canManage && (
+                <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-10 w-[140px]">
+                  <Select value={selectedStatus} onValueChange={(v) => { setSelectedStatus(v); setCurrentPage(0); }}>
+                    <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600"><SelectValue placeholder="All Status" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Status</SelectItem>
+                      <SelectItem value="active">Published</SelectItem>
+                      <SelectItem value="draft">Draft</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              {/* BRANCH SELECTOR FILTER */}
+              <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-10 w-[160px]">
+                <Select value={selectedBranch} onValueChange={(v) => { setSelectedBranch(v); setCurrentPage(0); }}>
+                  <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600">
+                    <SelectValue placeholder="All Branches" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Branches</SelectItem>
+                    {branches.map(b => (
+                      <SelectItem key={b.id} value={String(b.id)}>{b.unitName}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <button
+                className="flex items-center gap-2 text-sm text-[#64748b] font-semibold hover:text-[#0f172a] ml-auto transition-colors"
+                onClick={() => {
+                  setSearchText("");
+                  setSelectedCategory("all");
+                  setSelectedStatus("all");
+                  setSelectedBranch("all");
+                  setCurrentPage(0);
+                }}
+              >
+                <RefreshCw size={16} /> Clear Filters
+              </button>
+            </div>
+
+            {/* TABLE */}
+            <div className="overflow-x-auto">
+              <table className="rr-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>RULE TITLE</th>
+                    <th>CATEGORY</th>
+                    <th>BRANCH</th>
+                    {canManage && <th>STATUS</th>}
+                    <th>LAST UPDATED</th>
+                    {canManage && <th className="text-right">ACTIONS</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {paginatedRules.length === 0 ? (
+                    <tr><td colSpan={canManage ? 7 : 5} className="text-center py-12 text-slate-400">No rules found.</td></tr>
+                  ) : (
+                    paginatedRules.map((row, i) => {
+                      const globalIdx = currentPage * pageSize + i;
+                      const catStr = row.category || "General";
+                      const catClass = CATEGORY_BADGE_CLASS[catStr.toLowerCase()] ?? "";
+                      const bName = row.branchName ?? "N/A";
+
+                      return (
+                        <tr key={row.id}>
+                          <td className="text-[13px] font-semibold text-slate-500 w-12">{globalIdx + 1}</td>
+                          <td>
+                            <div className="text-[14px] font-bold text-slate-900 mb-1">{row.title}</div>
+                            <div className="text-[12px] font-medium text-slate-500 max-w-[280px] truncate" title={row.description}>{row.description}</div>
+                          </td>
+                          <td>
+                            <div className={`rr-cat-badge ${catClass}`}>{catStr}</div>
+                          </td>
+                          <td className="text-[13px] font-medium text-slate-700">{bName}</td>
+                          {canManage && (
+                            <td>
+                              {row.published ? (
+                                <div className="text-[13px] font-semibold text-emerald-600 flex items-center gap-1.5">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Published
+                                </div>
+                              ) : (
+                                <div className="text-[13px] font-semibold text-slate-500 flex items-center gap-1.5">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span> Draft
+                                </div>
+                              )}
+                            </td>
+                          )}
+                          <td>
+                            <div className="text-[13px] font-bold text-slate-800">{formatDate(row.updatedAt || row.createdAt)}</div>
+                          </td>
+                          {canManage && (
+                            <td className="text-right whitespace-nowrap">
+                              <button 
+                                type="button"
+                                className="rr-action-btn" 
+                                title="Edit" 
+                                onClick={() => { setEditRule({ ...row }); setEditOpen(true); }}
+                              >
+                                <Pencil className="w-4 h-4 text-slate-600" />
+                              </button>
+                              <AlertDialog>
+                                <AlertDialogTrigger asChild>
+                                  <button type="button" className="rr-action-btn del" title="Delete">
+                                    <Trash2 className="w-4 h-4 text-red-500" />
+                                  </button>
+                                </AlertDialogTrigger>
+                                <AlertDialogContent>
+                                  <AlertDialogHeader>
+                                    <AlertDialogTitle>Delete "{row.title}"?</AlertDialogTitle>
+                                    <AlertDialogDescription>This action cannot be undone.</AlertDialogDescription>
+                                  </AlertDialogHeader>
+                                  <AlertDialogFooter>
+                                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                    <AlertDialogAction onClick={(e) => { e.preventDefault(); handleDelete(row.id!); }}>Delete</AlertDialogAction>
+                                  </AlertDialogFooter>
+                                </AlertDialogContent>
+                              </AlertDialog>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* PAGINATION */}
+            <div className="flex items-center justify-between px-6 py-5 border-t border-[#f1f5f9] bg-white rounded-b-2xl">
+              <div className="text-[14px] text-[#64748b] font-medium">
+                Showing {paginatedRules.length === 0 ? 0 : currentPage * pageSize + 1} to {Math.min((currentPage + 1) * pageSize, filteredRules.length)} of {filteredRules.length} rules
+              </div>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  className="w-9 h-9 rounded-md border border-slate-200 flex items-center justify-center text-slate-500 bg-white hover:bg-slate-50 disabled:opacity-50 transition-colors shadow-sm text-sm font-medium"
+                  disabled={currentPage === 0}
+                  onClick={() => setCurrentPage(p => p - 1)}
+                >
+                  &lt;
+                </button>
+                {(() => {
+                  const pages: (number | string)[] = [];
+                  for (let i = 0; i < totalPages; i++) {
+                    if (i === 0 || i === totalPages - 1 || Math.abs(i - currentPage) <= 1) pages.push(i);
+                    else if (pages[pages.length - 1] !== '...') pages.push('...');
+                  }
+                  return pages.map((p, idx) => {
+                    if (p === '...') return <span key={`dots-${idx}`} className="w-9 h-9 flex items-center justify-center text-slate-400 text-sm font-medium">...</span>;
+                    const isCurrent = p === currentPage;
+                    return (
+                      <button key={p} type="button" className={`w-9 h-9 rounded-md flex items-center justify-center font-medium text-[14px] transition-colors shadow-sm ${isCurrent ? 'bg-[#5200FF] text-white border border-[#5200FF]' : 'border border-slate-200 text-slate-600 bg-white hover:bg-slate-50'}`} onClick={() => setCurrentPage(p as number)}>
+                        {(p as number) + 1}
+                      </button>
+                    );
+                  });
+                })()}
+                <button
+                  type="button"
+                  className="w-9 h-9 rounded-md border border-slate-200 flex items-center justify-center text-slate-500 bg-white hover:bg-slate-50 disabled:opacity-50 transition-colors shadow-sm text-sm font-medium"
+                  disabled={(currentPage + 1) * pageSize >= filteredRules.length}
+                  onClick={() => setCurrentPage(p => p + 1)}
+                >
+                  &gt;
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* Create button — Admin (+ Super Admin) only */}
+        {/* Create Dialog */}
         {canManage && (
-          <Dialog
-            open={addOpen}
-            onOpenChange={(open) => {
-              setAddOpen(open);
-              if (!open) resetCreateForm();
-            }}
-          >
-            <DialogTrigger asChild>
-              <Button className="h-11 rounded-xl px-5 bg-blue-600 hover:bg-blue-700 shadow-md">
-                <Plus className="h-4 w-4 mr-2" />
-                Add Rule
-              </Button>
-            </DialogTrigger>
-
+          <Dialog open={addOpen} onOpenChange={(open) => { setAddOpen(open); if (!open) resetCreateForm(); }}>
             <DialogContent className="rounded-3xl max-w-lg">
               <DialogHeader>
                 <DialogTitle className="text-2xl">Create Rule / Regulation</DialogTitle>
@@ -488,284 +523,69 @@ const RuleRegulationPage = () => {
                   Published rules are visible to Wardens and Tenants; drafts stay admin-only.
                 </DialogDescription>
               </DialogHeader>
-
               <div className="space-y-4">
-                <Select
-                  value={
-                    form.branchId
-                      ? String(form.branchId)
-                      : isSuperAdmin
-                      ? BROADCAST_VALUE
-                      : undefined
-                  }
-                  onValueChange={(v) =>
-                    setForm({
-                      ...form,
-                      branchId: v === BROADCAST_VALUE ? null : Number(v),
-                    })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select branch" />
-                  </SelectTrigger>
+                <Select value={form.branchId ? String(form.branchId) : ""} onValueChange={(v) => setForm({ ...form, branchId: Number(v) })}>
+                  <SelectTrigger><SelectValue placeholder="Select branch" /></SelectTrigger>
                   <SelectContent>
-                    {isSuperAdmin && (
-                      <SelectItem value={BROADCAST_VALUE}>
-                        📢 All Branches
-                      </SelectItem>
-                    )}
-                    {branches.map((b) => (
-                      <SelectItem key={b.id} value={String(b.id)}>
-                        {b.unitName}
-                      </SelectItem>
-                    ))}
+                    {branches.map((b) => <SelectItem key={b.id} value={String(b.id)}>{b.unitName}</SelectItem>)}
                   </SelectContent>
                 </Select>
-
-                <Input
-                  placeholder="Title"
-                  value={form.title}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                />
-
-                <Input
-                  placeholder="Category (e.g. Safety, Fees, General)"
-                  value={form.category ?? ""}
-                  onChange={(e) => setForm({ ...form, category: e.target.value })}
-                />
-
-                <Textarea
-                  placeholder="Description"
-                  rows={5}
-                  value={form.description}
-                  onChange={(e) =>
-                    setForm({ ...form, description: e.target.value })
-                  }
-                />
-
-                <Input
-                  placeholder="Created By"
-                  value={form.createdBy}
-                  onChange={(e) =>
-                    setForm({ ...form, createdBy: e.target.value })
-                  }
-                />
-
-                <Select
-                  value={form.published === false ? "draft" : "published"}
-                  onValueChange={(v) =>
-                    setForm({ ...form, published: v === "published" })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Visibility" />
-                  </SelectTrigger>
+                <Input placeholder="Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+                <Input placeholder="Category (e.g. Safety, Finance, General)" value={form.category ?? ""} onChange={(e) => setForm({ ...form, category: e.target.value })} />
+                <Textarea placeholder="Description" rows={5} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                <Input placeholder="Created By" value={form.createdBy} onChange={(e) => setForm({ ...form, createdBy: e.target.value })} />
+                <Select value={form.published === false ? "draft" : "published"} onValueChange={(v) => setForm({ ...form, published: v === "published" })}>
+                  <SelectTrigger><SelectValue placeholder="Visibility" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="published">Published (visible to Warden/Tenant)</SelectItem>
                     <SelectItem value="draft">Draft (Admin only)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
-
               <DialogFooter>
-                <DialogClose asChild>
-                  <Button variant="outline" onClick={closeCreateDialog}>
-                    Cancel
-                  </Button>
-                </DialogClose>
-
-                <Button onClick={handleCreate} disabled={loading}>
-                  {loading ? "Creating…" : "Create"}
-                </Button>
+                <DialogClose asChild><Button variant="outline" onClick={closeCreateDialog}>Cancel</Button></DialogClose>
+                <Button className="bg-[#5200FF] hover:bg-[#4200cc] text-white" onClick={handleCreate} disabled={loading}>{loading ? "Creating…" : "Create"}</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
         )}
-      </div>
 
-      {/* EDIT DIALOG — Admin only */}
-      {canManage && (
-        <Dialog
-          open={editOpen}
-          onOpenChange={(open) => {
-            setEditOpen(open);
-            if (!open) setEditRule(null);
-          }}
-        >
-          <DialogContent className="rounded-3xl max-w-lg">
-            <DialogHeader>
-              <DialogTitle className="text-2xl">Edit Rule / Regulation</DialogTitle>
-              <DialogDescription>Update the rule details.</DialogDescription>
-            </DialogHeader>
-
-            {editRule && (
-              <div className="space-y-4">
-                <Select
-                  value={
-                    editRule.branchId
-                      ? String(editRule.branchId)
-                      : BROADCAST_VALUE
-                  }
-                  onValueChange={(v) =>
-                    setEditRule({
-                      ...editRule,
-                      branchId: v === BROADCAST_VALUE ? null : Number(v),
-                      branchName:
-                        v === BROADCAST_VALUE
-                          ? "All Branches"
-                          : branches.find((b) => String(b.id) === v)?.unitName ?? null,
-                    })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select branch" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {isSuperAdmin && (
-                      <SelectItem value={BROADCAST_VALUE}>
-                        📢 All Branches
-                      </SelectItem>
-                    )}
-                    {branches.map((b) => (
-                      <SelectItem key={b.id} value={String(b.id)}>
-                        {b.unitName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <Input
-                  placeholder="Title"
-                  value={editRule.title}
-                  onChange={(e) =>
-                    setEditRule({ ...editRule, title: e.target.value })
-                  }
-                />
-
-                <Input
-                  placeholder="Category"
-                  value={editRule.category ?? ""}
-                  onChange={(e) =>
-                    setEditRule({ ...editRule, category: e.target.value })
-                  }
-                />
-
-                <Textarea
-                  placeholder="Description"
-                  rows={5}
-                  value={editRule.description}
-                  onChange={(e) =>
-                    setEditRule({ ...editRule, description: e.target.value })
-                  }
-                />
-
-                <Input
-                  placeholder="Created By"
-                  value={editRule.createdBy}
-                  onChange={(e) =>
-                    setEditRule({ ...editRule, createdBy: e.target.value })
-                  }
-                />
-
-                <Select
-                  value={editRule.published ? "published" : "draft"}
-                  onValueChange={(v) =>
-                    setEditRule({ ...editRule, published: v === "published" })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Visibility" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="published">Published (visible to Warden/Tenant)</SelectItem>
-                    <SelectItem value="draft">Draft (Admin only)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-
-            <DialogFooter>
-              <Button variant="outline" onClick={closeEditDialog}>
-                Cancel
-              </Button>
-              <Button onClick={handleEdit} disabled={loading}>
-                {loading ? "Saving…" : "Save"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="rounded-3xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white p-6 shadow-lg">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-blue-100">Total Rules</p>
-              <h2 className="text-3xl font-bold mt-2">{totalCount}</h2>
-            </div>
-            <div className="bg-white/20 p-3 rounded-2xl">
-              <BookOpenCheck className="h-7 w-7" />
-            </div>
-          </div>
-        </div>
-
-        {canManage ? (
-          <>
-            <div className="rounded-3xl border bg-white p-6 shadow-sm">
-              <p className="text-sm text-slate-500">Published (this page)</p>
-              <h2 className="text-3xl font-bold mt-2 text-emerald-600">
-                {currentPageRules.filter((r) => r.published).length}
-              </h2>
-            </div>
-            <div className="rounded-3xl border bg-white p-6 shadow-sm">
-              <p className="text-sm text-slate-500">Drafts (this page)</p>
-              <h2 className="text-3xl font-bold mt-2 text-slate-600">
-                {currentPageRules.filter((r) => !r.published).length}
-              </h2>
-            </div>
-          </>
-        ) : (
-          <div className="rounded-3xl border bg-white p-6 shadow-sm md:col-span-2">
-            <p className="text-sm text-slate-500">
-              You have view-only access to hostel rules and regulations.
-            </p>
-          </div>
+        {/* Edit Dialog */}
+        {canManage && (
+          <Dialog open={editOpen} onOpenChange={(open) => { setEditOpen(open); if (!open) setEditRule(null); }}>
+            <DialogContent className="rounded-3xl max-w-lg">
+              <DialogHeader>
+                <DialogTitle className="text-2xl">Edit Rule / Regulation</DialogTitle>
+                <DialogDescription>Update the rule details.</DialogDescription>
+              </DialogHeader>
+              {editRule && (
+                <div className="space-y-4">
+                  <Select value={editRule.branchId ? String(editRule.branchId) : ""} onValueChange={(v) => setEditRule({ ...editRule, branchId: Number(v), branchName: branches.find((b) => String(b.id) === v)?.unitName ?? null })}>
+                    <SelectTrigger><SelectValue placeholder="Select branch" /></SelectTrigger>
+                    <SelectContent>
+                      {branches.map((b) => <SelectItem key={b.id} value={String(b.id)}>{b.unitName}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Input placeholder="Title" value={editRule.title} onChange={(e) => setEditRule({ ...editRule, title: e.target.value })} />
+                  <Input placeholder="Category" value={editRule.category ?? ""} onChange={(e) => setEditRule({ ...editRule, category: e.target.value })} />
+                  <Textarea placeholder="Description" rows={5} value={editRule.description} onChange={(e) => setEditRule({ ...editRule, description: e.target.value })} />
+                  <Input placeholder="Created By" value={editRule.createdBy} onChange={(e) => setEditRule({ ...editRule, createdBy: e.target.value })} />
+                  <Select value={editRule.published ? "published" : "draft"} onValueChange={(v) => setEditRule({ ...editRule, published: v === "published" })}>
+                    <SelectTrigger><SelectValue placeholder="Visibility" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="published">Published (visible to Warden/Tenant)</SelectItem>
+                      <SelectItem value="draft">Draft (Admin only)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              <DialogFooter>
+                <Button variant="outline" onClick={closeEditDialog}>Cancel</Button>
+                <Button className="bg-[#5200FF] hover:bg-[#4200cc] text-white" onClick={handleEdit} disabled={loading}>{loading ? "Saving…" : "Save"}</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         )}
-      </div>
-
-      {/* GRID */}
-      <div className="rounded-3xl overflow-hidden border bg-white shadow-sm">
-        <div className="px-6 py-5 border-b bg-slate-50">
-          <h2 className="text-lg font-semibold text-slate-800">
-            Rules &amp; Regulations List
-          </h2>
-          <p className="text-sm text-slate-500">
-            {canManage
-              ? "View and manage rules — badges show published/draft status"
-              : "Published rules currently in effect for your hostel"}
-          </p>
-        </div>
-
-        <div
-          className="ag-theme-alpine"
-          style={{ height: 513, width: "100%" }}
-        >
-          <AgGridReact
-            ref={gridRef}
-            rowModelType="infinite"
-            datasource={datasource}
-            cacheBlockSize={10}
-            maxBlocksInCache={5}
-            columnDefs={columnDefs}
-            defaultColDef={defaultColDef}
-            pagination
-            paginationPageSize={10}
-            paginationPageSizeSelector={[10, 20, 50, 100]}
-            rowHeight={72}
-            headerHeight={60}
-            suppressCellFocus={true}
-          />
-        </div>
       </div>
     </div>
   );

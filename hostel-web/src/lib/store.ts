@@ -12,6 +12,8 @@ import {
   AppNotification, NotificationRequest, Plan, PlanRequest, PlanPageResponse,
   Subscription, SubscriptionRequest, SubscriptionSummary, SubscriptionPayment,
   SubscriptionPageResponse,
+  Ticket, TicketSummary, TicketStats, TicketRequest, TicketReplyRequest,
+  TicketStatusUpdateRequest, BedLimitDecisionRequest, TicketStatus, TicketCategory,
 } from "./types";
 
 /* ── Shared helpers ───────────────────────────────────────────────────── */
@@ -1072,4 +1074,152 @@ export const subscribeMyHostel = async (data: SubscriptionRequest): Promise<Subs
   // hostel with a fresh, non-expired billing period — restore full access.
   setSubscriptionExpired(false);
   return result;
+};
+
+/* ── Raise Ticket module (Admin ↔ Super Admin) ──────────────────────────
+   ADMIN raises tickets (incl. Bed Size / Bed Limit Increase requests) and
+   sees only their own; SUPER_ADMIN sees every ticket across every hostel,
+   updates status, decides bed-limit requests, and replies. Both roles can
+   reply on a ticket they're allowed to view. ──────────────────────────── */
+
+export const createTicket = async (data: TicketRequest): Promise<Ticket> => {
+  if (getUserRole() !== "ADMIN") throw new Error("Only Admins can raise tickets");
+  return d(await api.post("/tickets", data));
+};
+
+export const getMyTickets = async (): Promise<TicketSummary[]> =>
+  d(await api.get("/tickets/my")) ?? [];
+
+export const getAllTickets = async (filters?: {
+  status?: TicketStatus;
+  category?: TicketCategory;
+}): Promise<TicketSummary[]> =>
+  d(await api.get("/tickets", { params: filters })) ?? [];
+
+export const getTicketStats = async (): Promise<TicketStats> =>
+  d(await api.get("/tickets/stats"));
+
+export const getTicketById = async (id: number): Promise<Ticket> =>
+  d(await api.get(`/tickets/${id}`));
+
+export const addTicketReply = async (id: number, data: TicketReplyRequest): Promise<Ticket> =>
+  d(await api.post(`/tickets/${id}/replies`, data));
+
+export const updateTicketStatus = async (
+  id: number,
+  data: TicketStatusUpdateRequest
+): Promise<Ticket> => {
+  guard();
+  return d(await api.put(`/tickets/${id}/status`, data));
+};
+
+export const decideBedLimitRequest = async (
+  id: number,
+  data: BedLimitDecisionRequest
+): Promise<Ticket> => {
+  guard();
+  return d(await api.put(`/tickets/${id}/bed-limit-decision`, data));
+};
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* ── Expenses ─────────────────────────────────────────────────────────── */
+
+export type Expense = {
+  id: number;
+  branchId: number;
+  category: string;
+  amount: number;
+  expenseDate: string;
+  description: string;
+  createdBy: number;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export const fetchExpenses = async (): Promise<Expense[]> => {
+  const res = await api.get("/expense/getAll");
+  return res.data?.data ?? res.data ?? [];
+};
+
+export const getExpenses = fetchExpenses;
+
+export const createExpense = async (data: Omit<Expense, "id">): Promise<Expense> => {
+  guard(); // Enforces write permissions check
+  return d(await api.post("/expense/save", data));
+};
+
+export const deleteExpense = async (id: number): Promise<void> => {
+  guard();
+  await api.delete(`/expense/delete/${id}`);
+};
+
+export const updateExpense = async (id: number, data: Omit<Expense, "id">): Promise<Expense> => {
+  guard();
+  return d(await api.put(`/expense/update/${id}`, data));
+};
+
+export type VisitorStatus = "PENDING" | "APPROVED" | "REJECTED" | "CHECKED_IN" | "CHECKED_OUT";
+
+export interface Visitor {
+  id: number;
+  branchId: number;
+  tenantId: number;
+  tenantName: string;
+  roomNumber: string;
+  visitorName: string;
+  visitorPhone: string;
+  relation: string;
+  visitDate: string;        // "YYYY-MM-DD"
+  expectedInTime: string;   // "HH:mm"
+  checkInTime?: string;
+  checkOutTime?: string;
+  status: VisitorStatus;
+  remarks?: string;
+}
+
+/* ── Visitor Management ────────────────────────────────────────────────── */
+
+/** Tenant: Submit a visitor entry request */
+export const requestVisitor = async (
+  data: Omit<Visitor, "id" | "status">
+): Promise<Visitor> => {
+  return d(await api.post("/visitors/request", data));
+};
+
+/** Warden/Admin: Fetch all visitor records for a specific branch */
+export const fetchBranchVisitors = async (branchId: number): Promise<Visitor[]> => {
+  const res = await api.get(`/visitors/branch/${branchId}`);
+  return res.data?.data ?? res.data ?? [];
+};
+
+/** Tenant: Fetch visitor request history for the logged-in tenant */
+export const fetchTenantVisitors = async (tenantId: number): Promise<Visitor[]> => {
+  const res = await api.get(`/visitors/tenant/${tenantId}`);
+  return res.data?.data ?? res.data ?? [];
+};
+
+/** Warden/Admin: Update visitor status (APPROVE, REJECT, CHECKED_IN, CHECKED_OUT) */
+export const updateVisitorStatus = async (
+  id: number,
+  status: VisitorStatus,
+  remarks?: string
+): Promise<Visitor> => {
+  guard();
+  const res = await api.put(`/visitors/${id}/status`, null, {
+    params: { status, remarks }
+  });
+  return res.data?.data ?? res.data;
 };

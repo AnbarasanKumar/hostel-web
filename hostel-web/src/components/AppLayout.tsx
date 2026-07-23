@@ -9,7 +9,7 @@ import {
   Menu, X, GitBranch, TableProperties, BedDouble, BookUser,
   Megaphone, MessageSquareWarning, UtensilsCrossed, FileBarChart2,
   ShieldCheck, ChevronRight, ChevronDown, User, Building, CreditCard,
-  Crown, Layers, ScrollText, Search, AlertTriangle,
+  Crown, Layers, ScrollText, Search, AlertTriangle, Ticket,Wrench,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -22,17 +22,18 @@ const navItems = [
   { to: "/dashboard",         label: "Dashboard",            icon: LayoutDashboard,      color: "text-blue-400",    allow: ["ADMIN", "WARDEN", "TENANT"], permission: "VIEW_DASHBOARD" },
   { to: "/super-admin",               label: "Dashboard",           icon: LayoutDashboard, color: "text-blue-400",    allow: ["SUPER_ADMIN"] },
   { to: "/super-admin/hostels",       label: "Hostels & Admins",    icon: Building,        color: "text-teal-400",    allow: ["SUPER_ADMIN"], permission: "MANAGE_HOSTELS" },
+  { to: "/super-admin/tickets",       label: "Support Tickets",     icon: Ticket,          color: "text-violet-400",  allow: ["SUPER_ADMIN"] },
   // { to: "/super-admin/plans",         label: "Plans",               icon: Layers,          color: "text-emerald-400", allow: ["SUPER_ADMIN"] },
   // { to: "/super-admin/subscriptions", label: "Subscriptions",       icon: Crown,           color: "text-amber-400",   allow: ["SUPER_ADMIN"] },
 
   // ── ADMIN — self-service subscription ───────────────────────────────────
   // { to: "/subscription",              label: "My Subscription",     icon: Crown,           color: "text-amber-400",   allow: ["ADMIN"] },
- 
+ { to: "/tickets",           label: "Raise Ticket",        icon: Ticket,               color: "text-violet-400",  allow: ["ADMIN"] },
 
   // ── ADMIN / WARDEN / TENANT ─────────────────────────────────────────────
   
   { to: "/staff-register",     label: "Staff-Register",        icon: Users,                color: "text-purple-400",  allow: ["ADMIN", "WARDEN"], anyOf: ["MANAGE_WARDENS", "MANAGE_TENANTS"] },
-  { to: "/permissions",       label: "Role-Permissions",         icon: ShieldCheck,     color: "text-indigo-400",  allow: ["ADMIN", "WARDEN"] },
+  // { to: "/permissions",       label: "Role-Permissions",         icon: ShieldCheck,     color: "text-indigo-400",  allow: ["ADMIN", "WARDEN"] },
   { to: "/branch",            label: "Branch",               icon: GitBranch,            color: "text-indigo-400",  allow: ["ADMIN"], permission: "MANAGE_BRANCHES" },
   { to: "/flat",              label: "Flat",                 icon: TableProperties,      color: "text-red-400",     allow: ["ADMIN", "WARDEN"], permission: "MANAGE_FLAT" },
   { to: "/rooms",             label: "Rooms & Beds",         icon: BedDouble,            color: "text-orange-400",  allow: ["ADMIN", "WARDEN"], permission: "MANAGE_ROOMS" },
@@ -41,7 +42,9 @@ const navItems = [
   { to: "/rent",              label: "Rent",                 icon: IndianRupee,          color: "text-green-400",   allow: ["ADMIN", "WARDEN"], permission: "MANAGE_RENTS" },
   { to: "/payments",          label: "Payments",             icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
   { to: "/checkout",          label: "Tenant Check-Out",            icon: LogOut,               color: "text-gray-400",    allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
-  { to: "/complaints",        label: "Complaints",           icon: MessageSquareWarning, color: "text-red-400",     allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_COMPLAINTS" },
+  { to: "/expenses",         label: "Expenses",             icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
+  { to: "/visitor",           label: "Visitor",              icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },   { to: "/complaints",        label: "Complaints",           icon: MessageSquareWarning, color: "text-red-400",     allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_COMPLAINTS" },
+  { to: "/maintenance",       label: "Maintenance",          icon: Wrench,               color: "text-slate-400",   allow: ["ADMIN", "WARDEN", "TENANT"] },
   { to: "/food-timetable",    label: "Food Timetable",       icon: UtensilsCrossed,      color: "text-orange-400",  allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_FOOD_TIMETABLE" },
   { to: "/announcements",     label: "Announcements",        icon: Megaphone,            color: "text-cyan-400",    allow: ["ADMIN", "WARDEN", "TENANT"], permission: "MANAGE_ANNOUNCEMENTS" },
   { to: "/rules-regulations", label: "Rules & Regulations", icon: ScrollText,           color: "text-cyan-400",    allow: ["ADMIN", "WARDEN", "TENANT"] },

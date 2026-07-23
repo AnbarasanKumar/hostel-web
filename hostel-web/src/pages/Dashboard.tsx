@@ -6,7 +6,9 @@ import {
   Building2, Users, Zap, BedDouble, AlertTriangle, GitBranch,
   CheckCircle2, Home, Bed, TrendingUp, TrendingDown, X, Search,
   ChevronDown, ChevronUp, RefreshCw, CreditCard, Banknote, Calendar,
+  MessageSquare, CalendarCheck, Wallet
 } from "lucide-react";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from "recharts";
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Types
@@ -175,7 +177,7 @@ const StatusBadge = ({ status }: { status: string }) => {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Stat Card  ✅ refined: softer shadow, icon tile depth, hover lift
+//  Stat Card
 // ─────────────────────────────────────────────────────────────────────────────
 interface StatCardProps {
   label: string; value: string | number; sub?: string;
@@ -196,8 +198,7 @@ const StatCard = ({ label, value, sub, icon: Icon, color, iconBg }: StatCardProp
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Finance Metric Card (clickable)  ✅ refined: cleaner border treatment,
-//  subtler accent, real affordance on hover
+//  Finance Metric Card (clickable)
 // ─────────────────────────────────────────────────────────────────────────────
 interface FinCardProps {
   label: string; value: number; icon: React.ElementType;
@@ -250,9 +251,9 @@ const FinanceCardsSection = ({
       accent="bg-rose-400"
       onClick={onCardClick ? () => onCardClick("currentPending") : undefined} />
     <FinCard label="Overall Collected" value={overallCollected}
-      icon={TrendingUp} color="text-indigo-600"
-      iconBg="bg-indigo-50"
-      accent="bg-indigo-400"
+      icon={TrendingUp} color="text-[#6A35FF]"
+      iconBg="bg-[#6A35FF]/10"
+      accent="bg-[#6A35FF]"
       onClick={onCardClick ? () => onCardClick("overallCollected") : undefined} />
     <FinCard label="Overall Pending" value={overallPending}
       icon={TrendingDown} color="text-orange-600"
@@ -263,7 +264,7 @@ const FinanceCardsSection = ({
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Section heading helper — consistent rhythm across all dashboards
+//  Section heading helper
 // ─────────────────────────────────────────────────────────────────────────────
 const SectionHeading = ({ children }: { children: React.ReactNode }) => (
   <h2 className="text-[11px] font-semibold mb-4 text-gray-400 uppercase tracking-wider flex items-center gap-2">
@@ -805,43 +806,144 @@ const TenantDetailModal = ({ mode, tenantId, onClose }: TenantDetailModalProps) 
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  ADMIN Dashboard  ✅ welcome heading removed — AppLayout header owns this now
+//  ADMIN Dashboard
 // ─────────────────────────────────────────────────────────────────────────────
+const getMockMonthlyData = () => {
+  const data = [];
+  const start = new Date();
+  start.setDate(start.getDate() - 30);
+  for (let i = 0; i <= 30; i++) {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    data.push({
+      date: d.toLocaleDateString('en-US', { month: 'short', day: '2-digit' }),
+      rent: 0,
+      eb: 0,
+    });
+  }
+  return data;
+};
+
 const AdminDashboard = ({ data }: { data: GlobalDashboard; userName?: string }) => {
   const [detailMode, setDetailMode] = useState<DetailMode>(null);
 
   const stats: StatCardProps[] = [
-    { label: "Total Branches", value: data.totalBranches ?? 0, sub: "Active hostel units",   icon: GitBranch, color: "text-indigo-600", iconBg: "bg-indigo-50" },
+    { label: "Total Branches", value: data.totalBranches ?? 0, sub: "Active hostel units",   icon: GitBranch, color: "text-[#6A35FF]", iconBg: "bg-[#6A35FF]/10" },
     { label: "Total Rooms",    value: data.totalRooms    ?? 0, sub: "All branches combined", icon: Building2, color: "text-sky-600",    iconBg: "bg-sky-50" },
-    { label: "Total Beds",     value: data.totalBeds     ?? 0, sub: `${data.occupiedBeds ?? 0} Occupied · ${data.availableBeds ?? 0} Available`, icon: BedDouble, color: "text-cyan-600", iconBg: "bg-cyan-50" },
-    { label: "Active Tenants", value: data.activeTenants ?? 0, sub: "Currently staying",     icon: Users,     color: "text-blue-600",   iconBg: "bg-blue-50" },
-    { label: "EB Units",       value: (data.totalUnits ?? 0).toLocaleString(), sub: "Current Month", icon: Zap, color: "text-amber-600", iconBg: "bg-amber-50" },
+    { label: "Total Beds",     value: data.totalBeds     ?? 0, sub: `${data.occupiedBeds ?? 0} Occupied · ${data.availableBeds ?? 0} Available`, icon: BedDouble, color: "text-blue-600", iconBg: "bg-blue-50" },
+    { label: "Active Tenants", value: data.activeTenants ?? 0, sub: "Currently staying",     icon: Users,     color: "text-emerald-600",   iconBg: "bg-emerald-50" },
+    { label: "EB Units",       value: (data.totalUnits ?? 0).toLocaleString(), sub: "Current Month", icon: Zap, color: "text-orange-500", iconBg: "bg-orange-50" },
   ];
 
   return (
     <div>
       {detailMode && <AdminDetailModal mode={detailMode} branchId={null} onClose={() => setDetailMode(null)} />}
-      <SectionHeading>Overview</SectionHeading>
-      <div className="grid grid-cols-3 gap-4 mb-4">
-        {stats.slice(0, 3).map((s) => <StatCard key={s.label} {...s} />)}
+
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-[14px] font-bold text-gray-900">Overview</h2>
+        <div className="text-[12px] font-medium text-gray-600 bg-white border border-gray-200 px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-sm">
+          <Calendar className="h-3.5 w-3.5 text-gray-400" />
+          May 28, 2025 - Jun 27, 2025
+          <ChevronDown className="h-3.5 w-3.5 text-gray-400 ml-1" />
+        </div>
       </div>
-      <div className="grid grid-cols-2 gap-4 mb-9">
-        {stats.slice(3).map((s) => <StatCard key={s.label} {...s} />)}
+
+      <div className="grid grid-cols-5 gap-4 mb-6">
+        {stats.map((s) => <StatCard key={s.label} {...s} />)}
       </div>
-      <SectionHeading>Financial Analysis · Rent + EB</SectionHeading>
-      <FinanceCardsSection
-        currentCollected={data.rentCollected    ?? 0}
-        currentPending={data.pendingDues        ?? 0}
-        overallCollected={data.overallCollected ?? 0}
-        overallPending={data.overallPending     ?? 0}
-        onCardClick={setDetailMode}
-      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+        <div>
+          <h2 className="text-[14px] font-bold text-gray-900 mb-4">Financial Summary (Rent + EB)</h2>
+          <FinanceCardsSection
+            currentCollected={data.rentCollected    ?? 0}
+            currentPending={data.pendingDues        ?? 0}
+            overallCollected={data.overallCollected ?? 0}
+            overallPending={data.overallPending     ?? 0}
+            onCardClick={setDetailMode}
+          />
+        </div>
+        <div className="bg-white border border-gray-100 rounded-2xl shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden flex flex-col">
+          <div className="px-5 py-4 flex items-center justify-between">
+            <h2 className="text-[14px] font-bold text-gray-900">Monthly Overview</h2>
+            <div className="text-[12px] font-medium text-gray-600 bg-white border border-gray-200 px-3 py-1.5 rounded-lg flex items-center gap-2 cursor-pointer">
+              This Month <ChevronDown className="h-3.5 w-3.5 text-gray-400 ml-1" />
+            </div>
+          </div>
+          <div className="flex-1 p-5 pt-0 pb-3">
+            <div className="flex items-center justify-center gap-6 mb-4">
+              <div className="flex items-center gap-2 text-[12px] font-medium text-gray-500">
+                <span className="w-6 h-[2px] bg-transparent border-t-2 border-[#6A35FF]"></span> Rent Collected (₹)
+              </div>
+              <div className="flex items-center gap-2 text-[12px] font-medium text-gray-500">
+                <span className="w-6 h-[2px] bg-transparent border-t-2 border-emerald-500"></span> EB Collected (₹)
+              </div>
+            </div>
+            <div className="h-[200px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={getMockMonthlyData()} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
+                  <XAxis dataKey="date" tick={{fontSize: 10, fill: '#9ca3af'}} axisLine={false} tickLine={false} tickMargin={10} minTickGap={30} />
+                  <YAxis tickFormatter={(val) => `₹${val}`} tick={{fontSize: 10, fill: '#9ca3af'}} axisLine={false} tickLine={false} tickMargin={10} domain={[0, 1]} tickCount={6} />
+                  <RechartsTooltip contentStyle={{ borderRadius: '8px', border: '1px solid #f0f0f0', boxShadow: '0 4px 12px rgba(0,0,0,0.05)', fontSize: '12px' }} />
+                  <Line type="monotone" dataKey="rent" stroke="#6A35FF" strokeWidth={2} dot={{ r: 3, fill: '#6A35FF', strokeWidth: 0 }} activeDot={{ r: 5 }} />
+                  <Line type="monotone" dataKey="eb" stroke="#10b981" strokeWidth={2} dot={{ r: 3, fill: '#10b981', strokeWidth: 0 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-4 mb-6">
+        <div className="bg-white border border-gray-100 rounded-2xl p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col min-h-[220px]">
+          <h3 className="text-[14px] font-bold text-gray-900 mb-4">Recent Complaints</h3>
+          <div className="flex-1 flex flex-col items-center justify-center text-center">
+            <div className="h-10 w-10 rounded-full bg-[#6A35FF]/10 flex items-center justify-center mb-3">
+              <MessageSquare className="h-5 w-5 text-[#6A35FF]" />
+            </div>
+            <p className="text-[13px] font-semibold text-gray-800">No complaints found.</p>
+            <p className="text-[12px] text-gray-500 mt-1">All clear! No complaints at the moment.</p>
+          </div>
+          <Link to="/complaints" className="mt-4 w-full py-2 border border-gray-100 rounded-lg text-center text-[12px] font-semibold text-[#6A35FF] bg-white hover:bg-gray-50 transition-colors">
+            View All Complaints
+          </Link>
+        </div>
+
+        <div className="bg-white border border-gray-100 rounded-2xl p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col min-h-[220px]">
+          <h3 className="text-[14px] font-bold text-gray-900 mb-4">Upcoming Check-Out</h3>
+          <div className="flex-1 flex flex-col items-center justify-center text-center">
+            <div className="h-10 w-10 rounded-full bg-blue-50 flex items-center justify-center mb-3">
+              <CalendarCheck className="h-5 w-5 text-blue-500" />
+            </div>
+            <p className="text-[13px] font-semibold text-gray-800">No upcoming check-outs.</p>
+            <p className="text-[12px] text-gray-500 mt-1">No tenants scheduled for check-out.</p>
+          </div>
+          <Link to="/checkout" className="mt-4 w-full py-2 border border-gray-100 rounded-lg text-center text-[12px] font-semibold text-[#6A35FF] bg-white hover:bg-gray-50 transition-colors">
+            View All Check-Outs
+          </Link>
+        </div>
+
+        <div className="bg-white border border-gray-100 rounded-2xl p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col min-h-[220px]">
+          <h3 className="text-[14px] font-bold text-gray-900 mb-4">Recent Payments</h3>
+          <div className="flex-1 flex flex-col items-center justify-center text-center">
+            <div className="h-10 w-10 rounded-full bg-emerald-50 flex items-center justify-center mb-3">
+              <Wallet className="h-5 w-5 text-emerald-500" />
+            </div>
+            <p className="text-[13px] font-semibold text-gray-800">No recent payments.</p>
+            <p className="text-[12px] text-gray-500 mt-1">Payment history will appear here.</p>
+          </div>
+          <Link to="/payments" className="mt-4 w-full py-2 border border-gray-100 rounded-lg text-center text-[12px] font-semibold text-[#6A35FF] bg-white hover:bg-gray-50 transition-colors">
+            View All Payments
+          </Link>
+        </div>
+      </div>
     </div>
   );
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  WARDEN Dashboard  ✅ welcome heading removed
+//  WARDEN Dashboard
 // ─────────────────────────────────────────────────────────────────────────────
 interface WardenDashboardProps {
   data: GlobalDashboard; userName?: string; unitName?: string;
@@ -884,7 +986,7 @@ const WardenDashboard = ({ data, branchId, financials }: WardenDashboardProps) =
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  TENANT Dashboard  ✅ welcome heading removed, kept room/contact summary
+//  TENANT Dashboard
 // ─────────────────────────────────────────────────────────────────────────────
 interface TenantFinancials {
   currentMonthPaid: number; currentMonthPending: number;

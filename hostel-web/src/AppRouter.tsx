@@ -30,6 +30,11 @@ import PermissionManagementPage from "@/pages/PermissionManagementPage";
 import SubscriptionsPage from "@/pages/SubscriptionsPage";
 import AdminSubscriptionPage from "@/pages/AdminSubscriptionPage";
 import PlansPage from "@/pages/PlansPage";
+import TicketsPage from "@/pages/TicketsPage";
+import SuperAdminTicketsPage from "@/pages/SuperAdminTicketsPage";
+import ExpensePage from "./pages/ExpenseTracker";
+import VisitorPage from "./pages/Visitor";
+import MaintenancePage from "@/pages/MaintenancePage";
 
 export const router = createBrowserRouter([
 
@@ -70,6 +75,15 @@ export const router = createBrowserRouter([
       },
       { path: "/hostels", element: <Navigate to="/super-admin/hostels" replace /> },
       { path: "/super-admin/admins", element: <Navigate to="/super-admin/hostels" replace /> },
+      // ── SUPER_ADMIN: Support Tickets dashboard (Raise Ticket module) ────
+      {
+        path: "/super-admin/tickets",
+        element: (
+          <ProtectedRoute allow={["SUPER_ADMIN"]}>
+            <SuperAdminTicketsPage />
+          </ProtectedRoute>
+        ),
+      },
       // {
       //   path: "/super-admin/subscriptions",
       //   element: (
@@ -100,6 +114,14 @@ export const router = createBrowserRouter([
         ),
       },
 
+      {
+        path: "/maintenance",
+        element: (
+          <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
+            <MaintenancePage />
+          </ProtectedRoute>
+        ),
+      },
       // ── ADMIN / WARDEN / TENANT — Dashboard ───────────────────────────
       // SUPER_ADMIN who manually types /dashboard gets redirected home.
       {
@@ -118,6 +140,22 @@ export const router = createBrowserRouter([
           <ProtectedRoute allow={["ADMIN"]} permission="MANAGE_BRANCHES">
             <BranchPage />
           </ProtectedRoute>
+        ),
+      },
+      {
+        path: "/expenses",
+        element: (
+          // <ProtectedRoute allow={["ADMIN", "WARDEN",]} permission="MANAGE_EXPENSES">
+          <ExpensePage/>
+          // </ProtectedRoute>
+        ),
+      },
+       {
+        path: "/visitor",
+        element: (
+          // <ProtectedRoute allow={["ADMIN", "WARDEN",]} permission="MANAGE_EXPENSES">
+          <VisitorPage/>
+          // </ProtectedRoute>
         ),
       },
       {
@@ -258,6 +296,15 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allow={["ADMIN", "TENANT", "WARDEN"]} permission="MANAGE_FOOD_TIMETABLE">
             <FoodTimetablePage />
+          </ProtectedRoute>
+        ),
+      },
+      // ── ADMIN only — Raise Ticket module ────────────────────────────────
+      {
+        path: "/tickets",
+        element: (
+          <ProtectedRoute allow={["ADMIN"]}>
+            <TicketsPage />
           </ProtectedRoute>
         ),
       },

@@ -3,10 +3,10 @@ import { useEffect, useState, useCallback } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   createAdmin, getAllAdmins, deleteAdmin, activateAdmin, deactivateAdmin,
-  updateAdmin, getHostels, fetchAllPages, fetchTenants,
+  updateAdmin, getAllHostelsWithAdmins, fetchAllPages, fetchTenants,
   fetchBranches, getPlans, assignHostelPlan, getSubscriptionSummary,
 } from "@/lib/store";
-import { Admin, Hostel, Tenant, Branch, Plan, SubscriptionSummary } from "@/lib/types";
+import { Admin, Hostel, HostelAdmin, Tenant, Branch, Plan, SubscriptionSummary } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -76,16 +76,12 @@ export default function SuperAdminPage() {
   const isAdminsView = location.pathname === "/super-admin/admins";
 
   // ── Dashboard data ─────────────────────────────────────────────────────
-  const [hostels, setHostels]   = useState<Hostel[]>([]);
+  // NOTE: typed as HostelAdmin[] (not Hostel[]) because getAllHostelsWithAdmins
+  // returns the merged hostel+admin shape — including adminPhone, which is
+  // the real source of truth for the "Phone" column below (Hostel.phone is
+  // usually empty; the phone number lives on the admin/user record).
+  const [hostels, setHostels]   = useState<HostelAdmin[]>([]);
   const [tenants, setTenants]   = useState<Tenant[]>([]);
-  // FIX: this used to be `rents` (tenant Rent records), and "Monthly Revenue"
-  // summed paid tenant rents. That's a hostel-level number the platform
-  // doesn't collect, and with no rent paid yet this month it silently
-  // showed ₹0 even while the Subscription Management page (which sums
-  // *platform* subscription payments) correctly showed real revenue. Use
-  // the same subscription-summary endpoint that page uses, so both numbers
-  // agree — this is what "Monthly Revenue" should mean on a SUPER_ADMIN
-  // dashboard: money the platform actually collected from hostels' plans.
   const [subscriptionSummary, setSubscriptionSummary] = useState<SubscriptionSummary | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [statsLoading, setStatsLoading] = useState(true);
@@ -100,25 +96,26 @@ export default function SuperAdminPage() {
   const [form, setForm] = useState<ExtendedAdminRequest>({ email: "", password: "", name: "", phone: "", hostelId: null });
   const [hostelSearch, setHostelSearch] = useState("");
 
-  // ── View (read-only) admin dialog — powers the new "Eye" action button,
-  // matching the Hostels page's three-icon-button Actions pattern
-  // (view / edit / more) rather than the old two-button layout. ──────────
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
   const [viewTarget, setViewTarget] = useState<any | null>(null);
 
-  // ── Plans (for the "Hostel's Subscription Plan" picker inside the
-  // Create/Edit Admin dialog — plan is a property of the Hostel, not
-  // the Admin, so picking one here writes straight to the hostel record
-  // via assignHostelPlan(), independent of the admin form's own submit) ──
   const [plans, setPlans] = useState<Plan[]>([]);
   const [assigningPlan, setAssigningPlan] = useState(false);
 
   // ── Load all dashboard stats ───────────────────────────────────────────
+  // NOTE: Hostels are now loaded via getAllHostelsWithAdmins — the SAME
+  // endpoint the Hostels & Admins page uses. Previously this called the
+  // legacy getHostels() endpoint, which was returning a different (and
+  // incomplete) hostel list than the Hostels & Admins screen. That caused
+  // "Total Hostels" and "Monthly Revenue" here to disagree with the real
+  // totals shown on /super-admin/hostels (e.g. showing ₹50,000 instead of
+  // the correct ₹75,000 across all hostels). Using the same source keeps
+  // both screens in sync.
   const loadStats = useCallback(async () => {
     setStatsLoading(true);
     try {
       const [hList, tList, sSummary, bList] = await Promise.allSettled([
-        fetchAllPages<Hostel>((pg, size) => getHostels(pg, size), 50),
+        fetchAllPages<HostelAdmin>((pg, size) => getAllHostelsWithAdmins(pg, size), 50),
         fetchAllPages<Tenant>((pg, size) => fetchTenants(pg, size), 100),
         getSubscriptionSummary(),
         fetchAllPages<Branch>((pg, size) => fetchBranches(pg, size), 50),
@@ -159,9 +156,6 @@ export default function SuperAdminPage() {
   }, []);
 
   useEffect(() => { loadStats(); }, [loadStats]);
-  // FIX: adminTotal (used by the "Total Admins" dashboard stat card) was
-  // only ever fetched when viewing /super-admin/admins, so the dashboard
-  // route always showed 0 admins even though real admins existed.
   useEffect(() => { loadAdmins(); }, [loadAdmins]);
   useEffect(() => { loadPlans(); }, [loadPlans]);
   useEffect(() => { if (!dialogOpen) setHostelSearch(""); }, [dialogOpen]);
@@ -170,11 +164,16 @@ export default function SuperAdminPage() {
   const activeHostels  = hostels.filter(h => (h as any).active !== false);
   const activeTenants  = tenants.filter(t => t.status === "Active");
 
-  // Monthly revenue = platform subscription revenue collected this month
-  // (same figure/source as the Subscription Management page's "Total
-  // Revenue" card), not tenant rent — the platform doesn't collect rent,
-  // it collects hostel subscription payments.
-  const monthlyRevenue = subscriptionSummary?.totalRevenueThisMonth ?? 0;
+  // Monthly Revenue is computed the same way the Hostels & Admins page
+  // computes each row's "Total Price" — capacityBeds * bedPrice, summed
+  // across every hostel — so the dashboard card and the per-hostel totals
+  // always match, now that both screens read hostels from the same
+  // getAllHostelsWithAdmins endpoint.
+  const monthlyRevenue = hostels.reduce((sum, h) => {
+    const capacityBeds = (h as any).capacityBeds ?? 0;
+    const bedPrice = (h as any).bedPrice ?? 0;
+    return sum + capacityBeds * bedPrice;
+  }, 0);
 
   // Active admins count from the already-fetched first page (total gives real count)
   const activeAdminCount = adminTotal;
@@ -192,10 +191,7 @@ export default function SuperAdminPage() {
   const hostelOccupancyList = hostels
     .map(h => {
       const hostelBranchIds = (branchByHostelId[h.id] || []).map(b => b.id);
-      // Count active tenants who belong to any branch of this hostel
-      // We can't always join on branchId from tenant, so we use hostelName matching as fallback
       const hostelActiveTenants = activeTenants.filter(t => {
-        // Try to find the room → branch match; if not available use hostelId match
         return (t as any).hostelId === h.id || (t as any).hostelName === h.name;
       });
       const totalCapacity = hostelActiveTenants.length > 0
@@ -211,8 +207,6 @@ export default function SuperAdminPage() {
     .sort((a, b) => b.activeTenantCount - a.activeTenantCount)
     .slice(0, 5);
 
-  // Subscription status table — real plan data now that Hostel.planName is
-  // returned by the backend (HostelResponse), no more mock fallback arrays.
   const subscriptionRows = hostels.slice(0, 5).map(h => ({
     id: h.id,
     hostel: h.name,
@@ -220,7 +214,6 @@ export default function SuperAdminPage() {
     status: (h as any).planName ? "Active" : "Unassigned",
   }));
 
-  // Recent activity = recent admins (newest first) + recent hostels
   const recentActivity = [
     ...admins.slice(0, 3).map((a, i) => ({
       id: `admin-${a.id}`,
@@ -249,7 +242,6 @@ export default function SuperAdminPage() {
     setDialogOpen(true);
   };
 
-  // Opens a read-only summary of the admin — the new "Eye" action.
   const openView = (admin: any) => {
     setViewTarget(admin);
     setViewDialogOpen(true);
@@ -279,18 +271,12 @@ export default function SuperAdminPage() {
     } catch { toast.error("Toggle failed"); }
   };
 
-  // Plan lives on the Hostel, not the Admin — so this writes straight to
-  // PATCH /hostels/{id}/plan and updates the cached `hostels` list (so the
-  // dialog's picker, the table's inline picker, and the Hostel Directory /
-  // Plans pages all stay in sync without a full reload). Independent of
-  // the admin form's submit. Used by BOTH the dialog picker and the new
-  // inline "Plan" column picker in the Admin Management table.
   const handleAssignPlan = async (hostelId: number, planId: number) => {
     const target = plans.find(p => p.id === planId);
     if (!target) return;
     setAssigningPlan(true);
     const prevHostels = hostels;
-    setHostels(hs => hs.map(h => h.id === hostelId ? { ...h, planId, planName: target.name } as Hostel : h));
+    setHostels(hs => hs.map(h => h.id === hostelId ? { ...h, planId, planName: target.name } as HostelAdmin : h));
     try {
       await assignHostelPlan(hostelId, planId);
       toast.success(`Plan set to ${target.name}`);
@@ -305,7 +291,6 @@ export default function SuperAdminPage() {
   const filteredHostels = hostels.filter(h => h.name.toLowerCase().includes(hostelSearch.toLowerCase()));
   const selectedHostel = hostels.find(h => h.id === form.hostelId);
 
-  // Hostel/plan info for whichever admin is currently open in the View dialog
   const viewHostel = viewTarget?.hostelId != null ? hostels.find(h => h.id === viewTarget.hostelId) : undefined;
   const viewPlanName = (viewHostel as any)?.planName ?? null;
 
@@ -672,32 +657,24 @@ export default function SuperAdminPage() {
                       <th>Address</th>
                       <th>Phone</th>
                       <th>Branches</th>
-                      <th>Plan</th>
                       <th>Status</th>
                     </tr>
                   </thead>
                   <tbody>
                     {hostels.slice(0, 5).map(h => {
                       const hostelBranches = branches.filter(b => b.hostelId === h.id);
-                      const planName = (h as any).planName as string | null | undefined;
                       return (
                         <tr key={h.id}>
                           <td style={{ fontWeight: 600, color: "#0f172a" }}>{h.name}</td>
                           <td style={{ color: "#64748b", maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {h.address || "—"}
                           </td>
-                          <td style={{ color: "#64748b" }}>{h.phone || "—"}</td>
+                          {/* Phone now comes from the admin/user record (adminPhone),
+                              since Hostel.phone is typically unset. Falls back to
+                              h.phone in case a hostel-level number is ever populated. */}
+                          <td style={{ color: "#64748b" }}>{h.adminPhone || h.phone || "—"}</td>
                           <td style={{ color: "#64748b" }}>
                             {hostelBranches.length > 0 ? hostelBranches.length : (h.branchCount ?? "—")}
-                          </td>
-                          <td>
-                            {planName ? (
-                              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 600, color: "#4f46e5" }}>
-                                <Crown size={11} /> {planName}
-                              </span>
-                            ) : (
-                              <span style={{ fontSize: 11, color: "#f59e0b", fontWeight: 600 }}>No Plan</span>
-                            )}
                           </td>
                           <td>
                             <span style={{ fontSize: 11, fontWeight: 600, padding: "3px 10px", borderRadius: 20, background: "#dcfce7", color: "#16a34a" }}>
@@ -752,9 +729,6 @@ export default function SuperAdminPage() {
                   </thead>
                   <tbody>
                     {admins.map((admin, idx) => {
-                      // Resolve the admin's hostel from the already-loaded `hostels`
-                      // list (loadStats() runs on every view, not just the dashboard,
-                      // so this is populated here too) to read/set its plan inline.
                       const adminHostelId = admin.hostelId ?? null;
                       const hostel = adminHostelId != null ? hostels.find(h => h.id === adminHostelId) : undefined;
                       const hostelPlanId = (hostel as any)?.planId ?? null;
@@ -789,13 +763,6 @@ export default function SuperAdminPage() {
                               <span style={{ color: "#f59e0b", fontSize: 12, fontWeight: 600 }}>Unassigned</span>
                             )}
                           </td>
-                          {/* ── Plan column ──────────────────────────────────
-                              Plan lives on the Hostel (see handleAssignPlan
-                              above), so this reuses the exact same function —
-                              picking a plan here immediately PATCHes
-                              /hostels/{id}/plan and updates every other view
-                              (dialog picker, Hostel Directory, this cell) via
-                              the shared `hostels` state. ─────────────────── */}
                           <td>
                             {adminHostelId == null ? (
                               <span style={{ fontSize: 11, color: "#cbd5e1" }}>—</span>
@@ -830,14 +797,6 @@ export default function SuperAdminPage() {
                               {admin.active ? "Active" : "Inactive"}
                             </span>
                           </td>
-                          {/* ── Actions column ───────────────────────────────
-                              Matches the Hostels page's three-icon-button
-                              pattern (view / edit / more): Eye opens a
-                              read-only summary, Pencil opens the edit form,
-                              ShieldCheck/ShieldOff toggles active state, and
-                              Trash2 deletes. type="button" added to every
-                              icon button so none of them can accidentally
-                              behave like a form submit button. ──────────── */}
                           <td>
                             <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                               <button type="button" className="sa-icon-btn" title="View" onClick={() => openView(admin)}>
@@ -890,12 +849,7 @@ export default function SuperAdminPage() {
         )}
       </div>
 
-      {/* ════ View Admin Dialog (read-only) ════
-          Triggered by the new Eye icon in the Actions column. Shows the
-          admin's profile, contact info, assigned hostel, plan, and status
-          without any editable fields — a lightweight companion to the
-          Edit dialog below, matching the "view / edit / more" pattern
-          from the Hostels page's Actions column. ════════════════════ */}
+      {/* ════ View Admin Dialog (read-only) ════ */}
       <Dialog open={viewDialogOpen} onOpenChange={setViewDialogOpen}>
         <DialogContent className="sm:max-w-[400px] rounded-2xl border border-slate-200 shadow-2xl">
           <DialogHeader>
@@ -956,12 +910,7 @@ export default function SuperAdminPage() {
         </DialogContent>
       </Dialog>
 
-      {/* ════ Create / Edit Admin Dialog ════
-          FIX: dialog content (name/phone/email/password/hostel/plan/footer)
-          could exceed the viewport height on smaller screens with no way to
-          scroll to Save/Create — DialogContent had no height cap or scroll
-          container. Now capped at 85vh, laid out as a flex column with a
-          pinned header, a scrollable field body, and a pinned footer. ════ */}
+      {/* ════ Create / Edit Admin Dialog ════ */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="sm:max-w-[420px] rounded-2xl border border-slate-200 shadow-2xl max-h-[85vh] flex flex-col p-0 gap-0">
           <DialogHeader className="px-6 pt-6 pb-2 shrink-0">
@@ -1029,14 +978,6 @@ export default function SuperAdminPage() {
               <p className="text-xs text-slate-400 pt-0.5">Admin screens will be scoped to this hostel.</p>
             </div>
 
-            {/* ── Hostel's Subscription Plan ──────────────────────────
-                Plan is a property of the HOSTEL (see Hostel.plan on the
-                backend), not the Admin. Always rendered — even before a
-                hostel is picked — so Create and Edit look identical at
-                every step; only the *contents* change based on whether
-                form.hostelId is set yet. Once set, this shows/changes
-                that hostel's plan immediately via PATCH /hostels/{id}/plan,
-                independent of Save/Create. ──────────────────────────── */}
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-600">Hostel's Subscription Plan</label>
               {form.hostelId == null ? (
@@ -1056,11 +997,6 @@ export default function SuperAdminPage() {
                     <SelectTrigger className="border-slate-200 focus:ring-indigo-500">
                       <SelectValue placeholder={selectedHostel?.planName || "No plan assigned"} />
                     </SelectTrigger>
-                    {/* FIX: without explicit popper positioning, Radix's default
-                        item-aligned placement made this dropdown float away from
-                        its own trigger (rendering up near "Assigned Hostel"
-                        instead of directly below "No plan assigned"). Anchoring
-                        it to the trigger fixes that. */}
                     <SelectContent position="popper" sideOffset={4} className="max-h-[220px]">
                       {plans.map(p => (
                         <SelectItem key={p.id} value={String(p.id)}>
@@ -1081,7 +1017,6 @@ export default function SuperAdminPage() {
 
           </div>
 
-          {/* Pinned footer — always visible regardless of scroll position above */}
           <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100 shrink-0">
             <Button variant="outline" className="border-slate-200 text-slate-700" onClick={() => setDialogOpen(false)}>
               Cancel
