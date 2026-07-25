@@ -1,15 +1,21 @@
 import { Link, useLocation, useNavigate, Outlet, Navigate } from "react-router-dom";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { getUserRole, logout, hasPermission, hasAnyPermission, getUserPermissions, isSubscriptionExpired, setSubscriptionExpired } from "@/lib/auth";
-import { getMyProfile, getResponsibleContact, getMySubscription } from "@/lib/store";
+import { 
+  getUserRole, 
+  logout, 
+  hasPermission, 
+  hasAnyPermission, 
+  getUserPermissions
+} from "@/lib/auth";
+import { getMyProfile, getResponsibleContact } from "@/lib/store";
 import type { ResponsibleContact } from "@/lib/types";
 
 import {
   Building2, Users, Zap, LayoutDashboard, IndianRupee, LogOut,
   Menu, X, GitBranch, TableProperties, BedDouble, BookUser,
-  Megaphone, MessageSquareWarning, UtensilsCrossed, FileBarChart2,
+  Megaphone, MessageSquareWarning, UtensilsCrossed,
   ShieldCheck, ChevronRight, ChevronDown, User, Building, CreditCard,
-  Crown, Layers, ScrollText, Search, AlertTriangle, Ticket,Wrench,
+  ScrollText, Search, Ticket, Wrench,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -17,38 +23,32 @@ import NotificationBell from "@/components/NotificationBell";
 
 /* ================= NAV ITEMS ================= */
 const navItems = [
-  
   // ── SUPER_ADMIN sidebar ──────────────────────────────────────────────────
-  { to: "/dashboard",         label: "Dashboard",            icon: LayoutDashboard,      color: "text-blue-400",    allow: ["ADMIN", "WARDEN", "TENANT"], permission: "VIEW_DASHBOARD" },
-  { to: "/super-admin",               label: "Dashboard",           icon: LayoutDashboard, color: "text-blue-400",    allow: ["SUPER_ADMIN"] },
-  { to: "/super-admin/hostels",       label: "Hostels & Admins",    icon: Building,        color: "text-teal-400",    allow: ["SUPER_ADMIN"], permission: "MANAGE_HOSTELS" },
+  { to: "/dashboard",        label: "Dashboard",          icon: LayoutDashboard,  color: "text-blue-400",    allow: ["ADMIN", "WARDEN", "TENANT"], permission: "VIEW_DASHBOARD" },
+  { to: "/super-admin",               label: "Dashboard",          icon: LayoutDashboard, color: "text-blue-400",    allow: ["SUPER_ADMIN"] },
+  { to: "/super-admin/hostels",       label: "Hostels",   icon: Building,        color: "text-teal-400",    allow: ["SUPER_ADMIN"], permission: "MANAGE_HOSTELS" },
   { to: "/super-admin/tickets",       label: "Support Tickets",     icon: Ticket,          color: "text-violet-400",  allow: ["SUPER_ADMIN"] },
-  // { to: "/super-admin/plans",         label: "Plans",               icon: Layers,          color: "text-emerald-400", allow: ["SUPER_ADMIN"] },
-  // { to: "/super-admin/subscriptions", label: "Subscriptions",       icon: Crown,           color: "text-amber-400",   allow: ["SUPER_ADMIN"] },
 
-  // ── ADMIN — self-service subscription ───────────────────────────────────
-  // { to: "/subscription",              label: "My Subscription",     icon: Crown,           color: "text-amber-400",   allow: ["ADMIN"] },
- { to: "/tickets",           label: "Raise Ticket",        icon: Ticket,               color: "text-violet-400",  allow: ["ADMIN"] },
+  // ── ADMIN ────────────────────────────────────────────────────────────────
+  { to: "/tickets",           label: "Raise Ticket",        icon: Ticket,               color: "text-violet-400",  allow: ["ADMIN"] },
 
   // ── ADMIN / WARDEN / TENANT ─────────────────────────────────────────────
-  
   { to: "/staff-register",     label: "Staff-Register",        icon: Users,                color: "text-purple-400",  allow: ["ADMIN", "WARDEN"], anyOf: ["MANAGE_WARDENS", "MANAGE_TENANTS"] },
-  // { to: "/permissions",       label: "Role-Permissions",         icon: ShieldCheck,     color: "text-indigo-400",  allow: ["ADMIN", "WARDEN"] },
   { to: "/branch",            label: "Branch",               icon: GitBranch,            color: "text-indigo-400",  allow: ["ADMIN"], permission: "MANAGE_BRANCHES" },
-  { to: "/flat",              label: "Flat",                 icon: TableProperties,      color: "text-red-400",     allow: ["ADMIN", "WARDEN"], permission: "MANAGE_FLAT" },
+  // { to: "/flat",              label: "Flat",                 icon: TableProperties,      color: "text-red-400",     allow: ["ADMIN", "WARDEN"], permission: "MANAGE_FLAT" },
   { to: "/rooms",             label: "Rooms & Beds",         icon: BedDouble,            color: "text-orange-400",  allow: ["ADMIN", "WARDEN"], permission: "MANAGE_ROOMS" },
   { to: "/tenants",           label: "Tenants",              icon: BookUser,             color: "text-pink-400",    allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
   { to: "/eb-readings",       label: "EB Readings",          icon: Zap,                  color: "text-yellow-400",  allow: ["ADMIN", "WARDEN"], permission: "MANAGE_EB_READINGS" },
   { to: "/rent",              label: "Rent",                 icon: IndianRupee,          color: "text-green-400",   allow: ["ADMIN", "WARDEN"], permission: "MANAGE_RENTS" },
   { to: "/payments",          label: "Payments",             icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
-  { to: "/checkout",          label: "Tenant Check-Out",            icon: LogOut,               color: "text-gray-400",    allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
-  { to: "/expenses",         label: "Expenses",             icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
-  { to: "/visitor",           label: "Visitor",              icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },   { to: "/complaints",        label: "Complaints",           icon: MessageSquareWarning, color: "text-red-400",     allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_COMPLAINTS" },
-  { to: "/maintenance",       label: "Maintenance",          icon: Wrench,               color: "text-slate-400",   allow: ["ADMIN", "WARDEN", "TENANT"] },
+  { to: "/checkout",          label: "Tenant Check-Out",     icon: LogOut,               color: "text-gray-400",    allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
+  { to: "/expenses",          label: "Expenses",             icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
+  { to: "/visitor",           label: "Visitor",              icon: CreditCard,           color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
+  { to: "/complaints",        label: "Complaints",           icon: MessageSquareWarning, color: "text-red-400",     allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_COMPLAINTS" },
+  { to: "/maintenance",       label: "Maintenance",          icon: Wrench,               color: "text-slate-400",   allow: ["ADMIN", "WARDEN"] },
   { to: "/food-timetable",    label: "Food Timetable",       icon: UtensilsCrossed,      color: "text-orange-400",  allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_FOOD_TIMETABLE" },
   { to: "/announcements",     label: "Announcements",        icon: Megaphone,            color: "text-cyan-400",    allow: ["ADMIN", "WARDEN", "TENANT"], permission: "MANAGE_ANNOUNCEMENTS" },
   { to: "/rules-regulations", label: "Rules & Regulations", icon: ScrollText,           color: "text-cyan-400",    allow: ["ADMIN", "WARDEN", "TENANT"] },
-  // { to: "/reports",           label: "Reports",              icon: FileBarChart2,        color: "text-cyan-400",    allow: ["ADMIN"], permission: "VIEW_REPORTS" },
 ];
 
 const roleMeta: Record<string, { label: string; bg: string; text: string; ring: string; dot: string }> = {
@@ -67,15 +67,8 @@ const permissionMessages: Record<string, string> = {
 const superAdminTitles: Record<string, string> = {
   "/super-admin": "Super Admin Dashboard",
   "/super-admin/hostels": "Hostels & Admins",
-  "/super-admin/subscriptions": "Subscription Management",
-  "/super-admin/plans": "Plans & Pricing",
 };
 
-// FIX: the header title/breadcrumb only had a custom label for SUPER_ADMIN's
-// "/super-admin" route ("Super Admin Dashboard"). Every other role sharing
-// the "/dashboard" route fell through to the generic nav-item label
-// ("Dashboard"), so an Admin, Warden, and Tenant all saw the same plain
-// "Dashboard" heading instead of a role-specific one.
 const roleDashboardTitles: Record<string, string> = {
   ADMIN: "Admin Dashboard",
   WARDEN: "Warden Dashboard",
@@ -91,21 +84,11 @@ export default function AppLayout() {
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
 
-  // ── Sidebar search — filters visible nav items as you type, Enter/click
-  // jumps to the first/selected match. Closes on outside click or Escape. ──
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
 
   const [contact, setContact] = useState<ResponsibleContact | null>(null);
-
-  // ── Subscription Expired mode (ADMIN only) ──────────────────────────────
-  // Seeded from the flag set at login so there's no flicker into a page the
-  // Admin isn't allowed to see; re-confirmed against the live subscription
-  // below in case it lapsed or was renewed since then.
-  const [subscriptionLocked, setSubscriptionLocked] = useState<boolean>(
-    role === "ADMIN" && isSubscriptionExpired()
-  );
 
   const [userName, setUserName] = useState<string>(
     sessionStorage.getItem("userName") ??
@@ -151,30 +134,6 @@ export default function AppLayout() {
     return () => { cancelled = true; };
   }, []);
 
-  // Re-confirm subscription status against the live record — the login-time
-  // flag is only a snapshot, and this catches a plan that lapsed mid-session
-  // or was renewed elsewhere. Skipped for non-ADMIN roles entirely.
-  useEffect(() => {
-    if (role !== "ADMIN") return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const sub = await getMySubscription();
-        if (cancelled) return;
-        const expired = sub.status === "Expired";
-        setSubscriptionExpired(expired);
-        setSubscriptionLocked(expired);
-      } catch {
-        // No subscription activated yet — nothing to lock against.
-        if (cancelled) return;
-        setSubscriptionExpired(false);
-        setSubscriptionLocked(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [role]);
-
-
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
@@ -196,16 +155,12 @@ export default function AppLayout() {
   }, []);
 
   const visibleItems = navItems.filter((item) => {
-    if (subscriptionLocked) return item.to === "/subscription";
     if (!item.allow.includes(role?.toUpperCase() ?? "")) return false;
     if (item.permission && !hasPermission(item.permission)) return false;
     if (item.anyOf && !hasAnyPermission(item.anyOf)) return false;
     return true;
   });
 
-  // De-duplicate by label (SUPER_ADMIN/ADMIN both have a "Dashboard" entry
-  // pointing at different routes — only one is ever visible per role, but
-  // guard against showing a duplicate label twice regardless).
   const searchResults = searchQuery.trim()
     ? visibleItems.filter((item) =>
         item.label.toLowerCase().includes(searchQuery.trim().toLowerCase())
@@ -224,7 +179,7 @@ export default function AppLayout() {
   };
 
   const noPermissionsAssigned =
-    !subscriptionLocked && role !== "SUPER_ADMIN" && getUserPermissions().length === 0;
+    role !== "SUPER_ADMIN" && getUserPermissions().length === 0;
 
   useEffect(() => {
     let cancelled = false;
@@ -260,14 +215,6 @@ export default function AppLayout() {
     );
   };
 
-  // Subscription Expired mode: an Admin whose hostel subscription has
-  // lapsed can only ever reach /subscription. Every other route — including
-  // deep links and back-button navigation — bounces back here. Placed after
-  // every hook above so it never changes how many hooks this component runs.
-  if (subscriptionLocked && pathname !== "/subscription") {
-    return <Navigate to="/subscription" replace />;
-  }
-
   return (
     <div className="flex h-screen overflow-hidden bg-[#f5f6f8]">
 
@@ -287,9 +234,6 @@ export default function AppLayout() {
           mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
         )}
       >
-        {/* Attractive gradient background + a visible-but-subtle nav
-            scrollbar so a long item list (down to "Rules & Regulations")
-            is discoverable instead of silently clipping at the bottom. */}
         <style>{`
           .hms-sidebar {
             background:
@@ -338,17 +282,6 @@ export default function AppLayout() {
           <p className="px-3 mb-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/25">
             {role === "SUPER_ADMIN" ? "Platform Management" : "Navigation"}
           </p>
-
-          {subscriptionLocked && (
-            <div className="mx-1 mb-3 rounded-lg bg-red-500/10 border border-red-500/20 px-3 py-2.5">
-              <p className="text-[11px] font-medium text-red-300 leading-snug flex items-center gap-1.5">
-                <AlertTriangle className="h-3 w-3 shrink-0" /> Subscription Expired
-              </p>
-              <p className="text-[10px] text-red-300/70 mt-1 leading-snug">
-                Renew your plan below to restore full access.
-              </p>
-            </div>
-          )}
 
           {noPermissionsAssigned && (
             <div className="mx-1 mb-3 rounded-lg bg-amber-500/10 border border-amber-500/20 px-3 py-2.5">
@@ -430,7 +363,7 @@ export default function AppLayout() {
           </div>
 
           <div className="flex items-center gap-6">
-            {/* ── Sidebar/page search — filters nav items you can access ── */}
+            {/* Search input */}
             <div className="relative hidden md:block w-[280px]" ref={searchRef}>
               <form
                 onSubmit={handleSearchSubmit}
@@ -483,7 +416,7 @@ export default function AppLayout() {
             </div>
 
             {/* NOTIFICATIONS */}
-            {!subscriptionLocked && <NotificationBell />}
+            <NotificationBell />
 
             {/* PROFILE DROPDOWN */}
             <div className="relative shrink-0" ref={profileRef}>
@@ -525,18 +458,16 @@ export default function AppLayout() {
                     </span>
                   </div>
 
-                  {!subscriptionLocked && (
-                    <div className="py-1.5">
-                      <Link
-                        to="/profile"
-                        onClick={() => setProfileOpen(false)}
-                        className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-600 hover:bg-gray-50 transition-colors"
-                      >
-                        <User className="h-4 w-4 text-gray-400" />
-                        Profile
-                      </Link>
-                    </div>
-                  )}
+                  <div className="py-1.5">
+                    <Link
+                      to="/profile"
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-600 hover:bg-gray-50 transition-colors"
+                    >
+                      <User className="h-4 w-4 text-gray-400" />
+                      Profile
+                    </Link>
+                  </div>
 
                   <div className="border-t border-gray-100 py-1.5">
                     <button

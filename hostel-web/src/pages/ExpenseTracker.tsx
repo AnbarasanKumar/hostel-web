@@ -36,12 +36,12 @@ import {
   Expense,
 } from "@/lib/store";
 import { Room, MONTHS } from "@/lib/types";
-import { ExpenseDialogModal } from "../components/expense/ExpenseDialogModal";
-import { ExpenseExportModal } from "../components/expense/ExpenseExportModal";
+import { ExpenseDialogModal } from "@/components/expense/ExpenseDialogModal";
+import { ExpenseExportModal } from "@/components/expense/ExpenseExportModal";
 import {
   ExpenseReportWidget,
   getCategoryStyleConfig,
-} from "../components/expense/ExpenseReportWidget";
+} from "@/components/expense/ExpenseReportWidget";
 
 const ExpensePage = () => {
   const role = useMemo(() => getUserRole()?.toUpperCase(), []);

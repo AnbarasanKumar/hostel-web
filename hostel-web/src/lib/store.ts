@@ -1,4 +1,4 @@
-import { setUserProfile, setUserPermissions, setSubscriptionExpired } from "./auth";
+import { setUserProfile, setUserPermissions} from "./auth";
 import api from "./api";
 import {
   Room, Bed, EBReading, Rent, Tenant, Flat, FlatRequest, Role,
@@ -6,14 +6,13 @@ import {
   LoginResponse, User, Complaint, ComplaintStatus, FoodTimetable,
   FoodTimetableRequest, Announcement, AnnouncementRequest, Admin,
   AdminPageResponse, AdminRequest, RegisterUserRequest,
-  Hostel, HostelRequest, PaymentTransaction,
-  PermissionCatalogItem, UserPermissionsResponse, ResponsibleContact,
+  Hostel, HostelRequest, PaymentTransaction,BranchCleaningSummary,
+  PermissionCatalogItem, UserPermissionsResponse,CleaningStatus,
   RuleRegulation, RuleRegulationRequest,
-  AppNotification, NotificationRequest, Plan, PlanRequest, PlanPageResponse,
-  Subscription, SubscriptionRequest, SubscriptionSummary, SubscriptionPayment,
-  SubscriptionPageResponse,
+  AppNotification, NotificationRequest,
   Ticket, TicketSummary, TicketStats, TicketRequest, TicketReplyRequest,
   TicketStatusUpdateRequest, BedLimitDecisionRequest, TicketStatus, TicketCategory,
+  MaintenanceDashboardStats, Cleaner, MaintenanceTask,CleanerWorkSummary,MaintenanceRequest,CleanerRequest,
 } from "./types";
 
 /* ── Shared helpers ───────────────────────────────────────────────────── */
@@ -85,10 +84,22 @@ export const loginUser = async (email: string, password: string): Promise<LoginR
   sessionStorage.setItem("refreshToken", res.refreshToken);
   sessionStorage.setItem("role", res.role);
 
-  sessionStorage.removeItem("tenantId");
-  sessionStorage.removeItem("tenantIdToken");
-
   if (res.branchId != null) sessionStorage.setItem("branchId", String(res.branchId));
+
+  // FIX: the backend now resolves and returns tenantId directly in the
+  // login response for TENANT-role accounts (AuthResponse.tenantId ->
+  // tenant.user_id). Use it immediately via the existing cache helper
+  // instead of clearing it and forcing resolveTenantId() to make a
+  // separate /dashboard/tenant round-trip the first time it's needed.
+  // For non-TENANT roles, res.tenantId will be null/absent, so we clear
+  // any stale value from a previous session instead.
+  if (res.tenantId != null) {
+    setCachedTenantId(res.tenantId);
+  } else {
+    sessionStorage.removeItem("tenantId");
+    sessionStorage.removeItem("tenantIdToken");
+  }
+
   setUserProfile({
     email: res.email,
     name: res.name,
@@ -97,9 +108,6 @@ export const loginUser = async (email: string, password: string): Promise<LoginR
     hostelId: res.hostelId ?? null,
     hostelName: res.hostelName ?? null,
   });
-  // ADMIN-only: lock the app into "Subscription Expired" mode immediately,
-  // before any other API call, if this hostel's plan has lapsed.
-  setSubscriptionExpired(res.role === "ADMIN" ? res.subscriptionExpired : false);
   return res;
 };
 
@@ -235,6 +243,33 @@ export const getBeds   = fetchBeds;
 
 export const updateBedStatus = async (bedId: number, isOccupied: boolean): Promise<Bed> =>
   { guard(); return d(await api.put(`/beds/${bedId}`, { occupied: isOccupied })); };
+
+/** Creates ONE individual Bed row under a room (backend numbers it
+ *  sequentially per room). Call this in a loop — e.g. from RoomsPage's
+ *  seedBedsForRoom() — to seed a newly created room's beds to match the
+ *  bed count chosen in the Add Room form (1 · Single / 2 · Double /
+ *  3 · Triple / 4 · Quad, or a custom number). Without this, a room's
+ *  `totalBeds` was just a number on the Room row with no real Bed
+ *  records behind it — which is why bed drill-down views could show
+ *  "No beds created" for rooms that otherwise looked fully set up. */
+export const createBed = async (roomId: number): Promise<Bed> =>
+  { guard(); return d(await api.post(`/beds/room/${roomId}`)); };
+
+/** All bed rows that already exist under a specific room. Used on Room
+ *  Edit to reconcile the actual Bed rows to a new desired bed count —
+ *  see RoomsPage's reconcileBedsForRoom(). */
+export const getBedsByRoom = async (
+  roomId: number,
+  pg = 0,
+  size = 100
+): Promise<Bed[]> => d(await api.get(`/beds/room/${roomId}`, { params: { page: pg, size } }));
+
+/** Deletes a single bed by id — used when a room's bed count is reduced
+ *  on Edit. Callers should only ever pass a bed that's confirmed vacant
+ *  (isOccupied === false); the backend does not itself refuse to delete
+ *  an occupied bed, so that check must happen client-side first. */
+export const deleteBed = async (bedId: number): Promise<void> =>
+  { guard(); await api.delete(`/beds/${bedId}`); };
 
 /* ── Tenants ──────────────────────────────────────────────────────────── */
 
@@ -399,8 +434,31 @@ export const updateHostel = async (id: number, data: HostelRequest): Promise<Hos
 export const deleteHostel = async (id: number): Promise<void> =>
   { guard(); await api.delete(`/hostels/${id}`); };
 
-export const updateHostelStatus = async (id: number, status: import("./types").HostelStatus): Promise<Hostel> =>
-  { guard(); return (await api.patch(`/hostels/${id}/status`, { status })).data.data; };
+/** Dedicated status-change call for HostelAdminPage's row "More" menu
+ *  (Mark Active / Mark Inactive / Suspend Hostel).
+ *
+ *  FIX: this previously called PATCH /hostels/{id}/status with a JSON
+ *  body, which 404'd — the merged Hostel+Admin workflow (and its status
+ *  action) lives on SuperAdminController at /api/super-admin/hostels,
+ *  NOT the plain /hostels controller, and the backend endpoint is a PUT
+ *  that takes `status` as a query param, not a JSON body. That mismatch
+ *  is exactly what produced:
+ *    NoResourceFoundException: No static resource api/hostels/2/status
+ *  because Spring had no mapping at all for that path, and fell through
+ *  to the static-resource resolver.
+ *
+ *  Now correctly hits PUT /super-admin/hostels/{id}/status?status=...
+ *  (see SuperAdminController#updateHostelStatus /
+ *  SuperAdminServiceImpl#updateHostelStatus), and returns the enriched
+ *  HostelAdmin shape (with admin fields) that HostelAdminPage.tsx's
+ *  handleStatusChange/loadData actually expect — not a bare Hostel. */
+export const updateHostelStatus = async (
+  id: number,
+  status: import("./types").HostelStatus
+): Promise<import("./types").HostelAdmin> => {
+  guard();
+  return d(await api.put(`/super-admin/hostels/${id}/status`, null, { params: { status } }));
+};
 
 export const getSuperAdminDashboard = async (): Promise<import("./types").SuperAdminDashboard> =>
   (await api.get("/super-admin/dashboard")).data.data;
@@ -939,143 +997,6 @@ export const createNotification = async (
 
 
 
-
-/* ── ADD THESE TO src/lib/store.ts ────────────────────────────────────── */
-/* Assumes backend exposes:
-     GET    /plans                     -> paginated Plan list
-     GET    /plans/:id                 -> single Plan
-     POST   /plans                     -> create Plan          (SUPER_ADMIN)
-     PUT    /plans/:id                 -> update Plan          (SUPER_ADMIN)
-     DELETE /plans/:id                 -> delete Plan          (SUPER_ADMIN)
-     PATCH  /hostels/:id/plan          -> assign plan to hostel { planId } */
-
-
-/* ── Plans CRUD ───────────────────────────────────────────────────────── */
-
-const plansInFlight = new Map<string, Promise<PlanPageResponse>>();
-
-export const fetchPlans = async (pg = 0, size = 20): Promise<PlanPageResponse> => {
-  const key = `${pg}-${size}`;
-  if (plansInFlight.has(key)) return plansInFlight.get(key)!;
-
-  const promise = (async () => {
-    try {
-      return page(await api.get("/plans", { params: { page: pg, size } })) as PlanPageResponse;
-    } finally {
-      plansInFlight.delete(key);
-    }
-  })();
-
-  plansInFlight.set(key, promise);
-  return promise;
-};
-
-export const getPlans = fetchPlans;
-
-export const getPlanById = async (id: number): Promise<Plan> =>
-  d(await api.get(`/plans/${id}`));
-
-export const createPlan = async (data: PlanRequest): Promise<Plan> => {
-  guard();
-  return d(await api.post("/plans", data));
-};
-
-export const updatePlan = async (id: number, data: PlanRequest): Promise<Plan> => {
-  guard();
-  return d(await api.put(`/plans/${id}`, data));
-};
-
-export const deletePlan = async (id: number): Promise<void> => {
-  guard();
-  await api.delete(`/plans/${id}`);
-};
-
-export const updatePlanStatus = async (id: number, status: "Active" | "Inactive"): Promise<Plan> => {
-  guard();
-  return d(await api.patch(`/plans/${id}/status`, { status }));
-};
-
-/* ── Hostel <-> Plan assignment (persisted on the hostel record) ────────
-   FIX: previously this only lived in React state (hostelPlans) and reset
-   on every page refresh. This now round-trips through the backend so the
-   assignment survives reloads and is visible from any admin session. */
-
-export const assignHostelPlan = async (hostelId: number, planId: number): Promise<import("./types").Hostel> => {
-  guard();
-  return d(await api.patch(`/hostels/${hostelId}/plan`, { planId }));
-};
-
-/* ── Subscriptions ────────────────────────────────────────────────────────
-   Backend:
-     GET    /subscriptions                       -> paginated list + filters   (SUPER_ADMIN)
-     GET    /subscriptions/summary                -> stat-card totals          (SUPER_ADMIN)
-     GET    /subscriptions/hostel/:hostelId        -> single subscription      (SUPER_ADMIN)
-     GET    /subscriptions/hostel/:hostelId/payments -> payment history        (SUPER_ADMIN)
-     POST   /subscriptions                        -> activate/switch/renew    (SUPER_ADMIN)
-     PATCH  /subscriptions/:id/payment-status      -> mark paid/pending        (SUPER_ADMIN)
-     DELETE /subscriptions/hostel/:hostelId        -> cancel                   (SUPER_ADMIN)
-     GET    /subscriptions/me                      -> own hostel's subscription (ADMIN)
-     GET    /subscriptions/me/payments             -> own payment history       (ADMIN)
-     POST   /subscriptions/me                      -> activate/switch/renew own (ADMIN) */
-
-export const fetchSubscriptions = async (
-  pg = 0,
-  size = 10,
-  filters?: { status?: string; planId?: number; paymentStatus?: string; search?: string }
-): Promise<SubscriptionPageResponse> =>
-  page(
-    await api.get("/subscriptions", {
-      params: { page: pg, size, ...filters },
-    })
-  ) as SubscriptionPageResponse;
-
-export const getSubscriptions = fetchSubscriptions;
-
-export const getSubscriptionSummary = async (): Promise<SubscriptionSummary> =>
-  d(await api.get("/subscriptions/summary"));
-
-export const getSubscriptionByHostel = async (hostelId: number): Promise<Subscription> =>
-  d(await api.get(`/subscriptions/hostel/${hostelId}`));
-
-export const getSubscriptionPaymentHistory = async (hostelId: number): Promise<SubscriptionPayment[]> =>
-  d(await api.get(`/subscriptions/hostel/${hostelId}/payments`));
-
-/** Activate a new plan, switch plans, or renew — for any hostel (SUPER_ADMIN). */
-export const saveSubscription = async (data: SubscriptionRequest): Promise<Subscription> => {
-  guard();
-  return d(await api.post("/subscriptions", data));
-};
-
-export const updateSubscriptionPaymentStatus = async (
-  subscriptionId: number,
-  paymentStatus: "Paid" | "Pending" | "Partial"
-): Promise<Subscription> => {
-  guard();
-  return d(await api.patch(`/subscriptions/${subscriptionId}/payment-status`, { paymentStatus }));
-};
-
-export const cancelSubscription = async (hostelId: number): Promise<void> => {
-  guard();
-  await api.delete(`/subscriptions/hostel/${hostelId}`);
-};
-
-/* ── Admin self-service (own hostel only) ──────────────────────────────── */
-
-export const getMySubscription = async (): Promise<Subscription> =>
-  d(await api.get("/subscriptions/me"));
-
-export const getMySubscriptionPaymentHistory = async (): Promise<SubscriptionPayment[]> =>
-  d(await api.get("/subscriptions/me/payments"));
-
-export const subscribeMyHostel = async (data: SubscriptionRequest): Promise<Subscription> => {
-  guard();
-  const result = d(await api.post("/subscriptions/me", data));
-  // Every successful call here (activate/switch/renew) leaves the caller's
-  // hostel with a fresh, non-expired billing period — restore full access.
-  setSubscriptionExpired(false);
-  return result;
-};
-
 /* ── Raise Ticket module (Admin ↔ Super Admin) ──────────────────────────
    ADMIN raises tickets (incl. Bed Size / Bed Limit Increase requests) and
    sees only their own; SUPER_ADMIN sees every ticket across every hostel,
@@ -1120,20 +1041,6 @@ export const decideBedLimitRequest = async (
   guard();
   return d(await api.put(`/tickets/${id}/bed-limit-decision`, data));
 };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /* ── Expenses ─────────────────────────────────────────────────────────── */
 
@@ -1223,3 +1130,118 @@ export const updateVisitorStatus = async (
   });
   return res.data?.data ?? res.data;
 };
+
+
+
+
+// ── Cleaners CRUD ──
+export const getMaintenanceCleaners = async (): Promise<Cleaner[]> =>
+  d(await api.get("/maintenance/cleaners"));
+
+export const getMaintenanceCleaner = async (id: number): Promise<Cleaner> =>
+  d(await api.get(`/maintenance/cleaners/${id}`));
+
+export const addMaintenanceCleaner = async (data: CleanerRequest): Promise<Cleaner> => {
+  guard();
+  return d(await api.post("/maintenance/cleaners", data));
+};
+
+export const updateMaintenanceCleaner = async (
+  id: number,
+  data: CleanerRequest
+): Promise<Cleaner> => { guard(); return d(await api.put(`/maintenance/cleaners/${id}`, data)); };
+
+export const deleteMaintenanceCleaner = async (id: number): Promise<void> =>
+  { guard(); await api.delete(`/maintenance/cleaners/${id}`); };
+
+// ── Tasks CRUD ──
+export const getMaintenanceTasks = async (): Promise<MaintenanceTask[]> =>
+  d(await api.get("/maintenance/tasks"));
+
+export const getMaintenanceTask = async (id: number): Promise<MaintenanceTask> =>
+  d(await api.get(`/maintenance/tasks/${id}`));
+
+export const createMaintenanceTask = async (data: MaintenanceRequest): Promise<MaintenanceTask> => {
+  guard();
+  return d(await api.post("/maintenance/tasks", data));
+};
+
+export const updateMaintenanceTask = async (
+  id: number,
+  data: MaintenanceRequest
+): Promise<MaintenanceTask> => { guard(); return d(await api.put(`/maintenance/tasks/${id}`, data)); };
+
+export const updateMaintenanceTaskStatus = async (
+  id: number,
+  status: CleaningStatus
+): Promise<MaintenanceTask> => {
+  guard();
+  return d(await api.put(`/maintenance/tasks/${id}/status`, null, { params: { status } }));
+};
+
+export const deleteMaintenanceTask = async (id: number): Promise<void> =>
+  { guard(); await api.delete(`/maintenance/tasks/${id}`); };
+
+// ── Records / room status ──
+export const getMaintenanceRecords = async (
+  period: "daily" | "weekly" | "monthly" = "daily"
+): Promise<MaintenanceTask[]> =>
+  d(await api.get("/maintenance/records", { params: { period } }));
+
+export const getMaintenanceRecordsByRange = async (
+  from: string,
+  to: string
+): Promise<MaintenanceTask[]> =>
+  d(await api.get("/maintenance/records/range", { params: { from, to } }));
+
+export const getCurrentRoomCleaningStatus = async (): Promise<MaintenanceTask[]> =>
+  d(await api.get("/maintenance/rooms/status"));
+
+// ── Dashboard + reports ──
+export const getMaintenanceDashboard = async (): Promise<MaintenanceDashboardStats> =>
+  d(await api.get("/maintenance/dashboard"));
+
+export const getBranchWiseCleaningReport = async (): Promise<BranchCleaningSummary[]> =>
+  d(await api.get("/maintenance/reports/branch-wise"));
+
+export const getPendingCleaningReport = async (): Promise<MaintenanceTask[]> =>
+  d(await api.get("/maintenance/reports/pending"));
+
+export const getCleanerPerformanceReport = async (
+  period: "daily" | "weekly" | "monthly" = "monthly"
+): Promise<CleanerWorkSummary[]> =>
+  d(await api.get("/maintenance/reports/cleaner-performance", { params: { period } }));
+
+// ── Exports ──
+const downloadFile = async (url: string, filename: string) => {
+  const res = await api.get(url, { responseType: "blob" });
+  const blobUrl = window.URL.createObjectURL(new Blob([res.data]));
+  const link = document.createElement("a");
+  link.href = blobUrl;
+  link.setAttribute("download", filename);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(blobUrl);
+};
+
+export const exportBranchWiseCleaningReport = (format: "excel" | "pdf" = "excel") =>
+  downloadFile(
+    `/maintenance/reports/branch-wise/export?format=${format}`,
+    `branch-wise-cleaning-report.${format === "pdf" ? "pdf" : "xlsx"}`
+  );
+
+export const exportPendingCleaningReport = (format: "excel" | "pdf" = "excel") =>
+  downloadFile(
+    `/maintenance/reports/pending/export?format=${format}`,
+    `pending-cleaning-report.${format === "pdf" ? "pdf" : "xlsx"}`
+  );
+
+export const exportCleanerPerformanceReport = (
+  format: "excel" | "pdf" = "excel",
+  period: "daily" | "weekly" | "monthly" = "monthly"
+) =>
+  downloadFile(
+    `/maintenance/reports/cleaner-performance/export?format=${format}&period=${period}`,
+    `cleaner-performance-report.${format === "pdf" ? "pdf" : "xlsx"}`
+  );

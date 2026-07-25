@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
-import { getUserRole, isSubscriptionExpired } from "@/lib/auth";
+import { getUserRole } from "@/lib/auth";
 import { loginUser } from "@/lib/store";
 
 export default function Login() {
@@ -20,8 +20,8 @@ export default function Login() {
       // ✅ Same role-based redirect for already-logged-in users
       if (role === "SUPER_ADMIN") {
         navigate("/super-admin", { replace: true });
-      } else if (role === "ADMIN" && isSubscriptionExpired()) {
-        navigate("/subscription", { replace: true });
+      } else if (role === "ADMIN") {
+        navigate("/admin", { replace: true });
       } else {
         navigate("/dashboard", { replace: true });
       }

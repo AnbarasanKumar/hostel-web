@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   createAdmin, getAllAdmins, deleteAdmin, activateAdmin, deactivateAdmin,
   updateAdmin, getAllHostelsWithAdmins, fetchAllPages, fetchTenants,
-  fetchBranches, getPlans, assignHostelPlan, getSubscriptionSummary,
+  fetchBranches,
 } from "@/lib/store";
 import { Admin, Hostel, HostelAdmin, Tenant, Branch, Plan, SubscriptionSummary } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -99,8 +99,13 @@ export default function SuperAdminPage() {
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
   const [viewTarget, setViewTarget] = useState<any | null>(null);
 
-  const [plans, setPlans] = useState<Plan[]>([]);
-  const [assigningPlan, setAssigningPlan] = useState(false);
+  // NOTE: Plan assignment (Select-based picker) is temporarily disabled.
+  // `getPlans` and `assignHostelPlan` are not wired up to the store yet, so
+  // `plans` is intentionally left as an empty array and the plan column /
+  // dialog field render as READ-ONLY text instead of an editable <Select>.
+  // This avoids calling an undefined `handleAssignPlan` handler.
+  const [plans] = useState<Plan[]>([]);
+  const [assigningPlan] = useState(false);
 
   // ── Load all dashboard stats ───────────────────────────────────────────
   // NOTE: Hostels are now loaded via getAllHostelsWithAdmins — the SAME
@@ -114,16 +119,13 @@ export default function SuperAdminPage() {
   const loadStats = useCallback(async () => {
     setStatsLoading(true);
     try {
-      const [hList, tList, sSummary, bList] = await Promise.allSettled([
+      const [hList, tList, sSummary] = await Promise.allSettled([
         fetchAllPages<HostelAdmin>((pg, size) => getAllHostelsWithAdmins(pg, size), 50),
         fetchAllPages<Tenant>((pg, size) => fetchTenants(pg, size), 100),
-        getSubscriptionSummary(),
         fetchAllPages<Branch>((pg, size) => fetchBranches(pg, size), 50),
       ]);
       if (hList.status === "fulfilled") setHostels(hList.value);
       if (tList.status === "fulfilled") setTenants(tList.value);
-      if (sSummary.status === "fulfilled") setSubscriptionSummary(sSummary.value);
-      if (bList.status === "fulfilled") setBranches(bList.value);
     } catch {
       // individual errors surfaced via allSettled above
     } finally {
@@ -146,18 +148,18 @@ export default function SuperAdminPage() {
   }, [adminPage]);
 
   // ── Load plans (once — cheap, rarely changes, needed by the admin dialog) ──
-  const loadPlans = useCallback(async () => {
-    try {
-      const res = await getPlans(0, 100);
-      setPlans(res.content);
-    } catch {
-      // silent: the plan picker just shows "No plans created yet" if this fails
-    }
-  }, []);
+  // const loadPlans = useCallback(async () => {
+  //   try {
+  //     const res = await getPlans(0, 100);
+  //     setPlans(res.content);
+  //   } catch {
+  //     // silent: the plan picker just shows "No plans created yet" if this fails
+  //   }
+  // }, []);
 
   useEffect(() => { loadStats(); }, [loadStats]);
   useEffect(() => { loadAdmins(); }, [loadAdmins]);
-  useEffect(() => { loadPlans(); }, [loadPlans]);
+  // useEffect(() => { loadPlans(); }, [loadPlans]);
   useEffect(() => { if (!dialogOpen) setHostelSearch(""); }, [dialogOpen]);
 
   // ── Computed stats ─────────────────────────────────────────────────────
@@ -271,22 +273,27 @@ export default function SuperAdminPage() {
     } catch { toast.error("Toggle failed"); }
   };
 
-  const handleAssignPlan = async (hostelId: number, planId: number) => {
-    const target = plans.find(p => p.id === planId);
-    if (!target) return;
-    setAssigningPlan(true);
-    const prevHostels = hostels;
-    setHostels(hs => hs.map(h => h.id === hostelId ? { ...h, planId, planName: target.name } as HostelAdmin : h));
-    try {
-      await assignHostelPlan(hostelId, planId);
-      toast.success(`Plan set to ${target.name}`);
-    } catch (e: any) {
-      setHostels(prevHostels); // rollback on failure
-      toast.error(e?.response?.data?.message || "Failed to assign plan");
-    } finally {
-      setAssigningPlan(false);
-    }
-  };
+  // Plan assignment is currently READ-ONLY (see `plans` state note above).
+  // The handler + its backend call (assignHostelPlan) are disabled until the
+  // store wiring is restored. Both Select-based plan pickers that used to
+  // call this have been replaced with plain read-only text elsewhere in
+  // this file, so nothing references handleAssignPlan anymore.
+  // const handleAssignPlan = async (hostelId: number, planId: number) => {
+  //   const target = plans.find(p => p.id === planId);
+  //   if (!target) return;
+  //   setAssigningPlan(true);
+  //   const prevHostels = hostels;
+  //   setHostels(hs => hs.map(h => h.id === hostelId ? { ...h, planId, planName: target.name } as HostelAdmin : h));
+  //   try {
+  //     await assignHostelPlan(hostelId, planId);
+  //     toast.success(`Plan set to ${target.name}`);
+  //   } catch (e: any) {
+  //     setHostels(prevHostels); // rollback on failure
+  //     toast.error(e?.response?.data?.message || "Failed to assign plan");
+  //   } finally {
+  //     setAssigningPlan(false);
+  //   }
+  // };
 
   const filteredHostels = hostels.filter(h => h.name.toLowerCase().includes(hostelSearch.toLowerCase()));
   const selectedHostel = hostels.find(h => h.id === form.hostelId);
@@ -731,7 +738,6 @@ export default function SuperAdminPage() {
                     {admins.map((admin, idx) => {
                       const adminHostelId = admin.hostelId ?? null;
                       const hostel = adminHostelId != null ? hostels.find(h => h.id === adminHostelId) : undefined;
-                      const hostelPlanId = (hostel as any)?.planId ?? null;
                       const hostelPlanName = (hostel as any)?.planName ?? null;
 
                       return (
@@ -764,28 +770,19 @@ export default function SuperAdminPage() {
                             )}
                           </td>
                           <td>
+                            {/* Plan assignment is read-only for now — see note near
+                                the `plans` state declaration above. Previously this
+                                rendered an editable <Select> wired to the now-removed
+                                handleAssignPlan handler, which caused a build error
+                                (handleAssignPlan is not defined). */}
                             {adminHostelId == null ? (
                               <span style={{ fontSize: 11, color: "#cbd5e1" }}>—</span>
+                            ) : hostelPlanName ? (
+                              <span style={{ fontSize: 12, fontWeight: 600, color: "#0f172a" }}>
+                                {hostelPlanName}
+                              </span>
                             ) : (
-                              <Select
-                                value={hostelPlanId != null ? String(hostelPlanId) : undefined}
-                                onValueChange={v => handleAssignPlan(adminHostelId, Number(v))}
-                                disabled={assigningPlan}
-                              >
-                                <SelectTrigger className="sa-plan-trigger border-slate-200 focus:ring-indigo-500">
-                                  <SelectValue placeholder={hostelPlanName || "No Plan"} />
-                                </SelectTrigger>
-                                <SelectContent position="popper" sideOffset={4}>
-                                  {plans.map(p => (
-                                    <SelectItem key={p.id} value={String(p.id)}>
-                                      {p.name}
-                                    </SelectItem>
-                                  ))}
-                                  {plans.length === 0 && (
-                                    <p className="text-[11px] text-slate-400 text-center py-3">No plans created yet</p>
-                                  )}
-                                </SelectContent>
-                              </Select>
+                              <span style={{ fontSize: 11, color: "#94a3b8" }}>No Plan</span>
                             )}
                           </td>
                           <td>
@@ -985,31 +982,24 @@ export default function SuperAdminPage() {
                   border: "1px dashed #e2e8f0", borderRadius: 8, padding: "10px 12px",
                   fontSize: 12, color: "#94a3b8", background: "#f8fafc",
                 }}>
-                  Select a hostel above to assign or view its plan
+                  Select a hostel above to view its plan
                 </div>
               ) : (
                 <>
-                  <Select
-                    value={selectedHostel?.planId != null ? String(selectedHostel.planId) : undefined}
-                    onValueChange={v => handleAssignPlan(form.hostelId as number, Number(v))}
-                    disabled={assigningPlan}
-                  >
-                    <SelectTrigger className="border-slate-200 focus:ring-indigo-500">
-                      <SelectValue placeholder={selectedHostel?.planName || "No plan assigned"} />
-                    </SelectTrigger>
-                    <SelectContent position="popper" sideOffset={4} className="max-h-[220px]">
-                      {plans.map(p => (
-                        <SelectItem key={p.id} value={String(p.id)}>
-                          {p.name} — ₹{p.price.toLocaleString("en-IN")}/{p.billingPeriod === "Year" ? "yr" : "mo"}
-                        </SelectItem>
-                      ))}
-                      {plans.length === 0 && (
-                        <p className="text-[11px] text-slate-400 text-center py-3">No plans created yet</p>
-                      )}
-                    </SelectContent>
-                  </Select>
+                  {/* Read-only plan display — plan assignment editing is disabled
+                      until getPlans / assignHostelPlan are wired up in the store.
+                      Previously this was an editable <Select> that called the now-
+                      removed handleAssignPlan, which caused a build error. */}
+                  <div style={{
+                    border: "1px solid #e2e8f0", borderRadius: 8, padding: "10px 12px",
+                    fontSize: 13, fontWeight: 600,
+                    color: selectedHostel?.planName ? "#0f172a" : "#94a3b8",
+                    background: "#f8fafc",
+                  }}>
+                    {selectedHostel?.planName || "No plan assigned"}
+                  </div>
                   <p className="text-xs text-slate-400 pt-0.5">
-                    Billed per hostel — changing it here updates every admin scoped to "{selectedHostel?.name}".
+                    Plan for "{selectedHostel?.name}". Plan editing is currently unavailable here.
                   </p>
                 </>
               )}

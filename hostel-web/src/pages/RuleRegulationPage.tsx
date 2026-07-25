@@ -88,13 +88,6 @@ function formatDate(raw?: string | null): string {
   }
 }
 
-const CATEGORY_BADGE_CLASS: Record<string, string> = {
-  finance: "finance",
-  visitors: "visitors",
-  safety: "safety",
-  security: "security",
-};
-
 /* ================= COMPONENT ================= */
 const RuleRegulationPage = () => {
   const [rules, setRules] = useState<RuleRegulation[]>([]);
@@ -237,35 +230,25 @@ const RuleRegulationPage = () => {
 
   /* ================= FILTER & PAGINATION ================= */
   const [searchText, setSearchText] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("all");
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [selectedBranch, setSelectedBranch] = useState("all");
   const [currentPage, setCurrentPage] = useState(0);
   const pageSize = 8;
-
-  const categoryOptions = useMemo(() => {
-    const set = new Set<string>();
-    rules.forEach((r) => { if (r.category) set.add(r.category); });
-    return Array.from(set).sort();
-  }, [rules]);
 
   const filteredRules = useMemo(() => {
     return rules.filter((r) => {
       const matchSearch =
         r.title.toLowerCase().includes(searchText.toLowerCase()) ||
         r.description.toLowerCase().includes(searchText.toLowerCase());
-      const matchCat =
-        selectedCategory === "all" ||
-        (r.category && r.category.toLowerCase() === selectedCategory.toLowerCase());
       const matchStatus =
         selectedStatus === "all" ||
         (selectedStatus === "active" ? r.published : !r.published);
       const matchBranch =
         selectedBranch === "all" ||
         (r.branchId === null || r.branchId === undefined ? true : String(r.branchId) === selectedBranch);
-      return matchSearch && matchCat && matchStatus && matchBranch;
+      return matchSearch && matchStatus && matchBranch;
     });
-  }, [rules, searchText, selectedCategory, selectedStatus, selectedBranch]);
+  }, [rules, searchText, selectedStatus, selectedBranch]);
 
   const paginatedRules = filteredRules.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   const totalPages = Math.ceil(filteredRules.length / pageSize) || 1;
@@ -287,12 +270,6 @@ const RuleRegulationPage = () => {
         .rr-table th { font-size: 11px; font-weight: 600; color: #94a3b8; text-transform: uppercase; padding: 16px 24px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fff; letter-spacing: 0.5px; }
         .rr-table td { padding: 16px 24px; border-bottom: 1px solid #f8fafc; vertical-align: middle; }
         .rr-table tr:hover { background: #fdfcff; }
-
-        .rr-cat-badge { display: inline-flex; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: 600; color: #3b82f6; background: #eff6ff; }
-        .rr-cat-badge.finance { color: #10b981; background: #ecfdf5; }
-        .rr-cat-badge.visitors { color: #8b5cf6; background: #f5f3ff; }
-        .rr-cat-badge.safety { color: #f97316; background: #fff7ed; }
-        .rr-cat-badge.security { color: #ef4444; background: #fef2f2; }
 
         .rr-action-btn { width: 32px; height: 32px; border-radius: 6px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; color: #64748b; margin-right: 8px; background: #fff; cursor: pointer; transition: 0.2s; }
         .rr-action-btn svg { width: 16px; height: 16px; min-width: 16px; min-height: 16px; stroke: currentColor; fill: none; display: block; }
@@ -330,16 +307,6 @@ const RuleRegulationPage = () => {
                 <input type="text" placeholder="Search rules..." value={searchText} onChange={(e) => { setSearchText(e.target.value); setCurrentPage(0); }} className="border-0 bg-transparent outline-none text-sm w-full font-medium text-slate-600 placeholder:font-normal" />
               </div>
 
-              <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-10 w-[160px]">
-                <Select value={selectedCategory} onValueChange={(v) => { setSelectedCategory(v); setCurrentPage(0); }}>
-                  <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600"><SelectValue placeholder="All Categories" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Categories</SelectItem>
-                    {categoryOptions.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-
               {canManage && (
                 <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-10 w-[140px]">
                   <Select value={selectedStatus} onValueChange={(v) => { setSelectedStatus(v); setCurrentPage(0); }}>
@@ -372,7 +339,6 @@ const RuleRegulationPage = () => {
                 className="flex items-center gap-2 text-sm text-[#64748b] font-semibold hover:text-[#0f172a] ml-auto transition-colors"
                 onClick={() => {
                   setSearchText("");
-                  setSelectedCategory("all");
                   setSelectedStatus("all");
                   setSelectedBranch("all");
                   setCurrentPage(0);
@@ -389,7 +355,6 @@ const RuleRegulationPage = () => {
                   <tr>
                     <th>ID</th>
                     <th>RULE TITLE</th>
-                    <th>CATEGORY</th>
                     <th>BRANCH</th>
                     {canManage && <th>STATUS</th>}
                     <th>LAST UPDATED</th>
@@ -398,12 +363,10 @@ const RuleRegulationPage = () => {
                 </thead>
                 <tbody>
                   {paginatedRules.length === 0 ? (
-                    <tr><td colSpan={canManage ? 7 : 5} className="text-center py-12 text-slate-400">No rules found.</td></tr>
+                    <tr><td colSpan={canManage ? 6 : 4} className="text-center py-12 text-slate-400">No rules found.</td></tr>
                   ) : (
                     paginatedRules.map((row, i) => {
                       const globalIdx = currentPage * pageSize + i;
-                      const catStr = row.category || "General";
-                      const catClass = CATEGORY_BADGE_CLASS[catStr.toLowerCase()] ?? "";
                       const bName = row.branchName ?? "N/A";
 
                       return (
@@ -412,9 +375,6 @@ const RuleRegulationPage = () => {
                           <td>
                             <div className="text-[14px] font-bold text-slate-900 mb-1">{row.title}</div>
                             <div className="text-[12px] font-medium text-slate-500 max-w-[280px] truncate" title={row.description}>{row.description}</div>
-                          </td>
-                          <td>
-                            <div className={`rr-cat-badge ${catClass}`}>{catStr}</div>
                           </td>
                           <td className="text-[13px] font-medium text-slate-700">{bName}</td>
                           {canManage && (
@@ -531,9 +491,7 @@ const RuleRegulationPage = () => {
                   </SelectContent>
                 </Select>
                 <Input placeholder="Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-                <Input placeholder="Category (e.g. Safety, Finance, General)" value={form.category ?? ""} onChange={(e) => setForm({ ...form, category: e.target.value })} />
                 <Textarea placeholder="Description" rows={5} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-                <Input placeholder="Created By" value={form.createdBy} onChange={(e) => setForm({ ...form, createdBy: e.target.value })} />
                 <Select value={form.published === false ? "draft" : "published"} onValueChange={(v) => setForm({ ...form, published: v === "published" })}>
                   <SelectTrigger><SelectValue placeholder="Visibility" /></SelectTrigger>
                   <SelectContent>
@@ -567,9 +525,7 @@ const RuleRegulationPage = () => {
                     </SelectContent>
                   </Select>
                   <Input placeholder="Title" value={editRule.title} onChange={(e) => setEditRule({ ...editRule, title: e.target.value })} />
-                  <Input placeholder="Category" value={editRule.category ?? ""} onChange={(e) => setEditRule({ ...editRule, category: e.target.value })} />
                   <Textarea placeholder="Description" rows={5} value={editRule.description} onChange={(e) => setEditRule({ ...editRule, description: e.target.value })} />
-                  <Input placeholder="Created By" value={editRule.createdBy} onChange={(e) => setEditRule({ ...editRule, createdBy: e.target.value })} />
                   <Select value={editRule.published ? "published" : "draft"} onValueChange={(v) => setEditRule({ ...editRule, published: v === "published" })}>
                     <SelectTrigger><SelectValue placeholder="Visibility" /></SelectTrigger>
                     <SelectContent>

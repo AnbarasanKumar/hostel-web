@@ -330,7 +330,6 @@ const AnnouncementPage = () => {
                         </SelectContent>
                       </Select>
                       <Input placeholder="Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-                      <Input placeholder="Created By" value={form.createdBy} onChange={(e) => setForm({ ...form, createdBy: e.target.value })} />
                       <Textarea placeholder="Content" rows={5} value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} />
                     </div>
                     <DialogFooter>
@@ -562,7 +561,6 @@ const AnnouncementPage = () => {
                   </SelectContent>
                 </Select>
                 <Input placeholder="Title" value={editAnnouncement.title} onChange={(e) => setEditAnnouncement({ ...editAnnouncement, title: e.target.value })} />
-                <Input placeholder="Created By" value={editAnnouncement.createdBy} onChange={(e) => setEditAnnouncement({ ...editAnnouncement, createdBy: e.target.value })} />
                 <Textarea placeholder="Content" rows={5} value={editAnnouncement.content} onChange={(e) => setEditAnnouncement({ ...editAnnouncement, content: e.target.value })} />
               </div>
             )}

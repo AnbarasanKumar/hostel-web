@@ -7,7 +7,7 @@ export type PaymentMode = "CASH" | "UPI";
 export type IdProofType = "AADHAR" | "PAN" | "VOTER_ID" | "DRIVING_LICENSE" | "PASSPORT";
 export type ComplaintStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED";
 export type PaymentTxnStatus = "PENDING_VERIFICATION" | "APPROVED" | "REJECTED";
-
+export type CleaningStatus = "PENDING" | "IN_PROGRESS" | "CLEANED";
 
 export interface PaymentTransaction {
   id: number;
@@ -102,8 +102,10 @@ export interface Admin {
 export type PermissionName =
   | "MANAGE_HOSTELS" | "MANAGE_BRANCHES" | "MANAGE_ROOMS" | "MANAGE_FLAT"
   | "MANAGE_WARDENS" | "MANAGE_TENANTS"
-  | "MANAGE_PAYMENTS" | "VIEW_PAYMENTS" | "MANAGE_RENTS"
-  | "MANAGE_ANNOUNCEMENTS" | "MANAGE_FOOD_TIMETABLE" | "MANAGE_RULES_REGULATIONS" | "MANAGE_EB_READINGS" | "MANAGE_COMPLAINTS"
+  | "MANAGE_PAYMENTS" | "VIEW_PAYMENTS" | "MANAGE_RENTS" | "MANAGE_EXPENSES"
+  | "MANAGE_MAINTENANCE" | "VIEW_MAINTENANCE"
+  | "MANAGE_ANNOUNCEMENTS" | "MANAGE_FOOD_TIMETABLE" | "MANAGE_RULES_REGULATIONS"
+  | "MANAGE_EB_READINGS" | "MANAGE_COMPLAINTS" | "MANAGE_VISITORS"
   | "VIEW_DASHBOARD" | "VIEW_REPORTS";
 
 /** One row of the permission matrix — `granted` is contextual to the endpoint that returned it. */
@@ -227,6 +229,7 @@ export interface LoginResponse {
   hostelName?: string | null;
   /** ADMIN-only: true when this hostel's subscription end date has passed. */
   subscriptionExpired?: boolean | null;
+  tenantId?: number | null;
 }
 
 export interface AuthResponse {
@@ -840,4 +843,85 @@ export interface TicketStats {
   resolved: number;
   closed: number;
   pendingBedLimitRequests: number;
+}
+
+
+
+
+
+
+
+
+
+export interface Cleaner {
+  id: number;
+  name: string;
+  phone?: string;
+  email?: string;
+  branchId: number;
+  branchName?: string;
+  active: boolean;
+  assignedRooms: number;
+}
+
+export interface CleanerRequest {
+  name: string;
+  phone?: string;
+  email?: string;
+  branchId: number;
+  active: boolean;
+}
+
+export interface MaintenanceTask {
+  id: number;
+  branchId: number;
+  branchName?: string;
+  roomId: number;
+  roomNumber?: string;
+  cleanerId?: number | null;
+  cleanerName?: string | null;
+  status: CleaningStatus;
+  scheduledDate: string;
+  scheduledTime?: string | null;
+  completedAt?: string | null;
+  notes?: string;
+}
+
+export interface MaintenanceRequest {
+  branchId: number;
+  roomId: number;
+  cleanerId?: number | null;
+  status?: CleaningStatus;
+  scheduledDate: string;
+  scheduledTime?: string | null;
+  notes?: string;
+}
+
+export interface MaintenanceDashboardStats {
+  totalRooms: number;
+  completed: number;
+  pending: number;
+  inProgress: number;
+  cleaners: number;
+}
+
+export interface BranchCleaningSummary {
+  branchId: number;
+  branchName: string;
+  totalRooms: number;
+  cleaned: number;
+  pending: number;
+  inProgress: number;
+  progressPercent: number;
+}
+
+export interface CleanerWorkSummary {
+  cleanerId: number;
+  cleanerName: string;
+  branchId: number;
+  branchName: string;
+  roomsCleanedToday: number;
+  roomsCleanedThisWeek: number;
+  roomsCleanedThisMonth: number;
+  totalAssignedActive: number;
 }

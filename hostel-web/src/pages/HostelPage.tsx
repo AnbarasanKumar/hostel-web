@@ -522,7 +522,7 @@ const HostelPage = () => {
                           <button type="button" className="h-action-btn" title="View" onClick={() => openView(h)}>
                             <Eye size={14} color="#64748b" />
                           </button>
-                          <button type="button" className="h-action-btn" title="Edit" onClick={() => { setEditHostel(h); setEditOpen(true); }}>
+                          <button type="button" className="h-action-btn" title="Edit" onClick={() => { setEditHostel({ ...h, status: h.status as Hostel["status"] }); setEditOpen(true); }}>
                             <Pencil size={14} color="#64748b" />
                           </button>
                           <DropdownMenu>
