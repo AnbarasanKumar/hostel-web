@@ -35,6 +35,7 @@ import MaintenancePage from "@/pages/MaintenancePage";
 
 export const router = createBrowserRouter([
 
+  
   // ── Public ──────────────────────────────────────────────────────────────
   { path: "/",             element: <Login /> },
   { path: "/unauthorized", element: <Unauthorized /> },
