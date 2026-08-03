@@ -1,6 +1,4 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from "react";
-import { AgGridReact } from "ag-grid-react";
-import type { ColDef } from "ag-grid-community";
 import { toast } from "sonner";
 import {
   Plus,
@@ -12,6 +10,16 @@ import {
   X,
   Filter,
   RotateCcw,
+  Eye,
+  Columns,
+  ArrowDown,
+  ArrowUp,
+  LayoutGrid,
+  Scissors,
+  MoreVertical,
+  Wallet,
+  LineChart,
+  Building2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -36,12 +44,12 @@ import {
   Expense,
 } from "@/lib/store";
 import { Room, MONTHS } from "@/lib/types";
-import { ExpenseDialogModal } from "@/components/expense/ExpenseDialogModal";
-import { ExpenseExportModal } from "@/components/expense/ExpenseExportModal";
+import { ExpenseDialogModal } from "../components/expense/ExpenseDialogModal";
+import { ExpenseExportModal } from "../components/expense/ExpenseExportModal";
 import {
   ExpenseReportWidget,
   getCategoryStyleConfig,
-} from "@/components/expense/ExpenseReportWidget";
+} from "../components/expense/ExpenseReportWidget";
 
 const ExpensePage = () => {
   const role = useMemo(() => getUserRole()?.toUpperCase(), []);
@@ -62,6 +70,13 @@ const ExpensePage = () => {
   const [month, setMonth] = useState<number>(new Date().getMonth() + 1);
   const [year, setYear] = useState<number>(new Date().getFullYear());
   const loadingRef = useRef(false);
+
+  const [currentPage, setCurrentPage] = useState(0);
+  const pageSize = 10;
+
+  useEffect(() => {
+    setCurrentPage(0);
+  }, [search, month, year, selectedBranch]);
 
   const yearOptions = useMemo(
     () =>
@@ -101,12 +116,15 @@ const ExpensePage = () => {
     loadData();
   }, [loadData]);
 
+  // ── Branch is chosen inside the modal itself, so it's accepted as a
+  // param here instead of falling back to the page-level filter.
   const handleSaveExpense = useCallback(
     async (
       description: string,
       amount: number,
       category: string,
       expenseDate: string,
+      branchId: number,
     ) => {
       try {
         const activeUserId = userId || (role === "WARDEN" ? 2 : 1);
@@ -115,15 +133,12 @@ const ExpensePage = () => {
           amount,
           category,
           expenseDate,
-          branchId: Number(selectedBranch),
+          branchId,
           createdBy: activeUserId,
         };
 
         if (editingExpense) {
-          await updateExpense(editingExpense.id, {
-            ...payload,
-            branchId: editingExpense.branchId,
-          });
+          await updateExpense(editingExpense.id, payload);
           toast.success("Expense updated.");
         } else {
           await createExpense(payload);
@@ -134,7 +149,7 @@ const ExpensePage = () => {
         toast.error(err?.response?.data?.message || "Operation failed.");
       }
     },
-    [selectedBranch, userId, role, editingExpense, loadData],
+    [userId, role, editingExpense, loadData],
   );
 
   const handleDelete = useCallback(
@@ -179,10 +194,6 @@ const ExpensePage = () => {
     });
   }, [expenses, month, year, selectedBranch, search, role, branchId]);
 
-  const grossOutflow = useMemo(
-    () => filteredRows.reduce((a, b) => a + b.amount, 0),
-    [filteredRows],
-  );
   const branchList = useMemo(
     () =>
       Array.from(
@@ -196,218 +207,216 @@ const ExpensePage = () => {
     [rooms],
   );
 
-  const columnDefs = useMemo<ColDef[]>(
-    () => [
-      {
-        headerName: "Date",
-        field: "expenseDate",
-        width: 120,
-        suppressSizeToFit: true, // 👈 Keeps date column compact and fixed
-        valueFormatter: (p) =>
-          p.value ? new Date(p.value).toLocaleDateString("en-IN") : "-",
-      },
-      {
-        headerName: "Description",
-        field: "description",
-        flex: 1, // 👈 Takes ALL remaining space dynamically
-        minWidth: 200,
-      },
-      {
-        headerName: "Category",
-        field: "category",
-        width: 150,
-        suppressSizeToFit: true,
-        cellRenderer: (p: any) => (
-          <Badge
-            variant="outline"
-            className={getCategoryStyleConfig(p.value).style}
-          >
-            {getCategoryStyleConfig(p.value).label}
-          </Badge>
-        ),
-      },
-      {
-        headerName: "Amount",
-        field: "amount",
-        width: 130,
-        suppressSizeToFit: true,
-        cellStyle: { fontWeight: "700" },
-        valueFormatter: (p) =>
-          `₹${Math.round(Number(p.value)).toLocaleString("en-IN")}`,
-      },
-      {
-        headerName: "Actions",
-        width: 190, // 👈 Comfortably fits both buttons + icons
-        minWidth: 190,
-        suppressSizeToFit: true, // 👈 Prevents AG Grid from squeezing this column
-        sortable: false,
-        filter: false,
-        cellRenderer: (p: any) => (
-          <div className="flex items-center gap-1.5 h-full">
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 px-2 text-indigo-600 border-indigo-200 hover:bg-indigo-50"
-              onClick={() => {
-                setEditingExpense(p.data);
-                setIsModalOpen(true);
-              }}
-            >
-              <Edit className="h-3.5 w-3.5 mr-1" /> Edit
-            </Button>
-            <Button
-              size="sm"
-              variant="destructive"
-              className="h-7 px-2 text-xs"
-              onClick={() => handleDelete(p.data.id)}
-            >
-              <Trash2 className="h-3.5 w-3.5 mr-1" /> Remove
-            </Button>
-          </div>
-        ),
-      },
-    ],
-    [handleDelete],
+  // Quick lookup: branchId -> branch name, for the table's Branch column
+  const branchNameMap = useMemo(
+    () => new Map(branchList.map((b) => [String(b.id), b.name])),
+    [branchList],
   );
+
+  const paginatedRows = useMemo(() => {
+    return filteredRows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  }, [filteredRows, currentPage]);
+
   return (
-    <div className="space-y-5 max-w-[1600px] mx-auto p-3">
-      <div className="flex justify-between items-center flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-bold tracking-tight">Expense Tracker</h1>
-          <div className="flex items-center gap-1.5 bg-red-50 border border-red-100 rounded-lg px-3 py-1 text-red-600 font-extrabold text-sm">
-            <TrendingDown className="h-4 w-4" /> ₹
-            {Math.round(grossOutflow).toLocaleString("en-IN")}
-          </div>
-        </div>
-        <Button
-          onClick={() => {
-            setEditingExpense(null);
-            setIsModalOpen(true);
-          }}
-          size="sm"
-          className="h-9 gap-1.5"
-        >
-          <Plus className="h-4 w-4" /> Log Expense
-        </Button>
-      </div>
-
-      <div className="bg-card border rounded-xl p-3 flex flex-wrap justify-between items-center gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Filter className="h-3.5 w-3.5 text-muted-foreground" />
-          <Select
-            value={String(month)}
-            onValueChange={(v) => setMonth(Number(v))}
-          >
-            <SelectTrigger className="w-32 h-8 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="0">All Months</SelectItem>
-              {MONTHS.map((m, i) => (
-                <SelectItem key={i} value={String(i + 1)}>
-                  {m}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select
-            value={String(year)}
-            onValueChange={(v) => setYear(Number(v))}
-          >
-            <SelectTrigger className="w-24 h-8 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {yearOptions.map((y) => (
-                <SelectItem key={y} value={String(y)}>
-                  {y}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          {role === "ADMIN" && (
-            <Select value={selectedBranch} onValueChange={setSelectedBranch}>
-              <SelectTrigger className="w-36 h-8 text-xs">
-                <SelectValue placeholder="Branch" />
+    <div className="space-y-5 max-w-[1600px] mx-auto p-4 bg-[#f8f9fa] min-h-screen">
+      
+      {/* Top Filter and Action Bar */}
+      <div className="flex flex-wrap justify-between items-center gap-4 mb-6">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="outline" className="h-10 w-10 p-0 border-gray-200 bg-white shadow-sm">
+            <Filter className="h-4 w-4 text-gray-500" />
+          </Button>
+          <div className="bg-white border border-gray-200 rounded-lg shadow-sm flex items-center">
+            <Select value={String(month)} onValueChange={(v) => setMonth(Number(v))}>
+              <SelectTrigger className="w-28 h-10 border-0 shadow-none text-[13px] font-medium focus:ring-0">
+                <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Branches</SelectItem>
-                {branchList.map((b) => (
-                  <SelectItem key={b.id} value={String(b.id)}>
-                    {b.name}
-                  </SelectItem>
+                <SelectItem value="0">All Months</SelectItem>
+                {MONTHS.map((m, i) => (
+                  <SelectItem key={i} value={String(i + 1)}>{m}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          )}
+          </div>
 
-          <div className="relative w-48">
-            <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+          <div className="bg-white border border-gray-200 rounded-lg shadow-sm flex items-center">
+            <Select value={String(year)} onValueChange={(v) => setYear(Number(v))}>
+              <SelectTrigger className="w-28 h-10 border-0 shadow-none text-[13px] font-medium focus:ring-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {yearOptions.map((y) => (
+                  <SelectItem key={y} value={String(y)}>{y}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="relative w-64 shadow-sm">
+            <Search className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
             <input
               type="text"
-              placeholder="Search..."
+              placeholder="Search expense..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="pl-8 pr-7 border rounded h-8 text-xs w-full bg-background"
+              className="pl-9 pr-8 border border-gray-200 rounded-lg h-10 text-[13px] w-full bg-white focus:outline-none focus:border-indigo-500"
             />
             {search && (
-              <button
-                onClick={() => setSearch("")}
-                className="absolute right-2 top-2 text-muted-foreground"
-              >
-                <X className="h-3 w-3" />
+              <button onClick={() => setSearch("")} className="absolute right-3 top-3 text-gray-400 hover:text-gray-600">
+                <X className="h-4 w-4" />
               </button>
             )}
           </div>
-
-          {(search ||
-            month !== new Date().getMonth() + 1 ||
-            year !== new Date().getFullYear()) && (
-            <Button
-              onClick={() => {
-                setMonth(new Date().getMonth() + 1);
-                setYear(new Date().getFullYear());
-                setSearch("");
-              }}
-              variant="ghost"
-              size="sm"
-              className="h-8 text-xs px-2"
-            >
-              <RotateCcw className="h-3 w-3 mr-1" /> Reset
-            </Button>
-          )}
         </div>
 
-        <Button
-          onClick={() => setIsExportOpen(true)}
-          variant="outline"
-          size="sm"
-          className="h-8 text-xs border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100"
-        >
-          <FileSpreadsheet className="h-3.5 w-3.5 mr-1 text-emerald-600" />{" "}
-          Export Excel
-        </Button>
+        <div className="flex items-center gap-3">
+          <Button
+            onClick={() => {
+              setEditingExpense(null);
+              setIsModalOpen(true);
+            }}
+            className="h-10 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg px-5 font-bold shadow-sm"
+          >
+            <Plus className="h-4 w-4 mr-2" /> Log Expense
+          </Button>
+          <Button
+            onClick={() => setIsExportOpen(true)}
+            variant="outline"
+            className="h-10 border-emerald-200 text-emerald-700 bg-white hover:bg-emerald-50 font-bold shadow-sm px-5"
+          >
+            <FileSpreadsheet className="h-4 w-4 mr-2 text-emerald-600" /> Export Excel
+          </Button>
+        </div>
       </div>
 
       <ExpenseReportWidget data={filteredRows} />
-      <div
-        className="ag-theme-alpine border rounded-xl overflow-hidden shadow-sm bg-card"
-        style={{ height: 460 }}
-      >
-        <AgGridReact
-          rowData={filteredRows}
-          columnDefs={columnDefs}
-          autoSizeStrategy={{
-            type: "fitGridWidth", // Stretches the Description column to fill the entire container
-          }}
-          suppressCellFocus={true}
-          rowHeight={48}
-          pagination
-          paginationPageSize={10}
-          animateRows
-        />
+
+      <div className="bg-white border border-gray-100 rounded-2xl p-6 shadow-sm mt-4">
+        <div className="flex justify-end items-center gap-3 mb-4">
+          <Button variant="outline" size="sm" className="h-9 text-xs font-bold border-gray-200 text-gray-700 rounded-lg shadow-sm">
+            <RotateCcw className="h-3.5 w-3.5 mr-2" /> Clear Filters
+          </Button>
+          <Button variant="outline" size="sm" className="h-9 text-xs font-bold border-gray-200 text-gray-700 rounded-lg shadow-sm">
+            <Columns className="h-3.5 w-3.5 mr-2" /> Columns <ArrowDown className="h-3 w-3 ml-1 text-gray-400" />
+          </Button>
+        </div>
+        
+        <div className="overflow-x-auto -mx-6 px-6">
+          <style>{`
+            .cp-table { width: 100%; border-collapse: collapse; min-width: 1000px; }
+            .cp-table th { font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; padding: 14px 20px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fafafa; letter-spacing: 0.5px; }
+            .cp-table td { padding: 14px 20px; border-bottom: 1px solid #f8fafc; vertical-align: middle; }
+            .cp-table tr:hover { background: #fdfcff; }
+          `}</style>
+          <table className="cp-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Branch</th>
+                <th>Description</th>
+                <th>Category</th>
+                <th>Amount</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paginatedRows.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="text-center py-12 text-[#64748b] text-[18px] font-medium bg-white">
+                    No expenses found.
+                  </td>
+                </tr>
+              ) : (
+                paginatedRows.map((row) => {
+                  const date = row.expenseDate ? new Date(row.expenseDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
+                  const config = getCategoryStyleConfig(row.category);
+                  const branchName = branchNameMap.get(String(row.branchId)) || `Branch ${row.branchId}`;
+                  
+                  return (
+                    <tr key={row.id}>
+                      <td>
+                        <span className="text-[13px] font-bold text-gray-900">{date}</span>
+                      </td>
+                      <td>
+                        <div className="flex items-center gap-1.5">
+                          <Building2 className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                          <span className="text-[13px] font-medium text-gray-700">{branchName}</span>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="flex items-center gap-3">
+                          <div className="h-9 w-9 rounded-full bg-purple-50 flex items-center justify-center shrink-0">
+                            <Scissors className="h-4 w-4 text-purple-600" />
+                          </div>
+                          <span className="text-[13px] font-bold text-gray-900">{row.description || '-'}</span>
+                        </div>
+                      </td>
+                      <td>
+                        <Badge variant="outline" className={config.style + " font-bold px-3 py-1 rounded-full text-[11px] border"}>
+                          {config.label}
+                        </Badge>
+                      </td>
+                      <td>
+                        <span className="text-[14px] font-black text-gray-900">₹{Math.round(Number(row.amount)).toLocaleString('en-IN')}</span>
+                      </td>
+                      <td>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-3 text-purple-600 border-purple-200 hover:bg-purple-50 font-bold text-xs bg-white"
+                            onClick={() => {
+                              setEditingExpense(row);
+                              setIsModalOpen(true);
+                            }}
+                          >
+                            <Edit className="h-3.5 w-3.5 mr-1.5" /> Edit
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-3 text-red-600 border-red-200 hover:bg-red-50 font-bold text-xs bg-white"
+                            onClick={() => handleDelete(row.id!)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Remove
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+        
+        {/* Pagination */}
+        <div className="flex items-center justify-between pt-4 mt-2 border-t border-[#f1f5f9] bg-white">
+          <div className="text-[13px] text-[#64748b]">
+            Showing {paginatedRows.length === 0 ? 0 : currentPage * pageSize + 1} to{" "}
+            {Math.min((currentPage + 1) * pageSize, filteredRows.length)} of {filteredRows.length} expenses
+          </div>
+          <div className="flex gap-2">
+            <button
+              className="w-8 h-8 rounded border border-slate-200 flex items-center justify-center text-slate-500 bg-white hover:bg-slate-50 disabled:opacity-50 font-medium text-xs"
+              disabled={currentPage === 0}
+              onClick={() => setCurrentPage((p) => p - 1)}
+            >
+              &lt;
+            </button>
+            <button className="w-8 h-8 rounded bg-[#5200FF] text-white flex items-center justify-center font-medium text-sm">
+              {currentPage + 1}
+            </button>
+            <button
+              className="w-8 h-8 rounded border border-slate-200 flex items-center justify-center text-slate-500 bg-white hover:bg-slate-50 disabled:opacity-50 font-medium text-xs"
+              disabled={(currentPage + 1) * pageSize >= filteredRows.length}
+              onClick={() => setCurrentPage((p) => p + 1)}
+            >
+              &gt;
+            </button>
+          </div>
+        </div>
       </div>
 
       <ExpenseDialogModal
@@ -416,6 +425,7 @@ const ExpensePage = () => {
         editingExpense={editingExpense}
         onSubmit={handleSaveExpense}
         currentBranch={selectedBranch}
+        branchOptions={branchList}
       />
       <ExpenseExportModal
         open={isExportOpen}
