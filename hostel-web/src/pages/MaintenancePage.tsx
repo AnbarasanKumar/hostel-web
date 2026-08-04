@@ -16,6 +16,7 @@ import {
   deleteMaintenanceTask,
   getMaintenanceDashboard,
   getCurrentRoomCleaningStatus,
+  fetchAllPages,
 } from "@/lib/store";
 import {
   Branch,
@@ -150,11 +151,18 @@ export default function MaintenancePage() {
     // Each source is fetched independently — if one endpoint isn't ready
     // yet or errors out, it just falls back to an empty/zeroed state
     // instead of blanking out the rest of the page.
+    //
+    // getMaintenanceCleaners() and getMaintenanceTasks() are now both
+    // paginated (page/size, returns { content, totalElements }). This
+    // page filters/counts/lists the FULL roster and FULL task list
+    // (dropdowns, "View All" toggle, client-side search/filter/pagination
+    // in the main table), so pull every page and flatten via
+    // fetchAllPages for both instead of taking just page 0.
     const [statsRes, cleanersRes, tasksRes, branchesRes, scheduleRes] = await Promise.allSettled([
       getMaintenanceDashboard(),
-      getMaintenanceCleaners(),
-      getMaintenanceTasks(),
-      fetchBranches(0, 100),
+      fetchAllPages<Cleaner>((pg, size) => getMaintenanceCleaners(pg, size)),
+      fetchAllPages<MaintenanceTask>((pg, size) => getMaintenanceTasks(pg, size)),
+      fetchBranches(0, 10),
       getCurrentRoomCleaningStatus(),
     ]);
 

@@ -36,6 +36,7 @@ import MaintenancePage from "@/pages/MaintenancePage";
 import SubscriptionPage from "@/pages/SubscriptionPage";
 
 import HomePage from "./pages/Home";
+import DamagePage from "@/pages/DamagePage";
 
 export const router = createBrowserRouter([
 
@@ -86,6 +87,16 @@ export const router = createBrowserRouter([
           </ProtectedRoute>
         ),
       },
+
+      {
+        path: "/damages",
+        element: (
+          <ProtectedRoute allow={["ADMIN", "WARDEN"]} permission="MANAGE_DAMAGES">
+            <DamagePage />
+          </ProtectedRoute>
+        ),
+      },
+
       // {
       //   path: "/super-admin/subscriptions",
       //   element: (

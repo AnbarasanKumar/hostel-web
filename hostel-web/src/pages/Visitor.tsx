@@ -1,17 +1,17 @@
-
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { toast } from "sonner";
 import { 
-  Plus, CheckCircle2, XCircle, LogIn, LogOut, Clock, 
-  Users, ShieldAlert, Search, X
+  Plus, CheckCircle2, XCircle, LogIn, LogOut, Search, X
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
-import { getUserRole, getBranchId, getMyProfile } from "@/lib/store";
-import { fetchBranchVisitors, fetchTenantVisitors, requestVisitor, updateVisitorStatus, Visitor, VisitorStatus } from "@/lib/store";
+import { 
+  getUserRole, getBranchId, getMyProfile, 
+  fetchVisitorsForCurrentUser, requestVisitor, updateVisitorStatus, 
+  Visitor, VisitorStatus 
+} from "@/lib/store";
 import { VisitorRequestModal } from "../components/visitor/VisitorRequestModal";
-
 
 const STATUS_STYLES: Record<VisitorStatus, { style: string; label: string }> = {
   PENDING: { style: "border-amber-500 text-amber-600 bg-amber-50", label: "Pending Approval" },
@@ -23,7 +23,7 @@ const STATUS_STYLES: Record<VisitorStatus, { style: string; label: string }> = {
 
 const VisitorPage = () => {
   const role = useMemo(() => getUserRole()?.toUpperCase(), []);
-  const branchId = useMemo(() => getBranchId() || 1, []);
+  const branchId = useMemo(() => getBranchId() || 0, []);
   
   const [visitors, setVisitors] = useState<Visitor[]>([]);
   const [currentTenant, setCurrentTenant] = useState<{ id: number; name: string; roomNumber: string } | null>(null);
@@ -46,13 +46,9 @@ const VisitorPage = () => {
         });
       }
 
-      if (isManagement) {
-        const data = await fetchBranchVisitors(branchId);
-        setVisitors(data);
-      } else if (profile?.id) {
-        const data = await fetchTenantVisitors(Number(profile.id));
-        setVisitors(data);
-      }
+      // Single unified role-scoped endpoint call
+      const data = await fetchVisitorsForCurrentUser(isManagement ? branchId : undefined);
+      setVisitors(data);
     } catch {
       toast.error("Failed to load visitor records.");
     }
@@ -71,9 +67,9 @@ const VisitorPage = () => {
     try {
       await requestVisitor({
         branchId,
-        tenantId: currentTenant?.id || 1,
-        tenantName: currentTenant?.name || "Tenant",
-        roomNumber: currentTenant?.roomNumber || "N/A",
+        tenantId: currentTenant?.id,
+        tenantName: currentTenant?.name,
+        roomNumber: currentTenant?.roomNumber,
         visitorName,
         visitorPhone,
         relation,
@@ -81,13 +77,14 @@ const VisitorPage = () => {
         expectedInTime,
       });
       toast.success("Visitor entry request submitted!");
+      setIsModalOpen(false);
       loadData();
     } catch {
       toast.error("Failed to submit request.");
     }
   }, [branchId, currentTenant, loadData]);
 
-  // Warden Action: Approve / Reject / Check-In / Check-Out
+  // Warden / Admin Actions: Approve / Reject / Check-In / Check-Out
   const handleStatusChange = useCallback(async (id: number, status: VisitorStatus) => {
     try {
       await updateVisitorStatus(id, status);
@@ -102,7 +99,7 @@ const VisitorPage = () => {
     const term = search.toLowerCase().trim();
     if (!term) return visitors;
     return visitors.filter((v) =>
-      `${v.visitorName} ${v.visitorPhone} ${v.tenantName} ${v.relation}`.toLowerCase().includes(term)
+      `${v.visitorName} ${v.visitorPhone} ${v.tenantName} ${v.relation} ${v.unitName || ""}`.toLowerCase().includes(term)
     );
   }, [visitors, search]);
 
@@ -139,7 +136,6 @@ const VisitorPage = () => {
         </div>
       </div>
 
-      {/* Table Style from AnnouncementPage */}
       <style>{`
         .vp-panel { background: #fff; border-radius: 16px; border: 1px solid #f1f5f9; box-shadow: 0 1px 3px rgba(0,0,0,0.02); overflow: hidden; margin-top: 16px; }
         .vp-table { width: 100%; border-collapse: collapse; min-width: 1000px; }
@@ -158,6 +154,7 @@ const VisitorPage = () => {
                 <th>PHONE</th>
                 <th>RELATION</th>
                 <th>TENANT / ROOM</th>
+                {role === "ADMIN" || role === "SUPER_ADMIN" ? <th>BRANCH</th> : null}
                 <th>VISIT DATE</th>
                 <th>EXPECTED IN</th>
                 <th>STATUS</th>
@@ -167,7 +164,7 @@ const VisitorPage = () => {
             <tbody>
               {paginatedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-12 text-slate-400">
+                  <td colSpan={role === "ADMIN" || role === "SUPER_ADMIN" ? 9 : 8} className="text-center py-12 text-slate-400">
                     No visitors found.
                   </td>
                 </tr>
@@ -185,6 +182,11 @@ const VisitorPage = () => {
                         <div className="text-[13px] font-semibold text-slate-900">{v.tenantName}</div>
                         <div className="text-[11px] text-slate-500">Room: {v.roomNumber || "N/A"}</div>
                       </td>
+                      {role === "ADMIN" || role === "SUPER_ADMIN" ? (
+                        <td className="text-[13px] font-medium text-slate-700">
+                          {v.unitName || "Default Branch"}
+                        </td>
+                      ) : null}
                       <td className="text-[13px] font-medium text-slate-700">
                         {v.visitDate ? new Date(v.visitDate).toLocaleDateString("en-IN") : "-"}
                       </td>

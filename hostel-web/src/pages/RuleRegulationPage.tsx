@@ -3,6 +3,7 @@ import {
   useMemo,
   useState,
   useCallback,
+  useRef,
 } from "react";
 
 import {
@@ -58,7 +59,7 @@ import {
 /* ================= HELPERS ================= */
 async function fetchAllPages<T>(
   fetchFn: (page: number, size: number) => Promise<any>,
-  pageSize = 100
+  pageSize = 10
 ): Promise<T[]> {
   const first = await fetchFn(0, pageSize);
   const firstContent: T[] = first?.content ?? first ?? [];
@@ -93,7 +94,10 @@ const RuleRegulationPage = () => {
   const [rules, setRules] = useState<RuleRegulation[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(false);
-  const [initialLoad, setInitialLoad] = useState(true);
+  
+  // Track initial load UI state and prevent concurrent duplicate fetches
+  const initialLoadRef = useRef(true);
+  const isFetchingRef = useRef(false);
 
   // Add dialog
   const [addOpen, setAddOpen] = useState(false);
@@ -111,7 +115,6 @@ const RuleRegulationPage = () => {
   const [editRule, setEditRule] = useState<RuleRegulation | null>(null);
 
   const role = getUserRole()?.toUpperCase();
-  const isSuperAdmin = role === "SUPER_ADMIN";
   const canManage = role === "ADMIN" || role === "SUPER_ADMIN";
 
   /* ================= RESET HELPERS ================= */
@@ -137,12 +140,17 @@ const RuleRegulationPage = () => {
   };
 
   /* ================= LOAD DATA ================= */
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (force = false) => {
+    if (isFetchingRef.current && !force) return;
+    isFetchingRef.current = true;
+
     try {
-      if (initialLoad) setLoading(true);
+      if (initialLoadRef.current) {
+        setLoading(true);
+      }
       const [rulesData, branchesData] = await Promise.all([
-        fetchAllPages<RuleRegulation>(fetchRulesRegulations, 100),
-        canManage ? fetchAllPages<Branch>(getBranches, 100) : Promise.resolve([]),
+        fetchAllPages<RuleRegulation>(fetchRulesRegulations, 10),
+        canManage ? fetchAllPages<Branch>(getBranches, 10) : Promise.resolve([]),
       ]);
       setRules(canManage ? rulesData : rulesData.filter((r) => r.published));
       setBranches(branchesData);
@@ -151,14 +159,14 @@ const RuleRegulationPage = () => {
       toast.error("Failed to load data");
     } finally {
       setLoading(false);
-      setInitialLoad(false);
+      initialLoadRef.current = false;
+      isFetchingRef.current = false;
     }
-  }, [canManage, initialLoad]);
+  }, [canManage]);
 
   useEffect(() => {
     loadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadData]);
 
   /* ================= CRUD ================= */
   const handleCreate = async () => {
@@ -177,7 +185,7 @@ const RuleRegulationPage = () => {
       await createRuleRegulation(form);
       toast.success("Rule created");
       closeCreateDialog();
-      await loadData();
+      await loadData(true);
     } catch (e: any) {
       toast.error(e?.response?.data?.message ?? "Create failed");
     } finally {
@@ -210,7 +218,7 @@ const RuleRegulationPage = () => {
       } as RuleRegulationRequest);
       toast.success("Rule updated");
       closeEditDialog();
-      await loadData();
+      await loadData(true);
     } catch (e: any) {
       toast.error(e?.response?.data?.message ?? "Update failed");
     } finally {
@@ -222,7 +230,7 @@ const RuleRegulationPage = () => {
     try {
       await deleteRuleRegulation(id);
       toast.success("Rule deleted");
-      await loadData();
+      await loadData(true);
     } catch (e: any) {
       toast.error(e?.response?.data?.message ?? "Delete failed");
     }
@@ -288,10 +296,6 @@ const RuleRegulationPage = () => {
             <div className="rr-panel-header">
               <div className="rr-panel-title">Rules &amp; Regulations List</div>
               <div className="flex gap-2">
-                {/* <Button variant="outline" size="sm" className="h-10 font-semibold text-slate-700 px-4">
-                  <Download size={16} className="mr-2" /> Export
-                </Button> */}
-
                 {canManage && (
                   <Button size="sm" className="h-10 bg-[#5200FF] hover:bg-[#4200cc] text-white px-4 font-semibold" onClick={() => setAddOpen(true)}>
                     <Plus className="h-4 w-4 mr-2" /> Add New Rule

@@ -100,9 +100,9 @@ const HostelPage = () => {
     setLoading(true);
     try {
       const [hList, tList, bList] = await Promise.all([
-        fetchAllPages<Hostel>((pg, size) => getHostels(pg, size), 50).catch(() => []),
-        fetchAllPages<Tenant>((pg, size) => fetchTenants(pg, size), 100).catch(() => []),
-        fetchAllPages<Branch>((pg, size) => fetchBranches(pg, size), 50).catch(() => []),
+        fetchAllPages<Hostel>((pg, size) => getHostels(pg, size), 10).catch(() => []),
+        fetchAllPages<Tenant>((pg, size) => fetchTenants(pg, size), 10).catch(() => []),
+        fetchAllPages<Branch>((pg, size) => fetchBranches(pg, size), 10).catch(() => []),
       ]);
       setHostels(hList);
       setTenants(tList);

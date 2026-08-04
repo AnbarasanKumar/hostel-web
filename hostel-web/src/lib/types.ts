@@ -9,6 +9,58 @@ export type ComplaintStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED";
 export type PaymentTxnStatus = "PENDING_VERIFICATION" | "APPROVED" | "REJECTED";
 export type CleaningStatus = "PENDING" | "IN_PROGRESS" | "CLEANED";
 
+// ── Damage / Penalty Management ─────────────────────────────────────────
+export type DamageStatus = "PENDING" | "PAID" | "CANCELLED";
+
+export interface DamageTenantShare {
+  id: number;
+  tenantId: number;
+  tenantName: string;
+  tenantPhone?: string;
+  shareAmount: number;
+  paidAmount: number;
+  pendingAmount: number;
+  paymentStatus: PaymentStatus;
+  rentId?: number | null;
+}
+
+export interface Damage {
+  id: number;
+  hostelId: number;
+  hostelName?: string;
+  branchId: number;
+  branchName?: string;
+  // ── Multi-room support: a single damage can now span more than one
+  // room (e.g. Room 101 + Room 102 damaged together) ──────────────────
+  roomIds: number[];
+  roomNumbers?: string[];
+  title: string;
+  description?: string;
+  damageDate: string;
+  totalAmount: number;
+  status: DamageStatus;
+  notes?: string;
+  tenantIds: number[];
+  tenants: DamageTenantShare[];
+  photoUrls: string[];
+  createdByName?: string;
+  createdAt?: string;
+}
+
+export interface DamageRequest {
+  hostelId: number;
+  branchId: number;
+  // ── Multi-room support ──
+  roomIds: number[];
+  title: string;
+  description?: string;
+  damageDate: string;
+  totalAmount: number;
+  tenantIds: number[];
+  notes?: string;
+  photos?: File[];
+}
+
 export interface PaymentTransaction {
   id: number;
   rentId: number;

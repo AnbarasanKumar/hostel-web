@@ -14,7 +14,7 @@ import {
   Building2, Users, Zap, LayoutDashboard, IndianRupee, LogOut,
   Menu, X, GitBranch, BedDouble, BookUser,
   Megaphone, MessageSquareWarning, UtensilsCrossed,
-  ShieldCheck, ChevronRight, ChevronDown, User, Building, CreditCard,
+  ShieldCheck, ShieldAlert, ChevronRight, ChevronDown, User, Building, CreditCard,
   ScrollText, Search, Ticket, Wrench, Receipt
 } from "lucide-react";
 
@@ -99,6 +99,7 @@ const navGroups: NavGroup[] = [
       { to: "/tenants", label: "Tenants", icon: BookUser, color: "text-pink-400", allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
       { to: "/checkout", label: "Tenant Check-Out", icon: LogOut, color: "text-gray-400", allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
       { to: "/eb-readings", label: "EB Readings", icon: Zap, color: "text-yellow-400", allow: ["ADMIN", "WARDEN"], permission: "MANAGE_EB_READINGS" },
+      { to: "/damages", label: "Damage/Penalty", icon: ShieldAlert, color: "text-red-400", allow: ["ADMIN", "WARDEN"], permission: "MANAGE_DAMAGES" },
     ]
   },
 

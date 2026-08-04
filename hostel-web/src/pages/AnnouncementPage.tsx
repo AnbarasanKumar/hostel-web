@@ -132,14 +132,14 @@ const AnnouncementPage = () => {
   /* ================= LOAD ================= */
 
   const reload = useCallback(async () => {
-    try {
-      const data = await fetchAnnouncements();
-      setAnnouncements(data);
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to load announcements");
-    }
-  }, []);
+  try {
+    const data = await fetchAnnouncements();
+    setAnnouncements(data.content || []); 
+  } catch (err) {
+    console.error(err);
+    toast.error("Failed to load announcements");
+  }
+}, []);
 
   const loadBranches = useCallback(async () => {
     try {

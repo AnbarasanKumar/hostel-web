@@ -120,9 +120,9 @@ export default function SuperAdminPage() {
     setStatsLoading(true);
     try {
       const [hList, tList, sSummary] = await Promise.allSettled([
-        fetchAllPages<HostelAdmin>((pg, size) => getAllHostelsWithAdmins(pg, size), 50),
-        fetchAllPages<Tenant>((pg, size) => fetchTenants(pg, size), 100),
-        fetchAllPages<Branch>((pg, size) => fetchBranches(pg, size), 50),
+        fetchAllPages<HostelAdmin>((pg, size) => getAllHostelsWithAdmins(pg, size), 10),
+        fetchAllPages<Tenant>((pg, size) => fetchTenants(pg, size), 10),
+        fetchAllPages<Branch>((pg, size) => fetchBranches(pg, size), 10),
       ]);
       if (hList.status === "fulfilled") setHostels(hList.value);
       if (tList.status === "fulfilled") setTenants(tList.value);

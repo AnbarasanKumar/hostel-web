@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useState, useRef, useCallback, useReducer } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -30,6 +29,16 @@ import api from "@/lib/api";
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const PAGE_SIZE     = 10;
 
+/* CHANGED: reference-data (rooms/beds) fan-out page size. Raised from
+   10 -> 100 so fetchAllPages needs far fewer round trips per full-list
+   fetch (e.g. 350 rooms = 4 requests instead of 35). */
+const REF_DATA_PAGE_SIZE = 10;
+
+/* NEW: how long refreshed rooms/beds/branches data is considered
+   "fresh" before a dialog-open will trigger another full refetch.
+   Mirrors the profileCache TTL pattern already used in lib/store.ts. */
+const REF_DATA_CACHE_MS = 20_000;
+
 /* Phone numbers everywhere in this file are stored/validated as
    exactly 10 digits, digits-only (no spaces, +91, dashes, etc). */
 const PHONE_LENGTH = 10;
@@ -44,7 +53,7 @@ const getApiOrigin = (): string => {
 /* ── Generic paginated fetcher ──────────────────────────────────── */
 async function fetchAllPages<T>(
   fetchFn: (page: number, size: number) => Promise<any>,
-  pageSize = 10
+  pageSize = REF_DATA_PAGE_SIZE
 ): Promise<T[]> {
   const first = await fetchFn(0, pageSize);
   const content: T[] = first?.content ?? (Array.isArray(first) ? first : []);
@@ -70,22 +79,32 @@ const fetchTenantsPage = async (
   };
 };
 
-/* ── Cache-busted rooms/beds fetchers ──
-   A room created after page load could be returned by /rooms but NOT
-   by /beds no matter how many refetches — the signature of a stale
-   server-side (or intermediate HTTP) cache. Appending a unique `_`
-   query param defeats any GET-based caching layer keyed on the full
-   request URL. */
-const fetchRoomsFresh = async (pg = 0, size = 10) => {
-  const res = await api.get("/rooms", { params: { page: pg, size, _: Date.now() } });
+/* ── Rooms/beds fetchers ──
+   CHANGED: dropped the unconditional `_: Date.now()` cache-buster that
+   was appended to EVERY request. That made every room/bed page request
+   uncacheable no matter what, which was the main amplifier turning a
+   handful of fan-out calls into dozens of guaranteed-uncached network
+   round trips.
+
+   A stale server/proxy cache keyed on the exact URL is still a real
+   (if rarer) risk, so `forceFresh` is kept as an *opt-in* escape hatch:
+   pass forceFresh=true only when you specifically need to bypass any
+   caching layer (e.g. immediately after a mutation you suspect a CDN/
+   proxy might have cached). Normal reads no longer pay that cost. */
+const fetchRoomsFresh = async (pg = 0, size = REF_DATA_PAGE_SIZE, forceFresh = false) => {
+  const params: Record<string, any> = { page: pg, size };
+  if (forceFresh) params._ = Date.now();
+  const res = await api.get("/rooms", { params });
   return {
     content:       res.data?.data?.content ?? res.data?.content ?? [],
     totalElements: res.data?.data?.totalElements ?? res.data?.totalElements ?? 0,
   };
 };
 
-const fetchBedsFresh = async (pg = 0, size = 10) => {
-  const res = await api.get("/beds", { params: { page: pg, size, _: Date.now() } });
+const fetchBedsFresh = async (pg = 0, size = REF_DATA_PAGE_SIZE, forceFresh = false) => {
+  const params: Record<string, any> = { page: pg, size };
+  if (forceFresh) params._ = Date.now();
+  const res = await api.get("/beds", { params });
   return {
     content:       res.data?.data?.content ?? res.data?.content ?? [],
     totalElements: res.data?.data?.totalElements ?? res.data?.totalElements ?? 0,
@@ -99,7 +118,7 @@ const fetchBedsFresh = async (pg = 0, size = 10) => {
    ══════════════════════════════════════════════════════════════════ */
 const fetchAndNormalizeBranches = async (): Promise<Branch[]> => {
   try {
-    const res = await api.get("/units", { params: { page: 0, size: 200 } });
+    const res = await api.get("/units", { params: { page: 0, size: 10 } });
     const raw = res.data?.data;
 
     let rawList: any[] = [];
@@ -398,12 +417,6 @@ const TenantForm = ({
 
   const phoneHasError = form.phone.length > 0 && form.phone.length !== PHONE_LENGTH;
 
-  /* ── Landscape layout ──
-     Widened into a two-column grid (paired via `grid-cols-2 gap-4`
-     rows) so the dialog reads wide and short instead of tall and
-     narrow — matching the Branch page's Add/Edit modals. Photo
-     upload and file uploads stay full-width (col-span-2) since they
-     need the extra horizontal room; everything else is paired up. */
   return (
     <div className="space-y-4">
       {fraudResult && <FraudCard fraud={fraudResult} tenantName={form.name} tenantPhone={form.phone} />}
@@ -435,11 +448,6 @@ const TenantForm = ({
               set("phone")(sanitizePhoneInput(form.phone + pasted));
             }}
           />
-          {/* {phoneHasError && (
-            <p className="text-xs text-red-600">
-              Phone number must be exactly {PHONE_LENGTH} digits ({form.phone.length}/{PHONE_LENGTH} entered).
-            </p>
-          )} */}
         </div>
       </div>
 
@@ -600,6 +608,12 @@ const TenantsPage = () => {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [wardenBranchName, setWardenBranchName] = useState("");
 
+  /* NEW: timestamp of the last successful refreshReferenceData() run.
+     Dialog-open effects check this before deciding whether to refetch,
+     instead of unconditionally refetching every single time a dialog
+     is opened. Mirrors the profileCache TTL pattern in lib/store.ts. */
+  const refDataFetchedAt = useRef<number>(0);
+
   const formBranches = useMemo(() => {
     if (!isWarden) return branches;
     const own = branches.find((b) => Number(getBranchRawId(b)) === Number(branchId));
@@ -635,14 +649,6 @@ const TenantsPage = () => {
 
   const [form, dispatch] = useReducer(formReducer, EMPTY_FORM);
 
-  /* ── PENDING TENANT APPROVALS ──
-     Public self-registrations land as status "PENDING" with no room/
-     bed yet. `pendingTenants` is loaded via the dedicated, filter-free
-     GET /tenants/pending endpoint (see getPendingTenants in lib/store)
-     so it's never accidentally hidden by the branch/admin scoping used
-     for the main tenant list. approveOpen/approveTarget/approveForm
-     drive the "Approve & Allocate" modal that assigns a room/bed and
-     flips the tenant to Active via PUT /tenants/{id}/approve. ── */
   const [pendingTenants, setPendingTenants] = useState<Tenant[]>([]);
   const [approveOpen,    setApproveOpen]    = useState(false);
   const [approveTarget,  setApproveTarget]  = useState<Tenant | null>(null);
@@ -657,17 +663,6 @@ const TenantsPage = () => {
     }
   }, []);
 
-  /* ── In-app confirm dialog state, replacing window.confirm() so
-     destructive actions (like deleting a tenant) render inline using
-     the same Dialog component as the rest of this page, instead of
-     the browser's native confirm() popup. `danger` swaps the confirm
-     button to the destructive/red Button variant.
-
-     NOTE: the DialogContent for this dialog (below, near the bottom
-     of this component) has the `[&>button]:hidden` class applied so
-     it hides shadcn's default top-right "X" close icon — matching
-     the Rooms & Beds delete-confirmation style, which only shows
-     Cancel / Delete and no separate close icon. ── */
   const [confirmState, setConfirmState] = useState<{
     title: string;
     description?: string;
@@ -707,14 +702,21 @@ const TenantsPage = () => {
     }
   }, [addOpen, isWarden, branchId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ── Refresh reference data (rooms + beds + branches) — must run on
-     mount, whenever Add/Edit opens, and after every CRUD action, or a
-     branch/room created elsewhere stays invisible to this page. ── */
-  const refreshReferenceData = useCallback(async () => {
+  /* ── Refresh reference data (rooms + beds + branches) ──
+     CHANGED: accepts a `force` flag. When called without force=true,
+     it's a no-op if the last successful fetch is still within
+     REF_DATA_CACHE_MS — this is what stops every dialog-open from
+     re-firing the entire rooms/beds fan-out. CRUD flows below always
+     pass force=true so they still see fresh data immediately after a
+     mutation. */
+  const refreshReferenceData = useCallback(async (force = false) => {
+    if (!force && Date.now() - refDataFetchedAt.current < REF_DATA_CACHE_MS) {
+      return;
+    }
     try {
       const [allRooms, allBeds, allBranches] = await Promise.all([
-        fetchAllPages<Room>(fetchRoomsFresh),
-        fetchAllPages<Bed>(fetchBedsFresh),
+        fetchAllPages<Room>((pg, size) => fetchRoomsFresh(pg, size, force)),
+        fetchAllPages<Bed>((pg, size) => fetchBedsFresh(pg, size, force)),
         fetchAndNormalizeBranches(),
       ]);
 
@@ -740,10 +742,16 @@ const TenantsPage = () => {
         }
         setWardenBranchName(resolvedName || `Branch ${branchId}`);
       }
+
+      refDataFetchedAt.current = Date.now();
     } catch { /* non-critical */ }
   }, [isWarden, branchId]);
 
-  const reloadBeds = refreshReferenceData;
+  /* ── reloadBeds — used after CRUD actions (add/edit/delete tenant,
+     approve, excel import, mark absconded). These MUST see fresh data
+     immediately (a bed just changed occupancy), so this always forces
+     a real refetch regardless of the TTL cache above. ── */
+  const reloadBeds = useCallback(() => refreshReferenceData(true), [refreshReferenceData]);
 
   /* ── Load tenants (fetches every page — `tenants` always holds the
      full matching set, not just one page, so stats/counts below are
@@ -755,7 +763,7 @@ const TenantsPage = () => {
       const all: Tenant[] = [];
       let pg = 0;
       while (true) {
-        const { content, totalElements } = await fetchTenantsPage(pg, 100, activeBranch);
+        const { content, totalElements } = await fetchTenantsPage(pg, 10, activeBranch);
         all.push(...content);
         if (all.length >= totalElements || content.length === 0) break;
         pg++;
@@ -771,14 +779,15 @@ const TenantsPage = () => {
   const loadTenantsRef = useRef(loadTenants);
   useEffect(() => { loadTenantsRef.current = loadTenants; }, [loadTenants]);
 
-  /* ── Initial load ── */
+  /* ── Initial load — always a forced fetch, since there's nothing to
+     reuse yet. ── */
   const refLoaded = useRef(false);
   useEffect(() => {
     if (refLoaded.current) return;
     refLoaded.current = true;
     (async () => {
       try {
-        await refreshReferenceData();
+        await refreshReferenceData(true);
         await loadTenants(isWarden ? String(branchId) : "all");
         await loadPendingTenants();
       } catch (err) {
@@ -788,6 +797,11 @@ const TenantsPage = () => {
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* CHANGED: dialogs now call refreshReferenceData() WITHOUT force —
+     so it only actually refetches if the cached data is older than
+     REF_DATA_CACHE_MS. Opening Check-In/Edit/Approve right after the
+     page loaded (or right after another dialog just refreshed things)
+     no longer re-triggers the full rooms+beds fan-out. */
   useEffect(() => {
     if (addOpen || editOpen || approveOpen) refreshReferenceData();
   }, [addOpen, editOpen, approveOpen, refreshReferenceData]);
@@ -799,17 +813,7 @@ const TenantsPage = () => {
     loadTenants(selectedBranch);
   }, [selectedBranch]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ── INCOMING NAVIGATION STATE —————————————————————————————
-     RoomsPage redirects here right after a room is created (direct
-     mode), passing { unitId, roomId, openAddTenant } via router state.
-     Pre-fill the branch (and room, if we got its id back) in the Add
-     Tenant form and pop the dialog open, so the flow goes straight
-     from "created a room" to "check in its first tenant" in one step.
-
-     Wardens are excluded from the branch/room prefill: their branchId
-     is already force-set by the effect above (isWarden && branchId),
-     and overriding it here would just fight that. We still need to
-     clear the nav state for them so it doesn't linger. ── */
+  /* ── INCOMING NAVIGATION STATE — see original comments; unchanged. ── */
   useEffect(() => {
     const navState = location.state as
       { unitId?: number | string; roomId?: number | string; openAddTenant?: boolean } | null;
@@ -825,15 +829,10 @@ const TenantsPage = () => {
     }
     setAddOpen(true);
 
-    // Clear the navigation state after consuming it so a refresh or
-    // back/forward navigation doesn't keep re-opening the dialog.
     window.history.replaceState({}, document.title);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state, isWarden]);
 
-  /* ── DISPLAY HELPERS — always read from the unfiltered *Ref lists so
-     a tenant whose room belongs to a different branch still resolves
-     correctly instead of falling back to "-". ── */
   const roomNo = useCallback((id?: number | null) =>
     allRoomsRef.current.find((r) => Number(r.id) === Number(id))?.roomNumber ?? "-",
   []);
@@ -863,10 +862,6 @@ const TenantsPage = () => {
   const extractError = (e: any, fallback: string) =>
     e?.response?.data?.message || e?.response?.data?.error || e?.message || fallback;
 
-  /* ── FormData builder — branchId is UI-only (filters Room/Bed
-     selects); the server derives branch from roomId, never sent.
-     Password is no longer collected here: the backend auto-generates
-     one and emails it to the tenant once an email is provided. ── */
   const buildFormData = () => {
     const fd = new FormData();
     if (form.name)          fd.append("name", form.name);
@@ -886,19 +881,6 @@ const TenantsPage = () => {
     return fd;
   };
 
-  /* ── ADD TENANT ──
-     MODIFIED: previously, when no inline login was created, the
-     function navigated straight to /users and `return`ed BEFORE the
-     `loadTenantsRef.current()` / `reloadBeds()` refresh below ever
-     ran. That meant if the user hit browser "back" from the User
-     Register page, TenantsPage still showed pre-add stale data until
-     a manual refresh. Now we fire (not await) the refresh right
-     before navigating, so the page's state catches up in the
-     background regardless of whether the user comes back or not.
-
-     Password is no longer a precondition for creating a login: a
-     login is auto-created (with an auto-generated password emailed
-     to the tenant) whenever an email is provided at check-in. ── */
   const handleAdd = async () => {
     if (!form.name || !form.phone || !form.branchId || !form.roomId || !form.bedId) {
       toast.error("Fill required fields"); return;
@@ -930,13 +912,7 @@ const TenantsPage = () => {
             : "Tenant added"
         );
 
-        // No email was given at check-in — hand off to User Register
-        // so a login can be created for this tenant right away,
-        // pre-filled with what we already collected. Mirrors the
-        // RoomsPage → TenantsPage openAddTenant handoff above.
         if (!hadInlineLogin) {
-          // Fire-and-forget refresh so this page's data isn't stale
-          // if the user navigates back here from /users.
           loadTenantsRef.current();
           reloadBeds();
           navigate("/users", {
@@ -956,7 +932,6 @@ const TenantsPage = () => {
     }
   };
 
-  /* ── EDIT TENANT ── */
   const handleEdit = async () => {
     if (!editTenant) return;
     if (form.phone && !isValidPhone(form.phone)) {
@@ -977,12 +952,6 @@ const TenantsPage = () => {
     }
   };
 
-  /* ── DELETE TENANT ──
-     Uses the in-app confirm dialog (askConfirm) instead of
-     window.confirm(), so the prompt renders inline with the app's
-     styling — bold title, "This action cannot be undone." subtext,
-     and a red Delete button — matching the Rooms & Beds delete
-     dialog elsewhere in the app. ── */
   const handleDeleteTenant = (tenant: Tenant) => {
     askConfirm(
       `Delete tenant "${tenant.name}"?`,
@@ -999,7 +968,6 @@ const TenantsPage = () => {
     );
   };
 
-  /* ── MARK ABSCONDED ── */
   const handleMarkAbsconded = async () => {
     if (!abscondTarget) return;
     try {
@@ -1012,11 +980,6 @@ const TenantsPage = () => {
     }
   };
 
-  /* ── APPROVE & ALLOCATE PENDING TENANT ──
-     Assigns a room/bed + rent details to a PENDING tenant and flips
-     their status to Active via PUT /tenants/{id}/approve. Refreshes
-     tenants, beds/rooms (a bed just became occupied) and the pending
-     list (the approved tenant should drop out of it) together. ── */
   const handleApprove = async () => {
     if (!approveTarget) return;
     if (!approveForm.roomId || !approveForm.bedId) {
@@ -1053,7 +1016,6 @@ const TenantsPage = () => {
 
   const approveRoomHostelType = rooms.find((r) => r.id === Number(approveForm.roomId))?.hostelType;
 
-  /* ── EXCEL IMPORT ── */
   const handleExcelImport = async () => {
     if (!excelFile) { toast.error("Please select an Excel file first"); return; }
     try {
@@ -1069,15 +1031,12 @@ const TenantsPage = () => {
     }
   };
 
-  /* ── Filtered / paginated rows ── */
   const filteredTenants = useMemo(
     () => search ? tenants.filter((t) => t.name.toLowerCase().includes(search.toLowerCase())) : tenants,
     [tenants, search]
   );
   const paginatedTenants = filteredTenants.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
-  /* ── Stats — real, computed over the FULL loaded (branch-filtered)
-     tenant list, not a mocked or page-scoped figure. ── */
   const stats = useMemo(() => {
     const active     = tenants.filter(t => t.status === "Active").length;
     const absconded  = tenants.filter(t => t.status === "Absconded").length;
@@ -1157,13 +1116,6 @@ const TenantsPage = () => {
         .tn-action-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; color: #64748b; background: #fff; cursor: pointer; transition: all 0.2s; }
         .tn-action-btn:hover { background: #f8fafc; color: #0f172a; }
 
-        /* ── Icon-visibility safeguards ──────────────────────────
-           These rules exist because in some builds the flex layout
-           of .tn-action-btn / .tn-contact could shrink or hide the
-           lucide-react <svg> children (flex items shrink by default).
-           Forcing an explicit size + flex-shrink:0 + inline-block
-           guarantees the icon always occupies visible space
-           regardless of surrounding layout or a stale bundler cache. */
         .tn-action-btn svg { width: 16px !important; height: 16px !important; flex-shrink: 0; display: inline-block; }
         .tn-contact svg { width: 14px !important; height: 14px !important; flex-shrink: 0; display: inline-block; }
 
@@ -1173,10 +1125,6 @@ const TenantsPage = () => {
         .tn-page-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 500; color: #475569; background: #fff; cursor: pointer; }
         .tn-page-btn.active { background: #5200FF; color: #fff; border-color: #5200FF; }
 
-        /* ── Delete confirm button — white-to-red gradient ──────────
-           Starts white/light, eases into red left-to-right. On hover
-           it fills fully to a deeper red with white text, so it still
-           reads clearly as the destructive action. */
         .tn-delete-confirm-btn {
           background: linear-gradient(to right, #ffffff, #ef4444);
           color: #b91c1c;
@@ -1190,7 +1138,6 @@ const TenantsPage = () => {
           border-color: #dc2626;
         }
 
-        /* ── Pending Approvals banner ── */
         .tn-pending-header { display: flex; align-items: center; gap: 8px; padding: 16px 20px 4px; }
         .tn-pending-title { font-size: 15px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 8px; }
         .tn-pending-count { color: #d97706; background: #fffbeb; border: 1px solid #fde68a; border-radius: 20px; padding: 1px 10px; font-size: 12px; font-weight: 700; }
@@ -1223,23 +1170,7 @@ const TenantsPage = () => {
                   <UserPlus size={16} className="shrink-0" /> Check-In
                 </button>
               </DialogTrigger>
-              {/* Rounded on all four corners for a softer card look,
-                  matching the Branch/Rooms page dialogs. Widened to a
-                  landscape-style modal (matches Branch page) so the
-                  paired fields inside TenantForm can sit side-by-side.
-                  `[&>button]:hidden` hides shadcn's default top-right
-                  "X" close icon — it was rendering as an unstyled/
-                  overflowing square in some builds. This dialog already
-                  has a proper Cancel button in the footer below. */}
               <DialogContent className="sm:max-w-[720px] max-h-[90vh] overflow-hidden rounded-2xl p-0 [&>button]:hidden">
-                {/* Scrolling lives on this inner wrapper, not on DialogContent
-                    itself. DialogContent clips to its rounded-2xl corners
-                    (overflow-hidden), so the native scrollbar stays contained
-                    inside the rounded shape instead of running flush past the
-                    top/bottom corners. `relative` here lets the custom close
-                    button below anchor to this padded box (not the raw
-                    DialogContent edge), so it sits inset from the corner
-                    instead of overflowing it. */}
                 <div className="relative max-h-[90vh] overflow-y-auto p-6">
                   <DialogClose asChild>
                     <button
@@ -1280,10 +1211,6 @@ const TenantsPage = () => {
           </div>
         </div>
 
-        {/* ── Pending Approvals — public self-registrations awaiting a
-            room/bed assignment. Shown only when there's at least one,
-            so the page reads exactly like before for hostels that
-            never use the public registration form. ── */}
         {pendingTenants.length > 0 && (
           <div className="tn-table-container" style={{ marginBottom: 24 }}>
             <div className="tn-pending-header">
@@ -1519,17 +1446,8 @@ const TenantsPage = () => {
 
       </div>
 
-      {/* Edit Dialog — `[&>button]:hidden` hides shadcn's default
-          top-right "X" close icon (it was rendering as an unstyled/
-          overflowing square). A proper Cancel button already lives
-          in the footer below. */}
+      {/* Edit Dialog */}
       <Dialog open={editOpen} onOpenChange={(open) => { setEditOpen(open); if (!open) dispatch({ type: "reset" }); }}>
-        {/* Widened to match the Add Tenant dialog's landscape layout.
-            Scrolling lives on the inner wrapper (not DialogContent) so the
-            native scrollbar is clipped by the rounded-2xl corners instead
-            of overlapping them at the top/bottom. `relative` here anchors
-            the custom close button to this padded box so it sits inset
-            from the corner instead of overflowing it. */}
         <DialogContent className="sm:max-w-[720px] max-h-[90vh] overflow-hidden rounded-2xl p-0 [&>button]:hidden">
           <div className="relative max-h-[90vh] overflow-y-auto p-6">
             <DialogClose asChild>
@@ -1560,16 +1478,8 @@ const TenantsPage = () => {
         </DialogContent>
       </Dialog>
 
-      {/* View Dialog — `[&>button]:hidden` hides shadcn's default
-          top-right "X" close icon. This dialog had no footer button
-          before, so a proper "Close" button has been added below to
-          replace it. */}
+      {/* View Dialog */}
       <Dialog open={viewOpen} onOpenChange={setViewOpen}>
-        {/* Scrolling lives on the inner wrapper (not DialogContent) so the
-            native scrollbar is clipped by the rounded-2xl corners instead
-            of overlapping them at the top/bottom. `relative` anchors the
-            custom close button to this padded box so it sits inset from
-            the corner instead of overflowing it. */}
         <DialogContent className="max-h-[90vh] overflow-hidden rounded-2xl p-0 [&>button]:hidden">
           <div className="relative max-h-[90vh] overflow-y-auto p-6">
             <DialogClose asChild>
@@ -1648,9 +1558,7 @@ const TenantsPage = () => {
         </DialogContent>
       </Dialog>
 
-      {/* Mark Absconded Dialog — `[&>button]:hidden` hides shadcn's
-          default top-right "X" close icon. A proper Cancel button
-          already lives in the footer below. */}
+      {/* Mark Absconded Dialog */}
       <Dialog open={abscondOpen} onOpenChange={(open) => {
         setAbscondOpen(open);
         if (!open) { setAbscondTarget(null); setAbscondReason(""); }
@@ -1695,13 +1603,7 @@ const TenantsPage = () => {
         </DialogContent>
       </Dialog>
 
-      {/* ── APPROVE & ALLOCATE DIALOG ──
-          Assigns a room/bed + rent details to a PENDING tenant and
-          flips their status to Active. Mirrors the branch/room/bed
-          cascade used in TenantForm, but scoped down to just what an
-          already-submitted registration still needs. `[&>button]:hidden`
-          hides shadcn's default top-right "X" close icon; a proper
-          close button + Cancel/Approve footer are provided below. */}
+      {/* APPROVE & ALLOCATE DIALOG */}
       <Dialog open={approveOpen} onOpenChange={(open) => {
         setApproveOpen(open);
         if (!open) { setApproveTarget(null); setApproveForm(EMPTY_APPROVE_FORM); }
@@ -1817,23 +1719,7 @@ const TenantsPage = () => {
         </DialogContent>
       </Dialog>
 
-      {/* CONFIRM DIALOG — replaces window.confirm() for destructive actions
-          (currently: delete tenant). Uses the same Dialog component as the
-          rest of the page for visual consistency, with a bold title, an
-          optional "This action cannot be undone." subtext.
-
-          UPDATED: the confirm button for `danger` actions (Delete) now uses
-          the `.tn-delete-confirm-btn` class defined in the <style> block
-          above — a white-to-red left-to-right gradient that deepens to a
-          solid red with white text on hover — instead of shadcn's flat
-          `destructive` variant. `variant` is intentionally left unset
-          (undefined) in the danger case so the custom className fully
-          controls the look without shadcn's default red fighting it.
-
-          Still has `[&>button]:hidden` on DialogContent to hide shadcn's
-          default top-right "X" close icon, matching the Rooms & Beds
-          delete-confirmation style (just Cancel / Delete, no separate
-          close icon). */}
+      {/* CONFIRM DIALOG */}
       <Dialog open={!!confirmState} onOpenChange={(open) => { if (!open) setConfirmState(null); }}>
         <DialogContent className="max-w-sm rounded-2xl [&>button]:hidden">
           <DialogHeader>

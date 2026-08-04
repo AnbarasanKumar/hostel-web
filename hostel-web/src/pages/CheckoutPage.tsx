@@ -320,8 +320,8 @@ const CheckoutPage = () => {
   const reload = async () => {
     try {
       const [roomList, allTenantList] = await Promise.all([
-        fetchAllPages<Room>(getRooms, 500),
-        fetchAllPages<Tenant>(getTenants, 500),
+        fetchAllPages<Room>(getRooms, 10),
+        fetchAllPages<Tenant>(getTenants, 10),
       ]);
 
       // Filter active tenants client-side (avoids a separate API call)
