@@ -8,11 +8,7 @@ import {
   ChevronDown, ChevronUp, RefreshCw, CreditCard, Banknote, Calendar,
   MessageSquare, CalendarCheck, Wallet
 } from "lucide-react";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from "recharts";
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Types
-// ─────────────────────────────────────────────────────────────────────────────
 interface BranchStat {
   branchId: number; branchName: string; rooms: number; beds: number;
   activeTenants: number; ebUnits: number; collected: number; pending: number;
@@ -68,9 +64,6 @@ interface RentRecord {
 type DetailMode = "currentCollected" | "currentPending" | "overallCollected" | "overallPending" | null;
 type TenantDetailMode = "thisMonthPaid" | "thisMonthPending" | "overallPaid" | "overallPending";
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Constants
-// ─────────────────────────────────────────────────────────────────────────────
 const MONTH_NAMES = [
   "", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -92,9 +85,6 @@ const adminModeLabels: Record<NonNullable<DetailMode>, string> = {
   overallPending: "Overall Pending",
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  fetchAll — Dynamic paginated fetcher
-// ─────────────────────────────────────────────────────────────────────────────
 const fetchAll = async (url: string, extraParams?: Record<string, any>): Promise<any[]> => {
   const first = await api.get(url, {
     params: { page: 0, size: PAGE_SIZE, ...extraParams },
@@ -125,9 +115,6 @@ const fetchAll = async (url: string, extraParams?: Record<string, any>): Promise
   );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  PaymentBadge
-// ─────────────────────────────────────────────────────────────────────────────
 const PaymentBadge = ({ mode }: { mode: string | null }) => {
   if (!mode) return <span className="text-xs text-muted-foreground">—</span>;
   const upper = mode.toUpperCase();
@@ -152,9 +139,6 @@ const PaymentBadge = ({ mode }: { mode: string | null }) => {
   );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  StatusBadge
-// ─────────────────────────────────────────────────────────────────────────────
 const StatusBadge = ({ status }: { status: string }) => {
   const s = status?.toUpperCase();
   if (s === "PAID")
@@ -176,9 +160,6 @@ const StatusBadge = ({ status }: { status: string }) => {
   );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Stat Card
-// ─────────────────────────────────────────────────────────────────────────────
 interface StatCardProps {
   label: string; value: string | number; sub?: string;
   icon: React.ElementType; color: string; iconBg: string;
@@ -197,9 +178,6 @@ const StatCard = ({ label, value, sub, icon: Icon, color, iconBg }: StatCardProp
   </div>
 );
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Finance Metric Card (clickable)
-// ─────────────────────────────────────────────────────────────────────────────
 interface FinCardProps {
   label: string; value: number; icon: React.ElementType;
   color: string; iconBg: string; accent: string;
@@ -225,9 +203,6 @@ const FinCard = ({ label, value, icon: Icon, color, iconBg, accent, onClick }: F
   </div>
 );
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Finance Cards Section
-// ─────────────────────────────────────────────────────────────────────────────
 interface FinanceCardsProps {
   currentCollected: number; currentPending: number;
   overallCollected: number; overallPending: number;
@@ -263,9 +238,6 @@ const FinanceCardsSection = ({
   </div>
 );
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Section heading helper
-// ─────────────────────────────────────────────────────────────────────────────
 const SectionHeading = ({ children }: { children: React.ReactNode }) => (
   <h2 className="text-[11px] font-semibold mb-4 text-gray-400 uppercase tracking-wider flex items-center gap-2">
     <span className="h-3 w-[3px] rounded-full bg-blue-500/70" />
@@ -273,9 +245,6 @@ const SectionHeading = ({ children }: { children: React.ReactNode }) => (
   </h2>
 );
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  fetchTenantDetailsFromRents
-// ─────────────────────────────────────────────────────────────────────────────
 const fetchTenantDetailsFromRents = async (
   mode: NonNullable<DetailMode>,
   branchId?: number | null
@@ -363,9 +332,6 @@ const fetchTenantDetailsFromRents = async (
   return Array.from(map.values());
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  computeWardenFinancials
-// ─────────────────────────────────────────────────────────────────────────────
 const computeWardenFinancials = async (branchId: number) => {
   const now = new Date();
   const currentMonth = now.getMonth() + 1;
@@ -420,9 +386,6 @@ const computeWardenFinancials = async (branchId: number) => {
   return { currentCollected, currentPending, overallCollected, overallPending };
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  computeTenantFinancials
-// ─────────────────────────────────────────────────────────────────────────────
 const computeTenantFinancials = async (tenantId: number) => {
   const now = new Date();
   const currentMonth = now.getMonth() + 1;
@@ -457,9 +420,6 @@ const computeTenantFinancials = async (tenantId: number) => {
   return { currentMonthPaid, currentMonthPending, overallPaid, overallPending };
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Admin/Warden Detail Modal
-// ─────────────────────────────────────────────────────────────────────────────
 interface AdminDetailModalProps {
   mode: DetailMode;
   branchId?: number | null;
@@ -621,9 +581,6 @@ const AdminDetailModal = ({ mode, branchId, onClose }: AdminDetailModalProps) =>
   );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Tenant Detail Modal
-// ─────────────────────────────────────────────────────────────────────────────
 interface TenantDetailModalProps {
   mode: TenantDetailMode;
   tenantId: number;
@@ -805,25 +762,6 @@ const TenantDetailModal = ({ mode, tenantId, onClose }: TenantDetailModalProps) 
   );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  ADMIN Dashboard
-// ─────────────────────────────────────────────────────────────────────────────
-const getMockMonthlyData = () => {
-  const data = [];
-  const start = new Date();
-  start.setDate(start.getDate() - 30);
-  for (let i = 0; i <= 30; i++) {
-    const d = new Date(start);
-    d.setDate(start.getDate() + i);
-    data.push({
-      date: d.toLocaleDateString('en-US', { month: 'short', day: '2-digit' }),
-      rent: 0,
-      eb: 0,
-    });
-  }
-  return data;
-};
-
 const AdminDashboard = ({ data }: { data: GlobalDashboard; userName?: string }) => {
   const [detailMode, setDetailMode] = useState<DetailMode>(null);
 
@@ -838,15 +776,6 @@ const AdminDashboard = ({ data }: { data: GlobalDashboard; userName?: string }) 
   return (
     <div>
       {detailMode && <AdminDetailModal mode={detailMode} branchId={null} onClose={() => setDetailMode(null)} />}
-
-      {/* <div className="flex items-center justify-between mb-4">
-        <h2 className="text-[14px] font-bold text-gray-900">Overview</h2>
-        <div className="text-[12px] font-medium text-gray-600 bg-white border border-gray-200 px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-sm">
-          <Calendar className="h-3.5 w-3.5 text-gray-400" />
-          May 28, 2025 - Jun 27, 2025
-          <ChevronDown className="h-3.5 w-3.5 text-gray-400 ml-1" />
-        </div>
-      </div> */}
 
       <div className="grid grid-cols-5 gap-4 mb-6">
         {stats.map((s) => <StatCard key={s.label} {...s} />)}
@@ -863,36 +792,6 @@ const AdminDashboard = ({ data }: { data: GlobalDashboard; userName?: string }) 
             onCardClick={setDetailMode}
           />
         </div>
-        {/* <div className="bg-white border border-gray-100 rounded-2xl shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden flex flex-col">
-          <div className="px-5 py-4 flex items-center justify-between">
-            <h2 className="text-[14px] font-bold text-gray-900">Monthly Overview</h2>
-            <div className="text-[12px] font-medium text-gray-600 bg-white border border-gray-200 px-3 py-1.5 rounded-lg flex items-center gap-2 cursor-pointer">
-              This Month <ChevronDown className="h-3.5 w-3.5 text-gray-400 ml-1" />
-            </div>
-          </div>
-          <div className="flex-1 p-5 pt-0 pb-3">
-            <div className="flex items-center justify-center gap-6 mb-4">
-              <div className="flex items-center gap-2 text-[12px] font-medium text-gray-500">
-                <span className="w-6 h-[2px] bg-transparent border-t-2 border-[#6A35FF]"></span> Rent Collected (₹)
-              </div>
-              <div className="flex items-center gap-2 text-[12px] font-medium text-gray-500">
-                <span className="w-6 h-[2px] bg-transparent border-t-2 border-emerald-500"></span> EB Collected (₹)
-              </div>
-            </div>
-            <div className="h-[200px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={getMockMonthlyData()} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
-                  <XAxis dataKey="date" tick={{fontSize: 10, fill: '#9ca3af'}} axisLine={false} tickLine={false} tickMargin={10} minTickGap={30} />
-                  <YAxis tickFormatter={(val) => `₹${val}`} tick={{fontSize: 10, fill: '#9ca3af'}} axisLine={false} tickLine={false} tickMargin={10} domain={[0, 1]} tickCount={6} />
-                  <RechartsTooltip contentStyle={{ borderRadius: '8px', border: '1px solid #f0f0f0', boxShadow: '0 4px 12px rgba(0,0,0,0.05)', fontSize: '12px' }} />
-                  <Line type="monotone" dataKey="rent" stroke="#6A35FF" strokeWidth={2} dot={{ r: 3, fill: '#6A35FF', strokeWidth: 0 }} activeDot={{ r: 5 }} />
-                  <Line type="monotone" dataKey="eb" stroke="#10b981" strokeWidth={2} dot={{ r: 3, fill: '#10b981', strokeWidth: 0 }} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </div> */}
       </div>
 
       <div className="grid grid-cols-3 gap-4 mb-6">
@@ -942,9 +841,6 @@ const AdminDashboard = ({ data }: { data: GlobalDashboard; userName?: string }) 
   );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  WARDEN Dashboard
-// ─────────────────────────────────────────────────────────────────────────────
 interface WardenDashboardProps {
   data: GlobalDashboard; userName?: string; unitName?: string;
   branchId?: number | null;
@@ -985,7 +881,6 @@ const WardenDashboard = ({ data, branchId, financials }: WardenDashboardProps) =
 
       <SectionHeading>Quick Actions & Updates</SectionHeading>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-6">
-        {/* Complaints */}
         <div className="group bg-white border border-gray-100 rounded-2xl p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] hover:shadow-[0_8px_20px_rgba(106,53,255,0.08)] hover:border-[#6A35FF]/20 flex flex-col min-h-[220px] transition-all duration-300">
           <div className="flex justify-between items-start mb-4">
             <h3 className="text-[14px] font-bold text-gray-900 group-hover:text-[#6A35FF] transition-colors">Recent Complaints</h3>
@@ -1003,7 +898,6 @@ const WardenDashboard = ({ data, branchId, financials }: WardenDashboardProps) =
           </Link>
         </div>
 
-        {/* Check-Outs */}
         <div className="group bg-white border border-gray-100 rounded-2xl p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] hover:shadow-[0_8px_20px_rgba(59,130,246,0.08)] hover:border-blue-500/20 flex flex-col min-h-[220px] transition-all duration-300">
           <div className="flex justify-between items-start mb-4">
             <h3 className="text-[14px] font-bold text-gray-900 group-hover:text-blue-500 transition-colors">Upcoming Check-Out</h3>
@@ -1021,7 +915,6 @@ const WardenDashboard = ({ data, branchId, financials }: WardenDashboardProps) =
           </Link>
         </div>
 
-        {/* Payments */}
         <div className="group bg-white border border-gray-100 rounded-2xl p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] hover:shadow-[0_8px_20px_rgba(16,185,129,0.08)] hover:border-emerald-500/20 flex flex-col min-h-[220px] transition-all duration-300">
           <div className="flex justify-between items-start mb-4">
             <h3 className="text-[14px] font-bold text-gray-900 group-hover:text-emerald-500 transition-colors">Recent Payments</h3>
@@ -1043,9 +936,6 @@ const WardenDashboard = ({ data, branchId, financials }: WardenDashboardProps) =
   );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  TENANT Dashboard
-// ─────────────────────────────────────────────────────────────────────────────
 interface TenantFinancials {
   currentMonthPaid: number; currentMonthPending: number;
   overallPaid: number; overallPending: number;
@@ -1104,9 +994,6 @@ const TenantDashboardView = ({ data, financials }: { data: TenantDashboard; fina
   );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Root Dashboard
-// ─────────────────────────────────────────────────────────────────────────────
 const ZERO_FINANCIALS = { currentCollected: 0, currentPending: 0, overallCollected: 0, overallPending: 0 };
 const ZERO_TENANT_FINANCIALS: TenantFinancials = { currentMonthPaid: 0, currentMonthPending: 0, overallPaid: 0, overallPending: 0 };
 

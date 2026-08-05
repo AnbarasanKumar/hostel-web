@@ -16,8 +16,6 @@ import {
   HostelStatus,AddOnBedsRequest,Damage,DamageRequest,DamageStatus,
 } from "./types";
 
-/* ── Damage / Penalty Management ─────────────────────────────────────── */
-
 const buildDamageFormData = (data: Partial<DamageRequest>): FormData => {
   const fd = new FormData();
   if (data.hostelId != null) fd.append("hostelId", String(data.hostelId));
@@ -99,12 +97,8 @@ export const fetchDamagesByTenant = async (
 export const getAllDamagesByTenant = (tenantId: number): Promise<Damage[]> =>
   fetchAllPages<Damage>((pg, size) => fetchDamagesByTenant(tenantId, pg, size));
 
-
-
 export const addOnBeds = async (data: AddOnBedsRequest): Promise<Subscription> =>
   d(await api.post("/subscriptions/my/add-on-beds", data));
-
-/* ── Shared helpers ───────────────────────────────────────────────────── */
 
 export const changePassword = async (
   oldPassword: string,
@@ -113,35 +107,25 @@ export const changePassword = async (
   await api.put("/users/me/change-password", { oldPassword, newPassword });
 };
 
-
-/** Unwrap paginated API response into a consistent shape. */
 const page = (res: any) => ({
   content:       res.data?.data?.content ?? res.data?.content ?? [],
   totalElements: res.data?.data?.totalElements ?? res.data?.totalElements ?? 0,
 });
 
-/** Unwrap `.data.data` from any response. */
 const d = (res: any) => res.data.data;
 
-/** Throw if the current user lacks write access. */
 const guard = () => {
   const role = getUserRole();
   if (!["SUPER_ADMIN", "ADMIN", "WARDEN", "TENANT"].includes(role))
     throw new Error("Access denied");
 };
 
-/** Throw if the current user isn't ADMIN/SUPER_ADMIN — used by ADMIN-only writes
-    such as Rules & Regulations create/edit/delete. Backend re-checks this too. */
 const adminGuard = () => {
   const role = getUserRole();
   if (!["SUPER_ADMIN", "ADMIN"].includes(role))
     throw new Error("Only Admin users can perform this action");
 };
 
-/* ── Responsible contact (who to ask for permissions) ─────────────────
-   Used by AppLayout's "no permissions assigned" screen. Fails silently
-   (returns null) so the UI falls back to the generic role-based text
-   if the lookup errors out for any reason. */
 export const getResponsibleContact = async (): Promise<import("./types").ResponsibleContact | null> => {
   try {
     return d(await api.get("/users/me/responsible-contact"));
@@ -150,7 +134,6 @@ export const getResponsibleContact = async (): Promise<import("./types").Respons
   }
 };
 
-/** Fetch every page of a paginated endpoint and return all items. */
 export async function fetchAllPages<T>(
   fetcher: (page: number, size: number) => Promise<{ content: T[]; totalElements: number }>,
   pageSize = 10
@@ -164,8 +147,6 @@ export async function fetchAllPages<T>(
   );
   return [...first.content, ...rest.flatMap((r) => r.content)];
 }
-
-/* ── Auth ─────────────────────────────────────────────────────────────── */
 
 export const loginUser = async (email: string, password: string): Promise<LoginResponse> => {
   const res = d(await api.post("/auth/login", { email, password }));
@@ -204,8 +185,6 @@ export const loginUser = async (email: string, password: string): Promise<LoginR
   });
   return res;
 };
-
-/* ── My Profile (cached + de-duplicated) ──────────────────────────────── */
 
 let profileCache: { data: User; ts: number; token: string | null } | null = null;
 let profileInFlight: Promise<User> | null = null;
@@ -353,8 +332,6 @@ export const clearHostelStatusFlag = (): void => {
   sessionStorage.removeItem("hostelStatus");
 };
 
-/* ── Tenant identity (cached + token-bound) ───────────────────────────── */
-
 export const getCachedTenantId = (): number | null => {
   const currentToken = sessionStorage.getItem("token");
   const cachedToken   = sessionStorage.getItem("tenantIdToken");
@@ -391,12 +368,8 @@ export const resolveTenantId = async (): Promise<number | null> => {
   return tenantIdInFlight;
 };
 
-/* ── Generic paginated fetcher factory ───────────────────────────────── */
-
 const pageFetch = (path: string) =>
   async (pg = 0, size = 10) => page(await api.get(path, { params: { page: pg, size } }));
-
-/* ── Rooms ────────────────────────────────────────────────────────────── */
 
 export const fetchRooms = pageFetch("/rooms");
 export const getRooms   = fetchRooms;
@@ -411,8 +384,6 @@ export const editRoom   = async (roomId: number, data: Partial<Room>): Promise<R
 
 export const removeRoom = async (roomId: number): Promise<void> =>
   { guard(); await api.delete(`/rooms/${roomId}`); };
-
-/* ── Beds ─────────────────────────────────────────────────────────────── */
 
 export const fetchBeds = pageFetch("/beds");
 export const getBeds   = fetchBeds;
@@ -431,8 +402,6 @@ export const getBedsByRoom = async (
 
 export const deleteBed = async (bedId: number): Promise<void> =>
   { guard(); await api.delete(`/beds/${bedId}`); };
-
-/* ── Tenants ──────────────────────────────────────────────────────────── */
 
 export const fetchTenants = pageFetch("/tenants");
 export const getTenants   = fetchTenants;
@@ -501,8 +470,6 @@ export const approveAndAllocateTenant = async (
   return d(await api.put(`/tenants/${tenantId}/approve`, null, { params }));
 };
 
-/* ── EB Readings ──────────────────────────────────────────────────────── */
-
 export const fetchEBReadings = pageFetch("/eb-readings");
 export const getEBReadings   = fetchEBReadings;
 
@@ -514,8 +481,6 @@ export const updateEBReading = async (id: string, data: Partial<EBReading>): Pro
 
 export const deleteEBReading = async (id: string): Promise<void> =>
   { guard(); await api.delete(`/eb-readings/${id}`); };
-
-/* ── Rents ────────────────────────────────────────────────────────────── */
 
 export const fetchRents = pageFetch("/rents");
 export const getRents   = fetchRents;
@@ -537,8 +502,6 @@ export const recordRentPayment = async (
 export const deleteRent = async (rentId: string): Promise<void> =>
   { guard(); await api.delete(`/rents/${rentId}`); };
 
-/* ── Tenant EB Bill ───────────────────────────────────────────────────── */
-
 export const getTenantWiseEBBill = async ({
   roomId, flatId,
 }: { roomId?: number | null; flatId?: number | null }): Promise<TenantEBBill[]> => {
@@ -549,13 +512,9 @@ export const getTenantWiseEBBill = async ({
   return (await api.get(url)).data?.data ?? [];
 };
 
-/* ── Record Payment ───────────────────────────────────────────────────── */
-
 export const recordPayment = async (
   rentId: string | number, paymentMode: string, amount: number, transactionId?: string
 ) => (await api.put(`/rents/${rentId}/payment`, { paymentMode, amount, transactionId })).data;
-
-/* ── Checkout Summary ─────────────────────────────────────────────────── */
 
 export const getCheckoutSummary = async (tenantId: string | number) => {
   const id = Number(tenantId);
@@ -566,8 +525,6 @@ export const getCheckoutSummary = async (tenantId: string | number) => {
   const pendingRents  = rents.filter((r) => r.paymentStatus !== "PAID");
   return { tenant, pendingRents, totalRentDue: pendingRents.reduce((s, r) => s + (r.rentAmount ?? 0), 0), advancePaid: tenant.advance ?? 0 };
 };
-
-/* ── Hostels (parent of Branches) ──────────────────────────────────────── */
 
 const hostelsInFlight = new Map<string, Promise<{ content: Hostel[]; totalElements: number }>>();
 
@@ -633,8 +590,6 @@ export const updateHostelStatus = async (
 export const getSuperAdminDashboard = async (): Promise<import("./types").SuperAdminDashboard> =>
   (await api.get("/super-admin/dashboard")).data.data;
 
-/* ── Merged Hostel + Admin (single /super-admin/hostels screen) ──────── */
-
 const hostelAdminsInFlight = new Map<string, Promise<import("./types").HostelAdminPageResponse>>();
 
 export const getAllHostelsWithAdmins = async (
@@ -674,8 +629,6 @@ export const updateHostelWithAdmin = async (
 
 export const deleteHostelWithAdmin = async (id: number): Promise<void> =>
   { guard(); await api.delete(`/super-admin/hostels/${id}`); };
-
-/* ── Branches / Units ─────────────────────────────────────────────────── */
 
 export const fetchBranches = async (pg = 0, size = 10): Promise<{ content: Branch[]; totalElements: number }> => {
   const res = await api.get("/units", { params: { page: pg, size } });
@@ -753,19 +706,13 @@ export const updateBranch = async (id: number, data: BranchRequest): Promise<Bra
 export const deleteBranch = async (id: number): Promise<void> =>
   { guard(); await api.delete(`/units/${id}`); };
 
-/* ── WhatsApp ─────────────────────────────────────────────────────────── */
-
 export const sendEBBillWhatsApp = async (roomNumber: string): Promise<void> => {
   guard();
   if (!roomNumber) throw new Error("Room number is required");
   return d(await api.post("/whatsapp/send-eb-bill", { roomNumber }));
 };
 
-/* ── Dashboard ────────────────────────────────────────────────────────── */
-
 export const getDashboard = async () => d(await api.get("/dashboard"));
-
-/* ── Complaints ───────────────────────────────────────────────────────── */
 
 export const getMyComplaints = async (
   pg = 0,
@@ -789,8 +736,6 @@ export const createComplaint = async (data: { subject: string; description: stri
 export const updateComplaintStatus = async (id: number, status: ComplaintStatus): Promise<Complaint> =>
   (await api.put(`/complaints/${id}/status`, null, { params: { status } })).data;
 
-/* ── Flats ────────────────────────────────────────────────────────────── */
-
 export const fetchFlats = pageFetch("/flats");
 export const getFlats   = fetchFlats;
 
@@ -813,8 +758,6 @@ export const deleteEBReadingsByFlat = async (flatId: number): Promise<void> =>
 export const deleteEBReadingsByRoom = async (roomId: number): Promise<void> =>
   { guard(); await api.delete("/eb-readings/by-room", { params: { roomId } }); };
 
-/* ── Food Timetable ───────────────────────────────────────────────────── */
-
 export const fetchFoodSchedules = async (
   pg = 0,
   size = 10
@@ -826,8 +769,6 @@ export const getFoodScheduleById   = async (id: number): Promise<FoodTimetable> 
 export const createFoodSchedule    = async (data: FoodTimetableRequest): Promise<FoodTimetable> => { guard(); return d(await api.post("/food-timetable", data)); };
 export const updateFoodSchedule    = async (id: number, data: FoodTimetableRequest): Promise<FoodTimetable> => { guard(); return d(await api.put(`/food-timetable/${id}`, data)); };
 export const deleteFoodSchedule    = async (id: number): Promise<void> => { guard(); await api.delete(`/food-timetable/${id}`); };
-
-/* ── Announcements ────────────────────────────────────────────────────── */
 
 export const fetchAnnouncements = async (
   pg = 0,
@@ -843,7 +784,6 @@ export const updateAnnouncement    = async (id: number, data: AnnouncementReques
 export const deleteAnnouncement    = async (id: number): Promise<void> => { guard(); await api.delete(`/announcements/${id}`); };
 export const shareAnnouncementWhatsApp = async (id: number) => d(await api.post(`/announcements/${id}/share-whatsapp`));
 
-/* ── Rules & Regulations ─────────────────────────────────────────────── */
 export const fetchRulesRegulations = async (
   pg = 0,
   size = 10
@@ -854,10 +794,6 @@ export const getRuleRegulationById  = async (id: number): Promise<RuleRegulation
 export const createRuleRegulation   = async (data: RuleRegulationRequest): Promise<RuleRegulation> => { adminGuard(); return d(await api.post("/rules-regulations", data)); };
 export const updateRuleRegulation   = async (id: number, data: RuleRegulationRequest): Promise<RuleRegulation> => { adminGuard(); return d(await api.put(`/rules-regulations/${id}`, data)); };
 export const deleteRuleRegulation   = async (id: number): Promise<void> => { adminGuard(); await api.delete(`/rules-regulations/${id}`); };
-
-/* =====================================================
-   SUPER ADMIN API
-===================================================== */
 
 export const getSuperAdminBranchId = (): number | null => {
   const v = sessionStorage.getItem("branchId");
@@ -927,10 +863,6 @@ export const markAbsconded = async (
   return d(res);
 };
 
-/* =====================================================
-   HIERARCHICAL RBAC — PERMISSIONS API
-===================================================== */
-
 export const getPermissionCatalog = async (): Promise<PermissionCatalogItem[]> =>
   d(await api.get("/permissions/catalog"));
 
@@ -958,8 +890,6 @@ export const assignUserPermissions = async (
   permissions: string[]
 ): Promise<UserPermissionsResponse> =>
   d(await api.put(`/permissions/user/${userId}`, { permissions }));
-
-/* ── Users ────────────────────────────────────────────────────────────── */
 
 export const registerUser = async (data: RegisterUserRequest) =>
   (await api.post("/register", data)).data;
@@ -992,8 +922,6 @@ export const deleteUser   = async (id: number): Promise<void>  => { guard(); awa
 
 export const updateUser = async (id: number, data: UpdateUserRequest): Promise<User> =>
   { guard(); return d(await api.put(`/users/${id}`, data)); };
-
-/* ── Payments ─────────────────────────────────────────────────────────── */
 
 const tenantRentsInFlight = new Map<number, Promise<Rent[]>>();
 
@@ -1106,8 +1034,6 @@ export const getPendingPayments = async (): Promise<PaymentTransaction[]> =>
 export const getAllPayments = async (): Promise<PaymentTransaction[]> =>
   (await fetchAllPayments(0, 10)).content;
 
-/* ── Notifications ─────────────────────────────────────────────────────── */
-
 export const fetchMyNotifications = async (): Promise<AppNotification[]> =>
   (await api.get("/notifications")).data?.data ?? [];
 
@@ -1130,8 +1056,6 @@ export const deleteNotification = async (id: number): Promise<void> => {
 export const createNotification = async (
   data: NotificationRequest
 ): Promise<AppNotification[]> => { guard(); return d(await api.post("/notifications", data)); };
-
-/* ── Raise Ticket module ─────────────────────────────────────────────── */
 
 export const createTicket = async (data: TicketRequest): Promise<Ticket> => {
   if (getUserRole() !== "ADMIN") throw new Error("Only Admins can raise tickets");
@@ -1171,8 +1095,6 @@ export const decideBedLimitRequest = async (
   guard();
   return d(await api.put(`/tickets/${id}/bed-limit-decision`, data));
 };
-
-/* ── Expenses ─────────────────────────────────────────────────────────── */
 
 export type Expense = {
   id: number;
@@ -1241,7 +1163,6 @@ export interface Visitor {
 
 export type VisitorStatus = "PENDING" | "APPROVED" | "REJECTED" | "CHECKED_IN" | "CHECKED_OUT";
 
-// Map Java backend VisitorResponse -> Frontend Visitor UI object
 const mapVisitorResponse = (res: any): Visitor => {
   return {
     id: res.visitorId ?? res.id,
@@ -1263,8 +1184,6 @@ const mapVisitorResponse = (res: any): Visitor => {
   };
 };
 
-
-// 2. Fetch Visitors Scoped for Logged-In User Role
 export const fetchVisitorsForCurrentUser = async (branchId?: number): Promise<Visitor[]> => {
   const params: Record<string, any> = {};
   if (branchId && branchId > 0) {
@@ -1275,7 +1194,6 @@ export const fetchVisitorsForCurrentUser = async (branchId?: number): Promise<Vi
   return rawList.map(mapVisitorResponse);
 };
 
-// Aliases for backwards compatibility
 export const fetchBranchVisitors = async (branchId?: number): Promise<Visitor[]> => {
   return fetchVisitorsForCurrentUser(branchId);
 };
@@ -1284,7 +1202,6 @@ export const fetchTenantVisitors = async (_tenantId?: number): Promise<Visitor[]
   return fetchVisitorsForCurrentUser();
 };
 
-// 3. Update Status (Approve / Reject / Check-In / Check-Out)
 export const updateVisitorStatus = async (id: number, status: VisitorStatus): Promise<Visitor> => {
   const response = await api.put(`/visitor/status/${id}`, null, {
     params: { status },
@@ -1292,7 +1209,6 @@ export const updateVisitorStatus = async (id: number, status: VisitorStatus): Pr
   return mapVisitorResponse(response.data);
 };
 
-// Helper to get tenantId stored during login
 export const getTenantId = (): number | null => {
   const tid = sessionStorage.getItem("tenantId");
   return tid ? Number(tid) : null;
@@ -1310,14 +1226,12 @@ export const requestVisitor = async (data: {
   expectedInTime: string;
 }): Promise<Visitor> => {
 
-  // Read tenantId from argument, or fallback to sessionStorage
   const resolvedTenantId = data.tenantId || getTenantId();
 
   if (!resolvedTenantId) {
     throw new Error("Tenant ID not found in session. Please log in again.");
   }
 
-  // Convert phone string to clean numeric long for Java primitive
   const numericPhone = parseInt(data.visitorPhone.replace(/\D/g, ""), 10) || 0;
 
   const payload: VisitorRequestData = {
@@ -1333,13 +1247,8 @@ export const requestVisitor = async (data: {
 
   const response = await api.post("/visitor/save", payload);
   return mapVisitorResponse(response.data);
-};  
+};
 
-// ── Cleaners CRUD ──
-// CHANGED: /maintenance/cleaners is now paginated server-side. This
-// returns { content, totalElements } and takes (pg, size) like the other
-// paginated fetchers in this file. Callers that need the FULL roster
-// (e.g. MaintenancePage's dropdowns/"View All") must use fetchAllPages().
 export const fetchMaintenanceCleaners = async (
   pg = 0,
   size = 10
@@ -1364,12 +1273,6 @@ export const updateMaintenanceCleaner = async (
 export const deleteMaintenanceCleaner = async (id: number): Promise<void> =>
   { guard(); await api.delete(`/maintenance/cleaners/${id}`); };
 
-// ── Tasks CRUD ──
-// CHANGED: /maintenance/tasks is now paginated server-side, same pattern
-// as cleaners. Returns { content, totalElements } and takes (pg, size).
-// Callers that need the FULL task list (e.g. MaintenancePage's main table,
-// which does its own client-side search/filter/pagination across every
-// task) must use fetchAllPages() to flatten every backend page.
 export const fetchMaintenanceTasks = async (
   pg = 0,
   size = 10
@@ -1402,7 +1305,6 @@ export const updateMaintenanceTaskStatus = async (
 export const deleteMaintenanceTask = async (id: number): Promise<void> =>
   { guard(); await api.delete(`/maintenance/tasks/${id}`); };
 
-// ── Records / room status ──
 export const getMaintenanceRecords = async (
   period: "daily" | "weekly" | "monthly" = "daily"
 ): Promise<MaintenanceTask[]> =>
@@ -1417,7 +1319,6 @@ export const getMaintenanceRecordsByRange = async (
 export const getCurrentRoomCleaningStatus = async (): Promise<MaintenanceTask[]> =>
   d(await api.get("/maintenance/rooms/status"));
 
-// ── Dashboard + reports ──
 export const getMaintenanceDashboard = async (): Promise<MaintenanceDashboardStats> =>
   d(await api.get("/maintenance/dashboard"));
 
@@ -1432,7 +1333,6 @@ export const getCleanerPerformanceReport = async (
 ): Promise<CleanerWorkSummary[]> =>
   d(await api.get("/maintenance/reports/cleaner-performance", { params: { period } }));
 
-// ── Exports ──
 const downloadFile = async (url: string, filename: string) => {
   const res = await api.get(url, { responseType: "blob" });
   const blobUrl = window.URL.createObjectURL(new Blob([res.data]));

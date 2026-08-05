@@ -284,7 +284,6 @@ export default function DamagePage() {
         </button>
       </div>
 
-      {/* ================= TABLE CARD ================= */}
       <div className="rounded-3xl border border-slate-200 bg-white overflow-hidden shadow-sm">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-500 text-xs uppercase tracking-wide">
@@ -346,10 +345,8 @@ export default function DamagePage() {
                       </div>
                     </td>
 
-                    {/* ================= ACTIONS COLUMN (FIXED) ================= */}
                     <td className="px-4 py-3">
                       <div className="flex justify-end items-center gap-2">
-                        {/* Edit Button */}
                         <button
                           type="button"
                           title={editDisabled ? "Cannot edit a paid or billed record" : "Edit"}
@@ -367,7 +364,6 @@ export default function DamagePage() {
                           <Pencil className="h-4 w-4 stroke-[1.75] text-slate-600 group-hover:text-blue-600 shrink-0" />
                         </button>
 
-                        {/* Delete Button */}
                         <AlertDialog>
                           <AlertDialogTrigger asChild>
                             <button
@@ -439,7 +435,6 @@ export default function DamagePage() {
         )}
       </div>
 
-      {/* ================= LANDSCAPE DIALOG ================= */}
       <Dialog open={dialogOpen} onOpenChange={(open) => { if (!open) closeDialog(); else setDialogOpen(true); }}>
         <DialogContent
           className="
@@ -473,7 +468,6 @@ export default function DamagePage() {
             <div className="overflow-y-auto px-6 pb-2">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
 
-                {/* ── LEFT COLUMN ── */}
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1.5">
@@ -599,7 +593,6 @@ export default function DamagePage() {
                   </div>
                 </div>
 
-                {/* ── RIGHT COLUMN ── */}
                 <div className="space-y-4">
                   <div className="space-y-1.5">
                     <Label>Responsible Tenants</Label>

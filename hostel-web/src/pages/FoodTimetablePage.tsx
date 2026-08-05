@@ -12,7 +12,6 @@ import {
   updateFoodSchedule,
   deleteFoodSchedule,
   getUserRole,
-  getBranchId,
   getBranches,
   fetchAllPages,
 } from "@/lib/store";
@@ -85,7 +84,6 @@ const FoodTimetablePage = () => {
 
   const role      = getUserRole()?.toUpperCase();
   const hasAccess = role === "ADMIN" || role === "SUPER_ADMIN";
-  const branchId  = getBranchId(); 
 
   /* ── BRANCH STATE ── */
   const [branches, setBranches] = useState<Branch[]>([]);

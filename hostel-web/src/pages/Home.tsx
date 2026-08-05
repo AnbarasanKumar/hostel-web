@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { getHostels, fetchAllPages, addTenant, publicRegisterTenant } from "@/lib/store";
+import { getHostels, fetchAllPages, publicRegisterTenant } from "@/lib/store";
 import { FraudCheckResponse } from "@/lib/types";
 import PublicRegisterForm from "@/components/PublicRegistrationForm";
 

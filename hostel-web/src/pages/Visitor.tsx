@@ -46,7 +46,6 @@ const VisitorPage = () => {
         });
       }
 
-      // Single unified role-scoped endpoint call
       const data = await fetchVisitorsForCurrentUser(isManagement ? branchId : undefined);
       setVisitors(data);
     } catch {
@@ -56,7 +55,6 @@ const VisitorPage = () => {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  // Tenant Visitor Submit
   const handleCreateRequest = useCallback(async (
     visitorName: string,
     visitorPhone: string,
@@ -84,7 +82,6 @@ const VisitorPage = () => {
     }
   }, [branchId, currentTenant, loadData]);
 
-  // Warden / Admin Actions: Approve / Reject / Check-In / Check-Out
   const handleStatusChange = useCallback(async (id: number, status: VisitorStatus) => {
     try {
       await updateVisitorStatus(id, status);
@@ -117,7 +114,6 @@ const VisitorPage = () => {
         </div>
       )}
 
-      {/* Toolbar */}
       <div className="bg-card border rounded-xl p-3 flex justify-between items-center gap-3">
         <div className="relative w-full sm:w-64">
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -144,7 +140,6 @@ const VisitorPage = () => {
         .vp-table tr:hover { background: #fdfcff; }
       `}</style>
 
-      {/* Visitor Table */}
       <div className="vp-panel">
         <div className="overflow-x-auto">
           <table className="vp-table">
@@ -237,7 +232,6 @@ const VisitorPage = () => {
           </table>
         </div>
 
-        {/* Pagination Footer */}
         <div className="flex items-center justify-between px-6 py-5 border-t border-[#f1f5f9] bg-white rounded-b-2xl">
           <div className="text-[14px] text-[#64748b] font-medium">
             Showing {paginatedRows.length === 0 ? 0 : currentPage * pageSize + 1} to {Math.min((currentPage + 1) * pageSize, filteredVisitors.length)} of {filteredVisitors.length} visitors

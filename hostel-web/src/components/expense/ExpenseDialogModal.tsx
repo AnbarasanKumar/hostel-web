@@ -77,8 +77,6 @@ export const ExpenseDialogModal = memo(({
       setSelectedMenuCat("");
       setCustomCategory("");
       setExpenseDate(new Date().toISOString().slice(0, 10));
-      // Pre-select the page's active branch filter if one is set;
-      // otherwise leave blank so the user must explicitly choose one.
       setSelectedBranchId(currentBranch !== "all" ? currentBranch : "");
     }
   }, [editingExpense, open, currentBranch]);
@@ -104,9 +102,6 @@ export const ExpenseDialogModal = memo(({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* rounded-2xl + overflow-hidden ensures every corner (including any
-          header/footer background) is clipped to the rounded shape instead
-          of the default sharp/square corners */}
       <DialogContent className="sm:max-w-[540px] rounded-2xl overflow-hidden p-6">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
@@ -119,7 +114,6 @@ export const ExpenseDialogModal = memo(({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4 pt-2">
-          {/* Branch now comes first */}
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
               <Building2 className="h-3 w-3" /> Branch
