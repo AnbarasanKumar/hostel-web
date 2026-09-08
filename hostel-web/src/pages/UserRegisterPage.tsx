@@ -65,6 +65,24 @@ const PHONE_LENGTH = 10;
 const sanitizePhoneInput = (raw: string) => raw.replace(/\D/g, "").slice(0, PHONE_LENGTH);
 const isValidPhone = (phone: string) => /^\d{10}$/.test(phone);
 
+/* ── Compact page-number sequence, e.g. [1,2,3,'…',9,10] ── */
+const getPageNumbers = (current: number, total: number): (number | "ellipsis")[] => {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+
+  const pages: (number | "ellipsis")[] = [1];
+
+  if (current > 3) pages.push("ellipsis");
+
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  for (let p = start; p <= end; p++) pages.push(p);
+
+  if (current < total - 2) pages.push("ellipsis");
+
+  pages.push(total);
+  return pages;
+};
+
 const COLORS = [
   { color: '#8b5cf6', bg: '#f3e8ff' },
   { color: '#3b82f6', bg: '#eff6ff' },
@@ -429,51 +447,88 @@ const UserRegisterPage = () => {
     onSelectAll: () => void,
     onClearAll: () => void,
   ) => (
-    <div className="border rounded-xl p-3 space-y-3 max-h-56 overflow-y-auto">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold text-slate-700">Permissions</span>
-        <div className="flex gap-3">
-          <button type="button" className="text-[11px] font-medium text-blue-600 hover:underline" onClick={onSelectAll} disabled={isLoading}>
+    <div className="bg-slate-50/50 rounded-2xl border border-slate-100 p-4 space-y-4">
+      <div className="flex items-center justify-between pb-3 border-b border-slate-100/80">
+        <div>
+          <h4 className="text-sm font-bold text-slate-800 tracking-tight">Access Permissions</h4>
+          <p className="text-[11px] text-slate-500 mt-0.5 font-medium">Configure module access capabilities</p>
+        </div>
+        <div className="flex gap-2">
+          <button type="button" className="px-3 py-1.5 text-[11px] font-semibold text-[#5200FF] bg-[#5200FF]/10 hover:bg-[#5200FF]/20 rounded-lg transition-colors" onClick={onSelectAll} disabled={isLoading}>
             Select All
           </button>
-          <button type="button" className="text-[11px] font-medium text-slate-500 hover:underline" onClick={onClearAll} disabled={isLoading}>
-            Clear All
+          <button type="button" className="px-3 py-1.5 text-[11px] font-semibold text-slate-600 bg-slate-200/60 hover:bg-slate-300/60 rounded-lg transition-colors" onClick={onClearAll} disabled={isLoading}>
+            Clear
           </button>
         </div>
       </div>
 
       {isLoading ? (
-        <div className="flex items-center gap-2 text-xs text-slate-400 py-2">
-          <Loader2 className="h-3 w-3 animate-spin shrink-0" /> Loading permissions…
+        <div className="flex flex-col items-center justify-center gap-3 py-8 text-slate-400">
+          <Loader2 className="h-6 w-6 animate-spin text-[#5200FF]/40" />
+          <span className="text-xs font-medium">Loading modules...</span>
         </div>
       ) : grouped.length === 0 ? (
-        <div className="text-xs text-slate-400 py-2">No permissions available.</div>
+        <div className="flex flex-col items-center justify-center py-8 text-slate-400">
+          <Settings className="h-8 w-8 mb-2 opacity-20" />
+          <span className="text-xs font-medium">No permissions available.</span>
+        </div>
       ) : (
-        grouped.map(([moduleName, items]) => {
-          const meta = MODULE_META[moduleName] || DEFAULT_MODULE_META;
-          const Icon = meta.icon;
-          return (
-            <div key={moduleName} className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: meta.color }} />
-                <span className="text-[11px] font-semibold text-slate-600 uppercase tracking-wide">{moduleName}</span>
+        <div className="space-y-4">
+          {grouped.map(([moduleName, items]) => {
+            const meta = MODULE_META[moduleName] || DEFAULT_MODULE_META;
+            const Icon = meta.icon;
+            
+            return (
+              <div key={moduleName} className="bg-white border border-slate-100 rounded-xl overflow-hidden shadow-sm shadow-slate-100/50 transition-all hover:shadow-md hover:border-slate-200/60">
+                <div className="flex items-center gap-3 px-4 py-3 bg-slate-50/40 border-b border-slate-50">
+                  <div className="flex items-center justify-center h-8 w-8 rounded-lg" style={{ backgroundColor: meta.bg, color: meta.color }}>
+                    <Icon className="h-4 w-4 shrink-0" />
+                  </div>
+                  <span className="text-[13px] font-bold text-slate-800">{moduleName}</span>
+                </div>
+                
+                <div className="p-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                  {items.map(item => {
+                    const isSelected = selected.has(item.name);
+                    return (
+                      <label 
+                        key={item.name} 
+                        className={`group flex items-center justify-between p-2.5 rounded-lg border transition-all cursor-pointer select-none ${
+                          isSelected 
+                            ? 'bg-[#5200FF]/5 border-[#5200FF]/30 ring-1 ring-[#5200FF]/10' 
+                            : 'bg-transparent border-transparent hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className={`text-[12px] font-medium transition-colors ${isSelected ? 'text-[#5200FF]' : 'text-slate-600 group-hover:text-slate-900'}`}>
+                          {item.label}
+                        </span>
+                        
+                        <div className={`relative flex items-center justify-center w-[18px] h-[18px] rounded transition-all ${
+                          isSelected 
+                            ? 'bg-[#5200FF]' 
+                            : 'bg-white border border-slate-300 group-hover:border-slate-400'
+                        }`}>
+                          {isSelected && (
+                            <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3.5}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                            </svg>
+                          )}
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => onToggle(item.name)}
+                            className="absolute inset-0 opacity-0 cursor-pointer"
+                          />
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pl-5">
-                {items.map(item => (
-                  <label key={item.name} className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selected.has(item.name)}
-                      onChange={() => onToggle(item.name)}
-                      className="h-3.5 w-3.5 rounded border-gray-300 shrink-0"
-                    />
-                    {item.label}
-                  </label>
-                ))}
-              </div>
-            </div>
-          );
-        })
+            );
+          })}
+        </div>
       )}
     </div>
   );
@@ -483,6 +538,12 @@ const UserRegisterPage = () => {
   const filteredUsers = users.filter(u =>
     u.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
     u.email?.toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const pageNumbers = useMemo(
+    () => getPageNumbers(page + 1, totalPages),
+    [page, totalPages],
   );
 
   const roleBadgeColor = (role?: string) => {
@@ -497,6 +558,9 @@ const UserRegisterPage = () => {
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
         .usr-wrap { font-family: 'Inter', sans-serif; padding: 24px 32px; max-width: 1500px; margin: 0 auto; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 20px; }
 
         /* Main Content Header */
         .usr-main-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px; }
@@ -550,10 +614,11 @@ const UserRegisterPage = () => {
         .usr-pagination { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; border-top: 1px solid #f1f5f9; background: #fff; }
         .usr-page-info { font-size: 13px; color: #64748b; }
         .usr-page-controls { display: flex; align-items: center; gap: 8px; }
-        .usr-page-btn { width: 32px; height: 32px; border-radius: 10px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 500; color: #475569; background: #fff; cursor: pointer; }
+        .usr-page-btn { min-width: 32px; height: 32px; border-radius: 10px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 500; color: #475569; background: #fff; cursor: pointer; }
         .usr-page-btn:hover:not(:disabled) { background: #f8fafc; }
         .usr-page-btn.active { background: #5200FF; color: #fff; border-color: #5200FF; }
         .usr-page-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .usr-page-ellipsis { min-width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; color: #94a3b8; }
 
         .usr-footer-info { display: flex; align-items: center; gap: 8px; padding: 16px 20px; background: #f8fafc; border-radius: 12px; font-size: 13px; color: #5200FF; margin-top: 24px; font-weight: 500; }
       `}</style>
@@ -589,7 +654,7 @@ const UserRegisterPage = () => {
                   scrollbar. Widened to sm:max-w-2xl and the fields switched
                   to a 2-column grid (landscape layout) so the form is much
                   shorter and needs far less scrolling in the first place. */}
-              <DialogContent className="sm:max-w-2xl rounded-2xl overflow-hidden p-0 max-h-[85vh] flex flex-col">
+              <DialogContent className="sm:max-w-xl md:max-w-3xl rounded-2xl overflow-hidden p-0 max-h-[85vh] flex flex-col">
                 <div className="px-6 pt-6">
                   <DialogHeader>
                     <DialogTitle>Create User</DialogTitle>
@@ -786,10 +851,23 @@ const UserRegisterPage = () => {
               >
                 <ChevronLeft size={16} className="shrink-0" />
               </button>
-              <button className="usr-page-btn active">{page + 1}</button>
-              {page + 1 < Math.ceil(totalCount / pageSize) && (
-                <button className="usr-page-btn" onClick={() => setPage(page + 1)}>{page + 2}</button>
+
+              {pageNumbers.map((p, idx) =>
+                p === "ellipsis" ? (
+                  <span key={`ellipsis-${idx}`} className="usr-page-ellipsis">
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={p}
+                    className={`usr-page-btn ${p === page + 1 ? "active" : ""}`}
+                    onClick={() => setPage(p - 1)}
+                  >
+                    {p}
+                  </button>
+                )
               )}
+
               <button
                 className="usr-page-btn"
                 disabled={(page + 1) * pageSize >= totalCount}
@@ -816,7 +894,7 @@ const UserRegisterPage = () => {
             if (!v) { setEditUser(null); setEditSelectedPerms(new Set()); }
           }}
         >
-          <DialogContent className="sm:max-w-2xl rounded-2xl overflow-hidden p-0 max-h-[85vh] flex flex-col">
+          <DialogContent className="sm:max-w-xl md:max-w-3xl rounded-2xl overflow-hidden p-0 max-h-[85vh] flex flex-col">
             <div className="px-6 pt-6">
               <DialogHeader>
                 <DialogTitle>Edit User</DialogTitle>

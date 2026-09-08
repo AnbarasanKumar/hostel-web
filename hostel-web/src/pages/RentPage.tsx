@@ -10,6 +10,7 @@ import {
   getUserRole,
   getBranchId,
   fetchAllPages,
+  getPendingDamageSummary,
 } from "@/lib/store";
 
 import {
@@ -32,7 +33,7 @@ import {
 } from "@/components/ui/select";
 
 import { toast } from "sonner";
-import { Search, RefreshCw, ChevronRight } from "lucide-react";
+import { Search, RefreshCw, ChevronRight, MoreHorizontal } from "lucide-react";
 
 
 type EBBillRow = TenantEBBill & {
@@ -49,6 +50,7 @@ type RentRow = {
   flatNumber: string;
   displayEB: number;
   rentPerBed: number;
+  damageAmount: number;
   total: number;
   paid: number;
   pending: number;
@@ -194,6 +196,13 @@ const RentPage = () => {
 
   const [ebBillsMap, setEbBillsMap] = useState<Map<string, EBBillRow[]>>(new Map());
 
+  // Damage shares that exist but haven't been billed into a Rent record yet
+  // (i.e. DamageTenant.rent is still null on the backend). Keyed by tenantId.
+  // Without this, the Rent page only ever read damageAmount off an already
+  // generated Rent row, so a freshly reported damage showed as ₹0 here even
+  // though it appeared correctly on the Damage/Penalty page.
+  const [pendingDamageMap, setPendingDamageMap] = useState<Map<number, number>>(new Map());
+
   const [search, setSearch] = useState("");
   const [month,  setMonth]  = useState(new Date().getMonth() + 1);
   const [year,   setYear]   = useState(new Date().getFullYear());
@@ -222,17 +231,44 @@ const RentPage = () => {
     return map;
   }, [tenants]);
 
+  // Tenant-specific monthly rent (what the Tenants page shows) keyed by
+  // tenantId. Different tenants in the *same* room can be on different
+  // negotiated rents (e.g. ₹7,000 vs ₹7,500), so this must never be
+  // replaced by the room's default rentPerBed unless the tenant simply
+  // doesn't have their own rent value set.
+  const tenantRentMap = useMemo(() => {
+    const map = new Map<number, number>();
+    tenants.forEach((t) => {
+      if (t.monthlyRent != null && t.monthlyRent > 0) {
+        map.set(Number(t.id), Number(t.monthlyRent));
+      }
+    });
+    return map;
+  }, [tenants]);
+
   const resolveTenantName = (tenantId: number): string =>
     tenantNameMap.get(tenantId) ?? `Tenant ${tenantId}`;
+
+  // CHANGED: this used to be `room?.rentPerBed ?? 0` everywhere, which
+  // meant every tenant sharing a room showed the room's flat default rate
+  // instead of their own agreed rent. Now it prefers the tenant's own
+  // `monthlyRent` (same field the Tenants page displays) and only falls
+  // back to the room's rentPerBed when the tenant has no rent set.
+  const resolveTenantRent = (tenantId: number, room?: Room): number => {
+    const tenantRent = tenantRentMap.get(Number(tenantId));
+    if (tenantRent != null) return tenantRent;
+    return room?.rentPerBed ?? 0;
+  };
 
   const reload = async () => {
     if (loadingRef.current) return;
     loadingRef.current = true;
     try {
-      const [roomList, rentList, tenantList] = await Promise.all([
+      const [roomList, rentList, tenantList, pendingDamages] = await Promise.all([
         fetchAllPages<Room>(getRooms),
         fetchAllPages<Rent>(getRents),
         fetchAllPages<Tenant>(getTenants),
+        getPendingDamageSummary().catch(() => ({} as Record<number, number>)),
       ]);
 
       const filteredRooms =
@@ -243,7 +279,13 @@ const RentPage = () => {
       setRooms(filteredRooms);
       setRents(rentList);
       setTenants(tenantList);
+      setPendingDamageMap(
+        new Map(Object.entries(pendingDamages).map(([k, v]) => [Number(k), Number(v)]))
+      );
 
+      // Month/year selection didn't change here, but the underlying
+      // room/tenant data did — so any cached EB results keyed off the
+      // old room/tenant snapshot must be dropped and re-fetched.
       fetchedEBKeys.current = new Set();
       setEbBillsMap(new Map());
     } catch {
@@ -279,10 +321,23 @@ const RentPage = () => {
           if (room) tenantRoomLookup.set(Number(t.id), room);
         });
 
+        const getTenantWiseEBBillWithMonthYear = (params: any) =>
+          getTenantWiseEBBill(params);
+
         const flatBillResults = await Promise.all(
           flatIds.map(async (flatId) => {
             try {
-              const bills = await getTenantWiseEBBill({ flatId, roomId: null });
+              // IMPORTANT: month & year must be passed through so the
+              // backend can filter EB readings for the selected period.
+              // Without this the API previously returned whatever EB
+              // reading it had (in this DB, only the Aug-2026 row),
+              // which is why every month/year selection looked identical.
+              const bills = await getTenantWiseEBBillWithMonthYear({
+                flatId,
+                roomId: null,
+                month,
+                year,
+              });
               if (!bills || bills.length === 0) return [] as EBBillRow[];
 
               return bills
@@ -330,9 +385,11 @@ const RentPage = () => {
         const roomBillResults = await Promise.all(
           standaloneRooms.map(async (room) => {
             try {
-              const bills = await getTenantWiseEBBill({
+              const bills = await getTenantWiseEBBillWithMonthYear({
                 roomId: room.id,
                 flatId: null,
+                month,
+                year,
               });
               if (!bills || bills.length === 0) return [] as EBBillRow[];
 
@@ -518,20 +575,32 @@ const RentPage = () => {
         if (tenant) room = getRoomById(tenant.roomId);
       }
 
-      const rentPerBed = room?.rentPerBed ?? 0;
+      // CHANGED: was `room?.rentPerBed ?? 0` — now uses the tenant's own
+      // monthlyRent (falls back to the room's default only if unset), so
+      // two tenants in the same room can show different rent amounts.
+      const rentPerBed = resolveTenantRent(Number(b.tenantId), room);
       const rentRecord = getRentStatus(
         b.tenantId,
         bill.roomNumber,
         room?.id
       );
 
-      const recordTotal = rentRecord ? Number(rentRecord.totalAmount || 0) : 0;
-      const recordRent  = rentRecord ? Number(rentRecord.rentAmount  || 0) : rentPerBed;
-      const recordEB    = rentRecord ? Number(rentRecord.ebAmount    || 0) : b.amount ?? 0;
+      const recordTotal  = rentRecord ? Number(rentRecord.totalAmount  || 0) : 0;
+      const recordRent   = rentRecord ? Number(rentRecord.rentAmount   || 0) : rentPerBed;
+      const recordEB     = rentRecord ? Number(rentRecord.ebAmount     || 0) : b.amount ?? 0;
+      const recordDamage = rentRecord ? Number((rentRecord as any).damageAmount || 0) : 0;
 
-      const displayEB    = rentRecord ? recordEB   : (b.amount ?? 0);
-      const displayRent  = rentRecord ? recordRent : rentPerBed;
-      const displayTotal = rentRecord ? recordTotal : rentPerBed + (b.amount ?? 0);
+      const displayEB     = rentRecord ? recordEB     : (b.amount ?? 0);
+      const displayRent   = rentRecord ? recordRent   : rentPerBed;
+      // Once a Rent row exists, its damageAmount is the source of truth.
+      // Until then, fall back to unbilled DamageTenant shares for this
+      // tenant so a reported damage is visible before "Generate" is clicked.
+      const displayDamage = rentRecord
+        ? recordDamage
+        : (pendingDamageMap.get(Number(b.tenantId)) ?? 0);
+      const displayTotal  = rentRecord
+        ? recordTotal
+        : rentPerBed + (b.amount ?? 0) + displayDamage;
 
       const currentPaid   = Number(rentRecord?.paidAmount || 0);
       const currentStatus = normalizeStatus(rentRecord?.paymentStatus);
@@ -542,7 +611,7 @@ const RentPage = () => {
           : currentStatus === "PARTIAL"
           ? recordTotal - currentPaid
           : recordTotal
-        : rentPerBed + (b.amount ?? 0);
+        : rentPerBed + (b.amount ?? 0) + displayDamage;
 
       const { previousPending } = rentRecord
         ? computePreviousPending(b.tenantId, month, year, rents)
@@ -565,6 +634,7 @@ const RentPage = () => {
         flatNumber,
         rentPerBed:    displayRent,
         displayEB,
+        damageAmount:  displayDamage,
         total:         displayTotal,
         paid:          currentPaid,
         previousPending,
@@ -637,11 +707,12 @@ const RentPage = () => {
       })
       .map((r) => {
         const room        = getRoomById(r.roomId);
-        const recordTotal = Number(r.totalAmount || 0);
-        const recordRent  = Number(r.rentAmount  || 0);
-        const recordEB    = Number(r.ebAmount    || 0);
-        const currentPaid = Number(r.paidAmount  || 0);
-        const status      = normalizeStatus(r.paymentStatus);
+        const recordTotal  = Number(r.totalAmount || 0);
+        const recordRent   = Number(r.rentAmount  || 0);
+        const recordEB     = Number(r.ebAmount    || 0);
+        const recordDamage = Number((r as any).damageAmount || 0);
+        const currentPaid  = Number(r.paidAmount  || 0);
+        const status       = normalizeStatus(r.paymentStatus);
 
         const currentPending =
           status === "PAID"
@@ -664,6 +735,7 @@ const RentPage = () => {
           flatNumber:      (room as any)?.flatNumber ?? "-",
           displayEB:       recordEB,
           rentPerBed:      recordRent,
+          damageAmount:    recordDamage,
           total:           recordTotal,
           paid:            currentPaid,
           previousPending,
@@ -676,7 +748,58 @@ const RentPage = () => {
         };
       });
 
-    let allRows = [...ebRows, ...orphanRows];
+    // Tenants with an unbilled damage share but no EB bill row and no Rent
+    // row yet for this month (e.g. damage reported before any EB reading
+    // exists) would otherwise never show up on this page at all. Surface
+    // them as their own rows so the pending damage is still visible.
+    const coveredTenantIds = new Set<number>([
+      ...ebRows.map((r) => r.tenantId),
+      ...orphanRows.map((r) => r.tenantId),
+    ]);
+
+    const damageOnlyRows: RentRow[] = Array.from(pendingDamageMap.entries())
+      .filter(([tenantId, amount]) => amount > 0 && !coveredTenantIds.has(Number(tenantId)))
+      .map(([tenantId]) => {
+        const tenant = tenants.find((t) => Number(t.id) === Number(tenantId));
+        const room   = tenant ? getRoomById(tenant.roomId) : undefined;
+
+        if (role !== "ADMIN" && branchId && (!room || String(room.unitId) !== String(branchId))) {
+          return null;
+        }
+
+        const resolvedName = resolveTenantName(Number(tenantId));
+        const searchStr = `${resolvedName} ${room?.roomNumber ?? ""} ${
+          (room as any)?.flatNumber ?? ""
+        }`.toLowerCase();
+        if (!searchStr.includes(search.toLowerCase())) return null;
+
+        const damageAmount = pendingDamageMap.get(Number(tenantId)) ?? 0;
+        // CHANGED: was `room?.rentPerBed ?? 0` — now uses the tenant's own
+        // monthlyRent so a damage-only row shows their actual rent too.
+        const rentPerBed   = resolveTenantRent(Number(tenantId), room);
+
+        return {
+          tenantId:      Number(tenantId),
+          tenantName:    resolvedName,
+          roomNumber:    room?.roomNumber ?? "—",
+          flatNumber:    (room as any)?.flatNumber ?? "-",
+          displayEB:     0,
+          rentPerBed,
+          damageAmount,
+          total:         rentPerBed + damageAmount,
+          paid:          0,
+          previousPending: 0,
+          currentPending:  rentPerBed + damageAmount,
+          pending:         rentPerBed + damageAmount,
+          rentRecord:      undefined,
+          unitId:          room?.unitId,
+          amount:          0,
+          paymentStatus:   undefined,
+        } as RentRow;
+      })
+      .filter((r): r is RentRow => r !== null);
+
+    let allRows = [...ebRows, ...orphanRows, ...damageOnlyRows];
 
     if (selectedBranch !== "all") {
       allRows = allRows.filter((r) => String(r.unitId) === selectedBranch);
@@ -690,7 +813,7 @@ const RentPage = () => {
     }
 
     return allRows;
-  }, [filteredBills, rooms, tenants, selectedBranch, selectedRoom, month, year, rents, search, tenantNameMap]);
+  }, [filteredBills, rooms, tenants, selectedBranch, selectedRoom, month, year, rents, search, tenantNameMap, tenantRentMap, pendingDamageMap]);
 
   const roomOptions = useMemo(() => {
     const scoped =
@@ -729,7 +852,10 @@ const RentPage = () => {
         roomId:     String(room.id),
         rentMonth:  month,
         rentYear:   year,
-        rentAmount: room.rentPerBed,
+        // CHANGED: was `room.rentPerBed` — now the tenant's own monthlyRent
+        // (with room.rentPerBed only as a fallback) so the generated Rent
+        // record is billed at the tenant's actual agreed rent.
+        rentAmount: resolveTenantRent(bill.tenantId, room),
         ebAmount:   bill.amount,
       });
       toast.success(`Rent generated for ${bill.tenantName}`);
@@ -766,7 +892,8 @@ const RentPage = () => {
             roomId:     String(room.id),
             rentMonth:  month,
             rentYear:   year,
-            rentAmount: room.rentPerBed,
+            // CHANGED: was `room.rentPerBed` — see handleGenerate above.
+            rentAmount: resolveTenantRent(Number(b.tenantId), room),
             ebAmount:   b.amount ?? 0,
           });
         })
@@ -829,6 +956,34 @@ const RentPage = () => {
   const pageSize = 10;
   const paginatedRows = rowData.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
+  // CHANGED: total page count, used both to bound the "Next" button and
+  // to build the numbered page list below.
+  const totalPages = Math.max(1, Math.ceil(rowData.length / pageSize));
+
+  // CHANGED: builds a windowed list of 1-indexed page numbers with "..."
+  // collapsing for longer runs — e.g. [1, 2, 3, 4, '...', 53] near the
+  // start, or [1, '...', 5, 6, 7, '...', 53] in the middle. Replaces the
+  // old control, which only ever rendered the current page number and
+  // had no way to jump ahead past page+1.
+  const getPageNumbers = (current: number, total: number): (number | "...")[] => {
+    if (total <= 7) {
+      return Array.from({ length: total }, (_, i) => i + 1);
+    }
+    const pages: (number | "...")[] = [1];
+    if (current > 3) pages.push("...");
+    const start = Math.max(2, current - 1);
+    const end = Math.min(total - 1, current + 1);
+    for (let i = start; i <= end; i++) pages.push(i);
+    if (current < total - 2) pages.push("...");
+    pages.push(total);
+    return pages;
+  };
+
+  const pageNumbers = useMemo(
+    () => getPageNumbers(currentPage + 1, totalPages),
+    [currentPage, totalPages]
+  );
+
   const overdueCount = rowData.filter(r => (normalizeStatus(r.paymentStatus) === 'PENDING' || normalizeStatus(r.paymentStatus) === 'PARTIAL') && r.pending > 0).length;
 
   const topOverdueTenants = [...rowData]
@@ -853,7 +1008,7 @@ const RentPage = () => {
         .rt-panel-header { padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f1f5f9; }
         .rt-panel-title { font-size: 15px; font-weight: 700; color: #0f172a; }
 
-        .rt-table { width: 100%; border-collapse: collapse; min-width: 1000px; }
+        .rt-table { width: 100%; border-collapse: collapse; min-width: 1200px; }
         .rt-table th { font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; padding: 14px 20px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fafafa; letter-spacing: 0.5px; }
         .rt-table td { padding: 14px 20px; border-bottom: 1px solid #f8fafc; vertical-align: middle; }
         .rt-table tr:hover { background: #fdfcff; }
@@ -867,6 +1022,7 @@ const RentPage = () => {
         .rt-branch { font-size: 13px; font-weight: 500; color: #0f172a; }
         .rt-branch-sub { font-size: 11px; color: #64748b; margin-top: 2px; }
         .rt-value { font-size: 13px; font-weight: 600; color: #0f172a; }
+        .rt-value.muted { color: #94a3b8; font-weight: 500; }
         .rt-date { font-size: 13px; font-weight: 500; color: #475569; }
 
         .rt-status { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; background: #fff; }
@@ -886,6 +1042,23 @@ const RentPage = () => {
 
         .rt-sum-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px dashed #e2e8f0; }
         .rt-sum-item:last-child { border-bottom: none; }
+
+        /* CHANGED: pagination bar can now hold many numbered buttons
+           (1 2 3 4 … 53), so let the row wrap on narrow screens instead
+           of overflowing, and give every page button a consistent
+           min-width so single- and double-digit pages line up. The
+           "..." marker gets its own non-interactive look. */
+        .rt-page-row { flex-wrap: wrap; }
+        .rt-page-btn {
+          width: 32px; height: 32px; min-width: 32px; border-radius: 6px;
+          border: 1px solid #e2e8f0; display: flex; align-items: center;
+          justify-content: center; color: #64748b; background: #fff;
+          font-weight: 500; font-size: 14px; cursor: pointer;
+        }
+        .rt-page-btn:hover:not(:disabled) { background: #f8fafc; }
+        .rt-page-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .rt-page-btn.active { background: #5200FF; border-color: #5200FF; color: #fff; }
+        .rt-page-ellipsis { cursor: default; color: #94a3b8; }
       `}</style>
 
       <div className="rt-wrap">
@@ -1001,14 +1174,17 @@ const RentPage = () => {
                       <th>ROOM & BED</th>
                       <th>BRANCH</th>
                       <th>RENT (₹)</th>
+                      <th>EB (₹)</th>
+                      <th>DAMAGE (₹)</th>
+                      <th>TOTAL (₹)</th>
                       <th>STATUS</th>
-                      <th>AMOUNT (₹)</th>
+                      <th>PENDING (₹)</th>
                       <th>ACTIONS</th>
                     </tr>
                   </thead>
                   <tbody>
                     {paginatedRows.length === 0 ? (
-                      <tr><td colSpan={7} className="text-center py-12 text-slate-400">No rent records found.</td></tr>
+                      <tr><td colSpan={10} className="text-center py-12 text-slate-400">No rent records found for {MONTHS[month - 1]} {year}.</td></tr>
                     ) : (
                       paginatedRows.map((row, i) => {
                         const sStatus = row.rentRecord?.paymentStatus ? normalizeStatus(row.rentRecord.paymentStatus) : "UNGENERATED";
@@ -1048,11 +1224,19 @@ const RentPage = () => {
                             <td>
                               <div className="rt-branch">{branchOptions.find(b => String(b.id) === String(row.unitId))?.name || "Main Branch"}</div>
                             </td>
-      
+
+                            <td><span className="rt-value">{new Intl.NumberFormat('en-IN').format(Math.round(row.rentPerBed))}</span></td>
+                            <td><span className="rt-value">{new Intl.NumberFormat('en-IN').format(Math.round(row.displayEB))}</span></td>
+                            <td>
+                              <span className={`rt-value ${row.damageAmount <= 0 ? 'muted' : ''}`}>
+                                {row.damageAmount > 0
+                                  ? new Intl.NumberFormat('en-IN').format(Math.round(row.damageAmount))
+                                  : '—'}
+                              </span>
+                            </td>
                             <td><span className="rt-value">{new Intl.NumberFormat('en-IN').format(Math.round(row.total))}</span></td>
                             <td><div className={`rt-status ${statusClass}`}>{displayStatus}</div></td>
                             <td>
-                             
                               <div className="rt-value">{new Intl.NumberFormat('en-IN').format(Math.round(row.pending > 0 ? row.pending : row.total))}</div>
                             </td>
                             <td>
@@ -1070,10 +1254,43 @@ const RentPage = () => {
                 <div className="text-[13px] text-[#64748b]">
                   Showing {paginatedRows.length === 0 ? 0 : currentPage * pageSize + 1} to {Math.min((currentPage + 1) * pageSize, rowData.length)} of {rowData.length} records
                 </div>
-                <div className="flex gap-2">
-                  <button className="w-8 h-8 rounded border border-slate-200 flex items-center justify-center text-slate-500 bg-white hover:bg-slate-50 disabled:opacity-50 text-lg leading-none font-bold" disabled={currentPage === 0} onClick={() => setCurrentPage(p => p - 1)}>&#8249;</button>
-                  <button className="w-8 h-8 rounded bg-[#5200FF] text-white flex items-center justify-center font-medium text-sm">{currentPage + 1}</button>
-                  <button className="w-8 h-8 rounded border border-slate-200 flex items-center justify-center text-slate-500 bg-white hover:bg-slate-50 disabled:opacity-50 text-lg leading-none font-bold" disabled={(currentPage + 1) * pageSize >= rowData.length} onClick={() => setCurrentPage(p => p + 1)}>&#8250;</button>
+                {/* CHANGED: numbered pagination row (1 2 3 … n) replacing
+                    the old control, which only ever showed the current
+                    page number and could only ever jump to page+2 via
+                    the "next" arrow. Prev/Next stay on either end and
+                    disable correctly at the first/last page. */}
+                <div className="flex gap-2 rt-page-row">
+                  <button
+                    className="rt-page-btn"
+                    disabled={currentPage === 0}
+                    onClick={() => setCurrentPage(p => Math.max(0, p - 1))}
+                  >
+                    &#8249;
+                  </button>
+
+                  {pageNumbers.map((p, idx) =>
+                    p === "..." ? (
+                      <span key={`ellipsis-${idx}`} className="rt-page-btn rt-page-ellipsis">
+                        <MoreHorizontal size={14} />
+                      </span>
+                    ) : (
+                      <button
+                        key={p}
+                        className={`rt-page-btn ${p === currentPage + 1 ? "active" : ""}`}
+                        onClick={() => setCurrentPage(p - 1)}
+                      >
+                        {p}
+                      </button>
+                    )
+                  )}
+
+                  <button
+                    className="rt-page-btn"
+                    disabled={currentPage + 1 >= totalPages}
+                    onClick={() => setCurrentPage(p => Math.min(totalPages - 1, p + 1))}
+                  >
+                    &#8250;
+                  </button>
                 </div>
               </div>
             </div>

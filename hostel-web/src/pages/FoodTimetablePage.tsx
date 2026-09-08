@@ -104,7 +104,8 @@ const FoodTimetablePage = () => {
   const [editSchedule, setEditSchedule] = useState<FoodTimetable | null>(null);
   const [loading,      setLoading]      = useState(false);
 
-  const didLoad   = useRef(false);
+  const didLoad      = useRef(false);
+  const didLoadBranches = useRef(false);
 
   /* Helper map to quickly lookup branch name by branchId */
   const branchMap = useMemo(() => {
@@ -113,23 +114,26 @@ const FoodTimetablePage = () => {
     return map;
   }, [branches]);
 
-  /* ── LOAD BRANCHES ── */
+  /* ── LOAD BRANCHES ──
+     NOTE: branches are needed to resolve the BRANCH column for every
+     role, not just Admin/Super Admin — a Tenant/Warden viewing this
+     table still needs branchMap to display the real unit name instead
+     of falling back to "Branch #<id>". Also switched to fetchAllPages
+     so branches beyond the first page of 10 still resolve correctly. */
   useEffect(() => {
-    if (role !== "ADMIN" && role !== "SUPER_ADMIN") return;
+    if (didLoadBranches.current) return;
+    didLoadBranches.current = true;
     (async () => {
       try {
-        const { content } = await getBranches(0, 10);
-        setBranches(content);
+        const data = await fetchAllPages<Branch>(
+          (pg, size) => getBranches(pg, size)
+        );
+        setBranches(data);
       } catch (err) {
         console.error(err);
       }
     })();
-  }, [role]);
-
-  useEffect(() => {
-    if (!selectedBranch || selectedBranch === "ALL") return;
-    setForm((f) => ({ ...f, branchId: Number(selectedBranch) }));
-  }, [selectedBranch]);
+  }, []);
 
   /* Filter schedules: if "ALL" is selected, show all branches */
   const branchSchedules = useMemo(
@@ -150,6 +154,28 @@ const FoodTimetablePage = () => {
     [branchSchedules]
   );
 
+  /* ── PAGINATION ──
+     orderedSchedules can span every branch's full week, which grows
+     quickly once there are several branches. Paginate client-side the
+     same way AnnouncementPage does — prev/numbered/next control, 10
+     rows per page. Reset to page 0 whenever the branch filter changes
+     so you never land on a now-empty page after switching branches. */
+  const [currentPage, setCurrentPage] = useState(0);
+  const pageSize = 10;
+
+  useEffect(() => {
+    setCurrentPage(0);
+  }, [selectedBranch]);
+
+  const paginatedSchedules = useMemo(
+    () =>
+      orderedSchedules.slice(
+        currentPage * pageSize,
+        (currentPage + 1) * pageSize
+      ),
+    [orderedSchedules, currentPage]
+  );
+
   /* Compute available days specifically for the branch selected inside the Add Modal */
   const modalAvailableDays = useMemo(() => {
     const activeBranchId = modalBranch ? Number(modalBranch) : form.branchId;
@@ -162,7 +188,31 @@ const FoodTimetablePage = () => {
     return ALL_DAYS.filter((d) => !existingDays.includes(d.toLowerCase()));
   }, [schedules, modalBranch, form.branchId]);
 
-  const allDaysScheduled = branchSchedules.length >= 7;
+  /* Compute available days for the Edit Modal: days not already used by
+     this schedule's branch, excluding the schedule currently being edited
+     itself (otherwise its own current day would be filtered out). */
+  const editAvailableDays = useMemo(() => {
+    if (!editSchedule) return ALL_DAYS;
+
+    const existingDays = schedules
+      .filter(
+        (s) => s.branchId === editSchedule.branchId && s.id !== editSchedule.id
+      )
+      .map((s) => s.dayName.trim().toLowerCase());
+
+    return ALL_DAYS.filter((d) => !existingDays.includes(d.toLowerCase()));
+  }, [schedules, editSchedule]);
+
+  /* "All 7 days scheduled" only makes sense when a single branch is in
+     view. When selectedBranch === "ALL", branchSchedules is the combined
+     total across every branch, so length >= 7 does NOT mean any one
+     branch actually has a full week — it could be 4 days on Branch A +
+     3 days on Branch B. In that case we can't know which branch the Add
+     button would even target, so we don't hide it. */
+  const allDaysScheduled = useMemo(() => {
+    if (selectedBranch === "ALL") return false;
+    return branchSchedules.length >= 7;
+  }, [selectedBranch, branchSchedules]);
 
   /* ── LOAD ──
      NOTE: getFoodSchedules() is now paginated (page/size params,
@@ -392,16 +442,16 @@ const FoodTimetablePage = () => {
                 <tbody>
                   {loading ? (
                     <tr><td colSpan={hasAccess ? 7 : 6} className="text-center py-12 text-slate-400">Loading…</td></tr>
-                  ) : orderedSchedules.length === 0 ? (
+                  ) : paginatedSchedules.length === 0 ? (
                     <tr><td colSpan={hasAccess ? 7 : 6} className="text-center py-12 text-slate-400">No schedules found.</td></tr>
                   ) : (
-                    orderedSchedules.map((row, i) => (
+                    paginatedSchedules.map((row, i) => (
                       <tr key={row.id}>
-                        <td className="text-[13px] font-semibold text-slate-500 w-12">{i + 1}</td>
+                        <td className="text-[13px] font-semibold text-slate-500 w-12">{currentPage * pageSize + i + 1}</td>
                         {/* BRANCH NAME COLUMN */}
                         <td>
                           <div className="ft-branch-badge">
-                            {branchMap.get(row.branchId) || `Branch #${row.branchId}`}
+                            {branchMap.get(row.branchId) || row.branchName || `Branch #${row.branchId}`}
                           </div>
                         </td>
                         <td><div className="ft-day-badge">{row.dayName}</div></td>
@@ -454,6 +504,63 @@ const FoodTimetablePage = () => {
                 </tbody>
               </table>
             </div>
+
+            {/* PAGINATION */}
+            {!loading && orderedSchedules.length > 0 && (
+              <div className="flex items-center justify-between px-6 py-5 border-t border-[#f1f5f9] bg-white rounded-b-2xl">
+                <div className="text-[14px] text-[#64748b] font-medium">
+                  Showing {paginatedSchedules.length === 0 ? 0 : currentPage * pageSize + 1} to {Math.min((currentPage + 1) * pageSize, orderedSchedules.length)} of {orderedSchedules.length} schedules
+                </div>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    className="w-9 h-9 rounded-md border border-slate-200 flex items-center justify-center text-slate-500 bg-white hover:bg-slate-50 disabled:opacity-50 transition-colors shadow-sm text-lg leading-none font-bold"
+                    disabled={currentPage === 0}
+                    onClick={() => setCurrentPage(p => p - 1)}
+                  >
+                    &#8249;
+                  </button>
+
+                  {(() => {
+                    const totalPages = Math.ceil(orderedSchedules.length / pageSize) || 1;
+                    const pages: (number | string)[] = [];
+                    for (let i = 0; i < totalPages; i++) {
+                      if (i === 0 || i === totalPages - 1 || Math.abs(i - currentPage) <= 1) {
+                        pages.push(i);
+                      } else if (pages[pages.length - 1] !== '...') {
+                        pages.push('...');
+                      }
+                    }
+
+                    return pages.map((p, idx) => {
+                      if (p === '...') {
+                        return <span key={`dots-${idx}`} className="w-9 h-9 flex items-center justify-center text-slate-400 text-sm font-medium">...</span>;
+                      }
+                      const isCurrent = p === currentPage;
+                      return (
+                        <button
+                          type="button"
+                          key={p}
+                          className={`w-9 h-9 rounded-md flex items-center justify-center font-medium text-[14px] transition-colors shadow-sm ${isCurrent ? 'bg-[#5200FF] text-white border border-[#5200FF]' : 'border border-slate-200 text-slate-600 bg-white hover:bg-slate-50'}`}
+                          onClick={() => setCurrentPage(p as number)}
+                        >
+                          {(p as number) + 1}
+                        </button>
+                      );
+                    });
+                  })()}
+
+                  <button
+                    type="button"
+                    className="w-9 h-9 rounded-md border border-slate-200 flex items-center justify-center text-slate-500 bg-white hover:bg-slate-50 disabled:opacity-50 transition-colors shadow-sm text-lg leading-none font-bold"
+                    disabled={(currentPage + 1) * pageSize >= orderedSchedules.length}
+                    onClick={() => setCurrentPage(p => p + 1)}
+                  >
+                    &#8250;
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
         </div>
@@ -556,12 +663,23 @@ const FoodTimetablePage = () => {
                     </Select>
                   )}
 
-                  <Input 
-                    className="h-11" 
-                    placeholder="Day Name"
-                    value={editSchedule.dayName} 
-                    onChange={(e) => setEditSchedule({ ...editSchedule, dayName: e.target.value })} 
-                  />
+                  {/* DAY SELECTION IN EDIT MODAL — now constrained to unscheduled
+                      days for this branch (plus the schedule's own current day),
+                      matching the Add modal instead of allowing free text. */}
+                  <Select
+                    value={editSchedule.dayName}
+                    onValueChange={(v) => setEditSchedule({ ...editSchedule, dayName: v })}
+                  >
+                    <SelectTrigger className="w-full h-11 text-slate-600">
+                      <SelectValue placeholder="Select Day" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {editAvailableDays.map((day) => (
+                        <SelectItem key={day} value={day}>{day}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
                   <Input className="h-11" placeholder="Breakfast" value={editSchedule.breakfast} onChange={(e) => setEditSchedule({ ...editSchedule, breakfast: e.target.value })} />
                   <Input className="h-11" placeholder="Lunch" value={editSchedule.lunch} onChange={(e) => setEditSchedule({ ...editSchedule, lunch: e.target.value })} />
                   <Input className="h-11" placeholder="Dinner" value={editSchedule.dinner} onChange={(e) => setEditSchedule({ ...editSchedule, dinner: e.target.value })} />
