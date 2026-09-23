@@ -39,6 +39,8 @@ import HomePage from "./pages/Home";
 import PropertyDetailPage from "@/pages/PropertyDetailPage";
 import DamagePage from "@/pages/DamagePage";
 
+import ForgotPasswordPage from "@/pages/ForgotPasswordPage";
+import ResetPasswordPage   from "@/pages/ResetPasswordPage";
 
 
 export const router = createBrowserRouter([
@@ -49,6 +51,8 @@ export const router = createBrowserRouter([
   { path: "/login",        element: <Login /> },
   { path: "/admin",        element: <Navigate to="/dashboard" replace /> },
   { path: "/unauthorized", element: <Unauthorized /> },
+  { path: "/forgot-password", element: <ForgotPasswordPage /> },
+  { path: "/reset-password",  element: <ResetPasswordPage /> },
 
   {
     element: (

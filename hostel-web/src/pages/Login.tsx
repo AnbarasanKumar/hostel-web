@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import axios from "axios";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, Link } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
 import { getUserRole } from "@/lib/auth";
 import { loginUser } from "@/lib/store";
@@ -616,6 +616,19 @@ export default function Login() {
                   >
                     {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
+                </div>
+                <div style={{ textAlign: "right", marginTop: "10px" }}>
+                  <Link
+                    to="/forgot-password"
+                    style={{
+                      fontSize: "12px",
+                      fontWeight: 500,
+                      color: "#c47a45",
+                      textDecoration: "none",
+                    }}
+                  >
+                    Forgot password?
+                  </Link>
                 </div>
               </div>
 

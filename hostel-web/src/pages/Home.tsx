@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -355,6 +354,16 @@ export default function HomePage() {
     document.getElementById("properties")?.scrollIntoView({ behavior: "smooth" });
   };
 
+  // Scrolls to an in-page section without ever writing a "#id" into the
+  // address bar. Plain <a href="#properties"> anchors update
+  // location.hash as a side effect of navigation, which is why the URL
+  // bar was showing localhost:5173/#contact etc. Intercepting the click
+  // and scrolling manually avoids touching the hash entirely.
+  const handleNavClick = (e: React.MouseEvent, sectionId: string) => {
+    e.preventDefault();
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth" });
+  };
+
   return (
     <div className="min-h-screen bg-slate-50/50 font-['Outfit',sans-serif] text-slate-800 flex flex-col selection:bg-indigo-500 selection:text-white">
       {/* ── Top Header ── */}
@@ -378,13 +387,13 @@ export default function HomePage() {
           </div>
 
           <nav className="hidden md:flex items-center gap-8 text-xs font-bold uppercase tracking-wider text-slate-600">
-            <a href="#properties" className="hover:text-indigo-600 transition-colors">
+            <a href="#properties" onClick={(e) => handleNavClick(e, "properties")} className="hover:text-indigo-600 transition-colors">
               Properties
             </a>
-            <a href="#about" className="hover:text-indigo-600 transition-colors">
+            <a href="#about" onClick={(e) => handleNavClick(e, "about")} className="hover:text-indigo-600 transition-colors">
               Experience
             </a>
-            <a href="#contact" className="hover:text-indigo-600 transition-colors">
+            <a href="#contact" onClick={(e) => handleNavClick(e, "contact")} className="hover:text-indigo-600 transition-colors">
               Support
             </a>
           </nav>
@@ -453,7 +462,7 @@ export default function HomePage() {
           </div>
 
           <a
-            href="#properties"
+            href="/properties"
             className="inline-flex items-center gap-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs uppercase tracking-widest px-8 py-4 rounded-2xl shadow-xl shadow-indigo-600/30 transition-all duration-300 hover:scale-[1.02]"
           >
             Explore Available Spaces
@@ -857,17 +866,17 @@ export default function HomePage() {
               </h5>
               <ul className="space-y-2.5">
                 <li>
-                  <a href="#properties" className="text-xs text-slate-400 hover:text-white transition-colors">
+                  <a href="/properties" className="text-xs text-slate-400 hover:text-white transition-colors">
                     Properties
                   </a>
                 </li>
                 <li>
-                  <a href="#about" className="text-xs text-slate-400 hover:text-white transition-colors">
+                  <a href="/about" className="text-xs text-slate-400 hover:text-white transition-colors">
                     Experience
                   </a>
                 </li>
                 <li>
-                  <a href="#contact" className="text-xs text-slate-400 hover:text-white transition-colors">
+                  <a href="/contact" className="text-xs text-slate-400 hover:text-white transition-colors">
                     Contact Us
                   </a>
                 </li>
