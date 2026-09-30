@@ -15,8 +15,11 @@
 //   MaintenanceDashboardStats, Cleaner, MaintenanceTask,CleanerWorkSummary,MaintenanceRequest,CleanerRequest,
 //   HostelStatus,AddOnBedsRequest,Damage,DamageRequest,DamageStatus,
 //   CheckoutNoticeRequest,
+//   TenantTransferRequest, TenantTransferResponse,
 //   SundayMealConfirmation, SundayMealResponseRequest, SundayMealCount,
 //   HostelImageDTO,PublicRoomTypeSummary,
+//   RentCalculation,
+//   BusinessModel, BusinessModelRequest,
 // } from "./types";
 
 // const buildDamageFormData = (data: Partial<DamageRequest>): FormData => {
@@ -607,7 +610,8 @@
 //   acFinalReading?: number | null,
 //   overrideNoticePeriod?: boolean,
 //   ebRate?: number | null,
-//   ebAmountCharged?: number | null
+//   ebAmountCharged?: number | null,
+//   checkOutDate?: string | null          
 // ): Promise<Tenant> => {
 //   guard();
 //   return d(await api.put(`/tenants/${tenantId}/checkout`, {
@@ -616,7 +620,23 @@
 //     overrideNoticePeriod: overrideNoticePeriod ?? false,
 //     ebRate: ebRate ?? null,
 //     ebAmountCharged: ebAmountCharged ?? null,
+//     checkOutDate: checkOutDate ?? null, 
 //   }));
+// };
+
+// export const transferTenantRoomBed = async (
+//   tenantId: number,
+//   data: TenantTransferRequest
+// ): Promise<Tenant> => {
+//   guard();
+//   return d(await api.post(`/tenants/${tenantId}/transfer`, data));
+// };
+
+// export const getTenantTransferHistory = async (
+//   tenantId: number
+// ): Promise<TenantTransferResponse[]> => {
+//   guard();
+//   return d(await api.get(`/tenants/${tenantId}/transfers`));
 // };
 
 // export const updateTenant = async (
@@ -706,6 +726,20 @@
 //   rentYear: number; rentAmount: number; ebAmount: number;
 // }): Promise<Rent> => { guard(); return d(await api.post("/rents/generate", data)); };
 
+// // NEW: date-based rent proration breakdown for a tenant/month/year (see
+// // RentProrationUtil on the backend). Pro-rates the tenant's monthlyRent
+// // for their check-in month against the actual days in that month, and
+// // returns the full monthlyRent for any later month. lib/rentCalculation.ts
+// // mirrors this same rule client-side for instant display; this call is
+// // the authoritative, server-computed figure when it's needed (e.g. to
+// // double-check a value before generating a Rent record).
+// export const calculateRent = async (
+//   tenantId: string | number, month: number, year: number
+// ): Promise<RentCalculation> => {
+//   guard();
+//   return d(await api.get("/rents/calculate", { params: { tenantId, month, year } }));
+// };
+
 // export const recordRentPayment = async (
 //   rentId: string | number,
 //   paymentMode: PaymentMode,
@@ -739,6 +773,14 @@
 // export const recordPayment = async (
 //   rentId: string | number, paymentMode: string, amount: number, transactionId?: string
 // ) => (await api.put(`/rents/${rentId}/payment`, { paymentMode, amount, transactionId })).data;
+
+// // NEW: Business Model — per-branch EB calculation mode (Extract vs
+// // Approximate, independently for Room and Flat). SUPER_ADMIN only.
+// export const getBusinessModel = async (branchId: number): Promise<BusinessModel> =>
+//   d(await api.get("/business-model", { params: { branchId } }));
+
+// export const saveBusinessModel = async (data: BusinessModelRequest): Promise<BusinessModel> =>
+//   { guard(); return d(await api.put("/business-model", data)); };
 
 // export const getCheckoutSummary = async (tenantId: string | number) => {
 //   const id = Number(tenantId);
@@ -2055,98 +2097,6 @@
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 import { setUserProfile, setUserPermissions} from "./auth";
 import api from "./api";
 import {
@@ -2164,9 +2114,11 @@ import {
   MaintenanceDashboardStats, Cleaner, MaintenanceTask,CleanerWorkSummary,MaintenanceRequest,CleanerRequest,
   HostelStatus,AddOnBedsRequest,Damage,DamageRequest,DamageStatus,
   CheckoutNoticeRequest,
+  TenantTransferRequest, TenantTransferResponse,
   SundayMealConfirmation, SundayMealResponseRequest, SundayMealCount,
   HostelImageDTO,PublicRoomTypeSummary,
   RentCalculation,
+  BusinessModel, BusinessModelRequest,
 } from "./types";
 
 const buildDamageFormData = (data: Partial<DamageRequest>): FormData => {
@@ -2757,7 +2709,8 @@ export const checkoutTenant = async (
   acFinalReading?: number | null,
   overrideNoticePeriod?: boolean,
   ebRate?: number | null,
-  ebAmountCharged?: number | null
+  ebAmountCharged?: number | null,
+  checkOutDate?: string | null        
 ): Promise<Tenant> => {
   guard();
   return d(await api.put(`/tenants/${tenantId}/checkout`, {
@@ -2766,7 +2719,23 @@ export const checkoutTenant = async (
     overrideNoticePeriod: overrideNoticePeriod ?? false,
     ebRate: ebRate ?? null,
     ebAmountCharged: ebAmountCharged ?? null,
+    checkOutDate: checkOutDate ?? null, 
   }));
+};
+
+export const transferTenantRoomBed = async (
+  tenantId: number,
+  data: TenantTransferRequest
+): Promise<Tenant> => {
+  guard();
+  return d(await api.post(`/tenants/${tenantId}/transfer`, data));
+};
+
+export const getTenantTransferHistory = async (
+  tenantId: number
+): Promise<TenantTransferResponse[]> => {
+  guard();
+  return d(await api.get(`/tenants/${tenantId}/transfers`));
 };
 
 export const updateTenant = async (
@@ -2903,6 +2872,14 @@ export const getTenantWiseEBBill = async ({
 export const recordPayment = async (
   rentId: string | number, paymentMode: string, amount: number, transactionId?: string
 ) => (await api.put(`/rents/${rentId}/payment`, { paymentMode, amount, transactionId })).data;
+
+// NEW: Business Model — per-hostel EB calculation mode (Extract vs
+// Approximate, independently for Room and Flat). SUPER_ADMIN only.
+export const getBusinessModel = async (hostelId: number): Promise<BusinessModel> =>
+  d(await api.get("/business-model", { params: { hostelId } }));
+
+export const saveBusinessModel = async (data: BusinessModelRequest): Promise<BusinessModel> =>
+  { guard(); return d(await api.put("/business-model", data)); };
 
 export const getCheckoutSummary = async (tenantId: string | number) => {
   const id = Number(tenantId);

@@ -670,7 +670,7 @@ export default function ResetPasswordPage() {
                       ) : (
                         <>
                           Update Password
-                          <span className="btn-arrow">→</span>
+                          
                         </>
                       )}
                     </div>

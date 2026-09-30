@@ -1,23 +1,3 @@
-// Date-based monthly rent proration — mirrors the backend
-// RentProrationUtil (com.hostel.utils.RentProrationUtil) so the Rent page
-// can show/derive the correct amount client-side without waiting on a
-// round trip, while the backend remains the authoritative source (it
-// recomputes/overrides the same figure server-side when a Rent record is
-// generated for a tenant's check-in month).
-//
-// Rule:
-//  - The tenant's check-in month is billed proportionally, based on the
-//    number of days actually occupied in that calendar month.
-//  - Every subsequent complete calendar month is billed at the full
-//    monthly rent, regardless of how many days that month has.
-//
-// Days-in-month is always resolved dynamically (via the JS Date engine),
-// so this automatically handles 28/29/30/31-day months, leap years
-// included, without any hardcoded month lengths.
-
-// Whether the check-in date itself counts as a billable day. Keep this in
-// sync with the backend's `hostel.rent.checkin-day-chargeable` property
-// (defaults to true there too): check-in on the 1st bills the full month.
 export const CHECK_IN_DAY_CHARGEABLE = true;
 
 export interface RentBreakdown {
@@ -28,15 +8,23 @@ export interface RentBreakdown {
   occupiedDays: number;
   dailyRent: number;
   rentAmount: number;
+  transferApplied?: boolean;
+  transferEffectiveDate?: string;
+  previousRent?: number;
+  newRent?: number;
 }
 
-/** Days in the given calendar month (1-12), leap-year aware. */
+export interface TransferForProration {
+  effectiveDate: string; 
+  previousRent?: number | null;
+  newRent?: number | null;
+  status: "PENDING" | "COMPLETED" | "CANCELLED";
+}
+
 export function daysInMonth(month: number, year: number): number {
-  // Day 0 of "next month" is the last day of `month`.
   return new Date(year, month, 0).getDate();
 }
 
-/** True when (month, year) is the same calendar month as the check-in date. */
 export function isCheckInMonth(
   checkInDate: string | null | undefined,
   month: number,
@@ -48,7 +36,6 @@ export function isCheckInMonth(
   return d.getMonth() + 1 === month && d.getFullYear() === year;
 }
 
-/** Occupied days within the check-in month only. */
 export function occupiedDaysInCheckInMonth(
   checkInDate: string,
   monthDaysTotal: number,
@@ -64,20 +51,86 @@ export function occupiedDaysInCheckInMonth(
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 
-/**
- * Full proration breakdown for a tenant's rent in a given billing month —
- * pro-rated for the check-in month, full monthlyRent for any later month.
- */
+export function findTransferInBillingMonth(
+  transfers: TransferForProration[] | null | undefined,
+  month: number,
+  year: number
+): TransferForProration | null {
+  if (!transfers || transfers.length === 0) return null;
+  const match = transfers.find((t) => {
+    if (t.status !== "COMPLETED") return false;
+    const d = new Date(t.effectiveDate);
+    if (isNaN(d.getTime())) return false;
+    return d.getMonth() + 1 === month && d.getFullYear() === year;
+  });
+  return match ?? null;
+}
+
+export function computeRentForMonthWithTransfer(
+  oldRent: number,
+  newRent: number,
+  transferEffectiveDate: string,
+  checkInDate: string | null | undefined,
+  month: number,
+  year: number,
+  checkInDayChargeable: boolean = CHECK_IN_DAY_CHARGEABLE
+): number {
+  const totalDays = daysInMonth(month, year);
+
+  let periodStartDay = 1;
+  if (isCheckInMonth(checkInDate, month, year) && checkInDate) {
+    const checkInDay = new Date(checkInDate).getDate();
+    periodStartDay = checkInDayChargeable ? checkInDay : checkInDay + 1;
+  }
+  periodStartDay = Math.max(1, Math.min(periodStartDay, totalDays + 1));
+
+  const transferDay = new Date(transferEffectiveDate).getDate();
+  const effectiveDay = Math.max(transferDay, periodStartDay);
+  const oldRentDays = Math.max(0, effectiveDay - periodStartDay);
+  const newRentDays = Math.max(0, totalDays - effectiveDay + 1);
+
+  const dailyOld = totalDays > 0 ? oldRent / totalDays : 0;
+  const dailyNew = totalDays > 0 ? newRent / totalDays : 0;
+
+  return round2(dailyOld * oldRentDays + dailyNew * newRentDays);
+}
+
 export function computeRentBreakdown(
   monthlyRent: number,
   checkInDate: string | null | undefined,
   month: number,
   year: number,
-  checkInDayChargeable: boolean = CHECK_IN_DAY_CHARGEABLE
+  checkInDayChargeable: boolean = CHECK_IN_DAY_CHARGEABLE,
+  transfers?: TransferForProration[] | null
 ): RentBreakdown {
   const totalDays = daysInMonth(month, year);
-  const proRated = isCheckInMonth(checkInDate, month, year);
   const daily = totalDays > 0 ? monthlyRent / totalDays : 0;
+
+  const transferInMonth = findTransferInBillingMonth(transfers, month, year);
+
+  if (transferInMonth) {
+    const oldRent = transferInMonth.previousRent ?? monthlyRent;
+    const newRent = transferInMonth.newRent ?? monthlyRent;
+    const rentAmount = computeRentForMonthWithTransfer(
+      oldRent, newRent, transferInMonth.effectiveDate,
+      checkInDate, month, year, checkInDayChargeable
+    );
+    return {
+      monthlyRent,
+      daysInMonth: totalDays,
+      checkInDate: checkInDate ?? null,
+      proRated: true,
+      occupiedDays: totalDays, // mixed old/new-rate days; not a single occupied-day count
+      dailyRent: daily,
+      rentAmount,
+      transferApplied: true,
+      transferEffectiveDate: transferInMonth.effectiveDate,
+      previousRent: oldRent,
+      newRent: newRent,
+    };
+  }
+
+  const proRated = isCheckInMonth(checkInDate, month, year);
 
   if (proRated && checkInDate) {
     const occupied = occupiedDaysInCheckInMonth(checkInDate, totalDays, checkInDayChargeable);
@@ -103,18 +156,17 @@ export function computeRentBreakdown(
   };
 }
 
-/**
- * Convenience wrapper returning just the rent amount payable for the given
- * billing month (pro-rated for the check-in month, full rent otherwise).
- * Returns `monthlyRent` unchanged when there's no checkInDate to work with.
- */
+
 export function computeRentForMonth(
   monthlyRent: number,
   checkInDate: string | null | undefined,
   month: number,
   year: number,
-  checkInDayChargeable: boolean = CHECK_IN_DAY_CHARGEABLE
+  checkInDayChargeable: boolean = CHECK_IN_DAY_CHARGEABLE,
+  transfers?: TransferForProration[] | null
 ): number {
-  if (!checkInDate) return round2(monthlyRent);
-  return computeRentBreakdown(monthlyRent, checkInDate, month, year, checkInDayChargeable).rentAmount;
+  if (!checkInDate && !findTransferInBillingMonth(transfers, month, year)) {
+    return round2(monthlyRent);
+  }
+  return computeRentBreakdown(monthlyRent, checkInDate, month, year, checkInDayChargeable, transfers).rentAmount;
 }

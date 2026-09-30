@@ -84,7 +84,14 @@ const getPageNumbers = (current: number, total: number): (number | "...")[] => {
 
 // Shared client-side validation, mirrors the backend BranchRequest constraints
 // (unitName size, location size, phone pattern, capacityBeds >= 0, hostelId required).
-const validateBranchForm = (f: BranchForm, hostelId: number | null | undefined): string | null => {
+//
+// requireCapacity: true when creating a branch. When editing, an empty capacity is allowed
+// because it means "use the hostel's capacity" (null on the backend).
+const validateBranchForm = (
+  f: BranchForm,
+  hostelId: number | null | undefined,
+  requireCapacity: boolean = true,
+): string | null => {
   const name = f.unitName.trim();
   if (!name) return "Branch name required";
   if (name.length < 2 || name.length > 100) return "Unit name must be between 2 and 100 characters";
@@ -105,8 +112,9 @@ const validateBranchForm = (f: BranchForm, hostelId: number | null | undefined):
     return "No hostel is assigned to your account yet. Ask your Super Admin to assign one.";
   }
 
-  if (f.capacityBeds.trim() === "") return "Bed capacity is required";
-  if (Number(f.capacityBeds) < 0) {
+  const capacity = f.capacityBeds.trim();
+  if (requireCapacity && capacity === "") return "Bed capacity is required";
+  if (capacity !== "" && Number(capacity) < 0) {
     return "Capacity beds cannot be negative";
   }
 
@@ -179,7 +187,7 @@ const BranchPage = () => {
   const err = (e: any, fallback: string) => toast.error(extractApiError(e, fallback));
 
   const handleAdd = async () => {
-    const validationError = validateBranchForm(form, myHostelId);
+    const validationError = validateBranchForm(form, myHostelId, true);
     if (validationError) { toast.error(validationError); return; }
 
     try {
@@ -222,7 +230,8 @@ const BranchPage = () => {
       phone: editBranch.phone ?? "",
       capacityBeds: editBranch.capacityBeds != null ? String(editBranch.capacityBeds) : "",
     };
-    const validationError = validateBranchForm(editForm, editBranch.hostelId ?? myHostelId);
+    // Capacity is optional on edit: empty means "use the hostel's capacity".
+    const validationError = validateBranchForm(editForm, editBranch.hostelId ?? myHostelId, false);
     if (validationError) { toast.error(validationError); return; }
 
     try {
@@ -233,7 +242,9 @@ const BranchPage = () => {
         district: editBranch.district || undefined,
         phone:    editBranch.phone?.trim() ?? "",
         hostelId: editBranch.hostelId ?? myHostelId,
-        capacityBeds: editBranch.capacityBeds ?? 0,
+        // Don't coerce a missing capacity to 0 - that would silently replace
+        // "uses hostel cap" with a real cap of 0 beds.
+        capacityBeds: editBranch.capacityBeds ?? undefined,
       } as BranchRequest);
       toast.success("Branch updated");
       setEditOpen(false);
@@ -332,7 +343,7 @@ const BranchPage = () => {
             <Search size={16} color="#94a3b8" />
             <input
               type="text"
-              placeholder="Search branches and address..."
+              placeholder="Search branches or address..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />

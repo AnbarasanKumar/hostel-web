@@ -476,7 +476,6 @@ const RoomsPage = () => {
     }
 
     window.history.replaceState({}, document.title);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supporting, location.state, isWarden, isAdmin]);
 
   /* ================= DEBOUNCE SEARCH INPUT ================= */

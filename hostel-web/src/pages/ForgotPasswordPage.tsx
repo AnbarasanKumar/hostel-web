@@ -9,12 +9,28 @@ export default function ForgotPasswordPage() {
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
 
+  const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+
+    const trimmedEmail = email.trim();
+
+    if (!trimmedEmail) {
+      setError("Please enter your email address.");
+      return;
+    }
+
+    if (!EMAIL_PATTERN.test(trimmedEmail)) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+
     setLoading(true);
     try {
-      await forgotPassword(email);
+      await forgotPassword(trimmedEmail);
+      setEmail(trimmedEmail);
       setSent(true);
     } catch (err: unknown) {
       if (axios.isAxiosError(err)) {
@@ -550,12 +566,12 @@ export default function ForgotPasswordPage() {
               <>
                 <div className="success-banner">
                   <span className="success-text">
-                    If <strong>{email}</strong> is registered with us, a password reset link has been
-                    sent. Please check your inbox (and spam folder). The link is valid for 30 minutes.
+                    A password reset link has been sent to <strong>{email}</strong>. Please check your
+                    inbox (and spam folder). The link is valid for 30 minutes.
                   </span>
                 </div>
                 <Link to="/login" className="back-link">
-                  ← Back to Sign In
+                    Back to Sign In
                 </Link>
               </>
             ) : (
@@ -570,7 +586,7 @@ export default function ForgotPasswordPage() {
                       className="field-input"
                       id="email"
                       type="email"
-                      placeholder="name@example.com"
+                      placeholder="name@gmail.com"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       autoComplete="email"
@@ -597,7 +613,7 @@ export default function ForgotPasswordPage() {
                       ) : (
                         <>
                           Send Reset Link
-                          <span className="btn-arrow">→</span>
+                          {/* <span className="btn-arrow">→</span> */}
                         </>
                       )}
                     </div>
@@ -605,7 +621,7 @@ export default function ForgotPasswordPage() {
                 </div>
 
                 <Link to="/login" className="back-link">
-                  ← Back to Sign In
+                    Back to Sign In
                 </Link>
               </form>
             )}
