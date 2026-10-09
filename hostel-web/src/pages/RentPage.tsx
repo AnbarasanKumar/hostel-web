@@ -12,6 +12,7 @@ import {
   getBranchId,
   fetchAllPages,
   getPendingDamageSummary,
+  getRentDueConfig,
 } from "@/lib/store";
 
 import {
@@ -23,6 +24,7 @@ import {
   MONTHS,
   PAYMENT_MODES,
   PaymentMode,
+  RentDueConfig,
 } from "@/lib/types";
 
 import { Button } from "@/components/ui/button";
@@ -37,6 +39,10 @@ import {
 import { toast } from "sonner";
 import { Search, RefreshCw, ChevronRight, MoreHorizontal } from "lucide-react";
 import { computeRentBreakdown, type RentBreakdown } from "@/lib/RentCalculation";
+import { computeRentDue, NO_DUE_CONFIG, NO_DUE_RESULT, type RentDueResult } from "@/lib/rentDue";
+// NEW: per-hostel Rent Billing Mode (CALENDAR_MONTH | JOINING_DATE_CYCLE).
+import { parseLocalDate, fmtDate } from "@/lib/rentCycle";
+import { previewCycleRent, toISODate, type BranchRentConfig } from "@/lib/rentPreview";
 
 
 type EBBillRow = TenantEBBill & {
@@ -55,6 +61,11 @@ type RentRow = {
   displayEB: number;
   rentPerBed: number;
   damageAmount: number;
+  // Rent Due Model: ₹ due for overdue days (0 unless FIXED_DUE) and the number
+  // of days / ₹-per-day it was built from. Already included in total & pending.
+  dueAmount?: number;
+  dueDays?: number;
+  duePerDay?: number;
   total: number;
   paid: number;
   pending: number;
@@ -64,7 +75,10 @@ type RentRow = {
   unitId: number | undefined;
   amount: number;
   paymentStatus?: string;
-  // NEW: daily-stay ("Rent + EB advance paid at check-in") settlement info.
+  // NEW: set (JOINING_DATE_CYCLE hostels only) when this row's rent cycle
+  // hasn't started yet, so "Generate" is blocked instead of failing on the server.
+  generateBlockedReason?: string;
+  // Daily-stay ("Rent + EB advance paid at check-in") settlement info.
   // Only populated for tenantStay === "DAILY" rows that don't have a Rent
   // record yet — once a Rent record exists for the period, that record is
   // the source of truth and the row goes back through the normal fields
@@ -72,19 +86,16 @@ type RentRow = {
   isDaily?: boolean;
   advanceEB?: number;
   ebBalance?: number; // > 0 => refund owed to tenant, < 0 => tenant owes the difference
-  // NEW: true only for a row built from a raw, informational EB-reading
-  // checkout row (see "informationalRows" below) rather than from
-  // getTenantWiseEBBill or a real Rent record. Not currently rendered
-  // differently, but kept so future UI can distinguish the source if
-  // needed (e.g. a "from checkout record" hint).
+  // true only for a row built from a raw, informational EB-reading
+  // checkout row (see "informationalRows" below).
   fromInformationalReading?: boolean;
 };
 
 function extractRoomNumber(bill: any): string {
   return (
-    bill.roomNumber    ??  
-    bill.room_number   ??   
-    bill.roomNo        ??  
+    bill.roomNumber    ??
+    bill.room_number   ??
+    bill.roomNo        ??
     ""
   );
 }
@@ -98,15 +109,29 @@ function extractFlatNumber(bill: any): string {
   );
 }
 
-// NEW: mirrors EBReadingsPage.tsx's isInformationalReading exactly. A row
+// Mirrors EBReadingsPage.tsx's isInformationalReading exactly. A row
 // is an "informational" DAILY-settlement row IFF it carries a tenantId AND
-// isCheckout === true. No other write path ever attaches a tenantId to a
-// plain room-level EBReading row (see EBReadingsPage.tsx for the full
-// rationale). This is what lets a checked-out DAILY tenant's settlement
-// surface here even though getTenantWiseEBBill never returns it — that
-// endpoint only reflects a room/flat's *current* MONTHLY occupants.
+// isCheckout === true.
 const isInformationalReading = (reading: any) =>
   reading?.tenantId != null && reading?.isCheckout === true;
+
+// True when the tenant's check-in date is AFTER the last day of the
+// selected month/year, i.e. they were not living here yet. Such a tenant
+// must not be billed (rent or EB) for that month. Parses "YYYY-MM-DD"
+// manually to avoid timezone shifts from `new Date("YYYY-MM-DD")`.
+// (Also correct for JOINING_DATE_CYCLE: a cycle is identified by the
+// calendar month it STARTS in, so a later check-in month has no cycle yet.)
+const checkedInAfterMonth = (
+  checkInDate: string | null | undefined,
+  month: number,
+  year: number
+): boolean => {
+  if (!checkInDate) return false;
+  const [cy, cm, cd] = String(checkInDate).slice(0, 10).split("-").map(Number);
+  if (!cy || !cm || !cd) return false;
+  const monthEnd = new Date(year, month, 0); // last day of selected month
+  return new Date(cy, cm - 1, cd) > monthEnd;
+};
 
 const ActionCell = ({
   bill,
@@ -155,21 +180,30 @@ const ActionCell = ({
   const isUnpaid  =
     rentRecord && (rentRecord.paymentStatus || "").toUpperCase() !== "PAID";
 
-  // NEW: a daily-stay tenant who has nothing outstanding (ebBalance >= 0,
+  // A daily-stay tenant who has nothing outstanding (ebBalance >= 0,
   // i.e. exactly settled or owed a refund) and no Rent record yet has
-  // nothing to generate or collect here — refunds are handled outside
-  // this flow, so no action controls should render for that row.
+  // nothing to generate or collect here.
   const isSettledDailyNoAction =
     !rentRecord && bill.isDaily && (bill.ebBalance ?? 0) >= 0;
 
   if (isSettledDailyNoAction) {
-    return <span className="text-[11px] text-slate-400">No action needed</span>;
+    // A11Y: was text-slate-400 (low contrast) — now text-slate-600.
+    return <span className="text-[11px] text-slate-600">No action needed</span>;
   }
 
   return (
     <div className="flex items-center gap-2">
       {!rentRecord && (
-        <Button size="sm" variant="outline" className="h-7 text-xs bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border-0" onClick={() => onGenerate(bill)}>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={`Generate rent for ${bill.tenantName}`}
+          className="h-7 text-xs bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border-0 disabled:opacity-60 disabled:cursor-not-allowed"
+          // NEW: JOINING_DATE_CYCLE hostels can't bill a cycle that hasn't started.
+          disabled={!!bill.generateBlockedReason}
+          title={bill.generateBlockedReason}
+          onClick={() => onGenerate(bill)}
+        >
           Generate
         </Button>
       )}
@@ -180,7 +214,10 @@ const ActionCell = ({
             value={localMode}
             onValueChange={(v: PaymentMode) => setLocalMode(v)}
           >
-            <SelectTrigger className="w-[80px] h-6 text-[10px] border-slate-200 focus:ring-0 shadow-none px-2">
+            <SelectTrigger
+              aria-label={`Payment mode for ${bill.tenantName}`}
+              className="w-[80px] h-6 text-[10px] border-slate-200 focus:ring-0 shadow-none px-2"
+            >
               <SelectValue placeholder="Mode" />
             </SelectTrigger>
             <SelectContent>
@@ -193,6 +230,7 @@ const ActionCell = ({
           <input
             type="number"
             placeholder="Amount"
+            aria-label={`Payment amount for ${bill.tenantName}`}
             value={localAmount}
             onChange={(e) => setLocalAmount(e.target.value)}
             onKeyDown={(e) => e.stopPropagation()}
@@ -203,6 +241,7 @@ const ActionCell = ({
             <input
               type="text"
               placeholder="Txn ID"
+              aria-label={`Transaction ID for ${bill.tenantName}`}
               value={localTxnId}
               onChange={(e) => setLocalTxnId(e.target.value)}
               onKeyDown={(e) => e.stopPropagation()}
@@ -210,7 +249,13 @@ const ActionCell = ({
             />
           )}
 
-          <Button size="sm" className="h-6 px-2 text-[10px] bg-green-600 hover:bg-green-700" onClick={handlePay}>
+          {/* A11Y: green-600 with white text is below 4.5:1; green-700 passes. */}
+          <Button
+            size="sm"
+            aria-label={`Record payment for ${bill.tenantName}`}
+            className="h-6 px-2 text-[10px] bg-green-700 hover:bg-green-800"
+            onClick={handlePay}
+          >
             Pay
           </Button>
         </div>
@@ -233,20 +278,23 @@ const RentPage = () => {
   );
   const [selectedRoom, setSelectedRoom] = useState("all");
 
+  // Active Business Model (Rent Due Model NO_DUE / FIXED_DUE + ₹ per day AND
+  // Rent Billing Mode CALENDAR_MONTH / JOINING_DATE_CYCLE), keyed by branch
+  // (unitId). Each branch belongs to ONE hostel, so a page listing branches
+  // of several hostels can mix both billing modes — the config is always
+  // resolved per row's branch. Always read from the backend, never hard-coded.
+  const [dueConfigByBranch, setDueConfigByBranch] = useState<Map<string, RentDueConfig>>(new Map());
+
   const [ebBillsMap, setEbBillsMap] = useState<Map<string, EBBillRow[]>>(new Map());
 
-  // NEW: the full, unfiltered raw EB-readings list (same source
+  // The full, unfiltered raw EB-readings list (same source
   // EBReadingsPage.tsx reads from). Needed because getTenantWiseEBBill
   // only reflects a room/flat's *current* MONTHLY occupants and never
-  // echoes back a checked-out DAILY tenant's informational settlement
-  // row — so that row has to be read directly from here instead.
+  // echoes back a checked-out DAILY tenant's informational settlement row.
   const [allEBReadings, setAllEBReadings] = useState<EBReading[]>([]);
 
-  // Damage shares that exist but haven't been billed into a Rent record yet
-  // (i.e. DamageTenant.rent is still null on the backend). Keyed by tenantId.
-  // Without this, the Rent page only ever read damageAmount off an already
-  // generated Rent row, so a freshly reported damage showed as ₹0 here even
-  // though it appeared correctly on the Damage/Penalty page.
+  // Damage shares that exist but haven't been billed into a Rent record yet.
+  // Keyed by tenantId.
   const [pendingDamageMap, setPendingDamageMap] = useState<Map<number, number>>(new Map());
 
   const [search, setSearch] = useState("");
@@ -259,17 +307,37 @@ const RentPage = () => {
   /* ── helpers ── */
   const normalizeStatus = (status?: string) => (status || "").toUpperCase();
 
-  const currentYear = new Date().getFullYear();
+  const currentYear  = new Date().getFullYear();
+  const currentMonth = new Date().getMonth() + 1;
 
+  // Rent can only be viewed / generated up to the CURRENT month. Later months
+  // haven't started, yet the Approximate EB mode would still hand back a bill
+  // row for every tenant — which made e.g. November show up in October.
   const yearOptions = Array.from(
-    { length: 11 },
+    { length: 6 },
     (_, index) => currentYear - 5 + index
   );
 
+  const isFuturePeriod =
+    year > currentYear || (year === currentYear && month > currentMonth);
+
+  // Hard stop: if the selected period is ever in the future (stale state,
+  // a saved filter, anything), snap straight back to the current month so
+  // Nov / Dec etc. can never be displayed before they start.
+  useEffect(() => {
+    if (year > currentYear) {
+      setYear(currentYear);
+      setMonth(currentMonth);
+    } else if (year === currentYear && month > currentMonth) {
+      setMonth(currentMonth);
+    }
+  }, [month, year, currentMonth, currentYear]);
+
   const ebBills: EBBillRow[] = useMemo(() => {
+    if (isFuturePeriod) return [];
     const key = `${month}-${year}`;
     return ebBillsMap.get(key) ?? [];
-  }, [ebBillsMap, month, year]);
+  }, [ebBillsMap, month, year, isFuturePeriod]);
 
   const tenantNameMap = useMemo(() => {
     const map = new Map<number, string>();
@@ -289,9 +357,8 @@ const RentPage = () => {
     return map;
   }, [tenants]);
 
-  // Tenant-specific monthly rent (what the Tenants page shows) keyed by
-  // tenantId. Different tenants in the *same* room can be on different
-  // negotiated rents (e.g. ₹7,000 vs ₹7,500), so this must never be
+  // Tenant-specific monthly rent keyed by tenantId. Different tenants in the
+  // *same* room can be on different negotiated rents, so this must never be
   // replaced by the room's default rentPerBed unless the tenant simply
   // doesn't have their own rent value set.
   const tenantRentMap = useMemo(() => {
@@ -307,22 +374,42 @@ const RentPage = () => {
   const resolveTenantName = (tenantId: number): string =>
     tenantNameMap.get(tenantId) ?? `Tenant ${tenantId}`;
 
-  // CHANGED: this used to be `room?.rentPerBed ?? 0` everywhere, which
-  // meant every tenant sharing a room showed the room's flat default rate
-  // instead of their own agreed rent. Now it prefers the tenant's own
-  // `monthlyRent` (same field the Tenants page displays) and only falls
-  // back to the room's rentPerBed when the tenant has no rent set.
-  //
-  // NEW: date-based proration. For the tenant's check-in month, the flat
-  // monthlyRent is pro-rated against the actual number of days in that
-  // month (dynamic, leap-year safe — see lib/rentCalculation.ts). Any
-  // later month is billed at the full monthlyRent, unchanged from before.
-  // The backend independently recomputes/enforces the same figure when a
-  // Rent record is generated, so this is the display-time mirror of that
-  // rule — every place that already called resolveTenantRent (the rent
-  // table, "Generate", and "Generate All") now shows/sends the pro-rated
-  // amount for free, with no other call sites needing to change.
+  // NEW: Joining-date-cycle preview for one tenant / period, or null when the
+  // tenant's hostel bills by CALENDAR_MONTH (or the tenant is DAILY / has no
+  // check-in date) — null means "use the existing calendar logic".
+  // The config is looked up by the ROOM'S BRANCH, so two hostels can use
+  // different modes on the same page.
+  const getCyclePreview = (
+    tenantId: number,
+    room?: Room,
+    forMonth = month,
+    forYear = year
+  ) => {
+    const tenant = tenantMap.get(Number(tenantId));
+    if (!tenant || isDailyTenant(tenant) || !tenant.checkInDate) return null;
+    const cfg = dueConfigByBranch.get(String(room?.unitId)) as unknown as BranchRentConfig | undefined;
+    const tenantRent = tenantRentMap.get(Number(tenantId));
+    const flatRent = tenantRent != null ? tenantRent : (room?.rentPerBed ?? 0);
+    return previewCycleRent({
+      monthlyRent: flatRent,
+      checkIn: parseLocalDate(tenant.checkInDate),
+      month: forMonth,
+      year: forYear,
+      config: cfg,
+    });
+  };
+
+  // Prefers the tenant's own `monthlyRent` and only falls back to the
+  // room's rentPerBed when the tenant has no rent set.
+  //  • CALENDAR_MONTH hostel: the check-in month's flat monthlyRent is
+  //    pro-rated by days (see lib/rentCalculation.ts); later months are full.
+  //  • JOINING_DATE_CYCLE hostel: every cycle is the full monthlyRent.
+  // The backend independently recomputes the same figure when a Rent record
+  // is generated.
   const resolveTenantRent = (tenantId: number, room?: Room, forMonth = month, forYear = year): number => {
+    const cyc = getCyclePreview(tenantId, room, forMonth, forYear);
+    if (cyc) return cyc.rentAmount;
+
     const tenantRent = tenantRentMap.get(Number(tenantId));
     const flatRent = tenantRent != null ? tenantRent : (room?.rentPerBed ?? 0);
     const tenant = tenantMap.get(Number(tenantId));
@@ -330,9 +417,8 @@ const RentPage = () => {
     return computeRentBreakdown(flatRent, tenant.checkInDate, forMonth, forYear).rentAmount;
   };
 
-  // NEW: full breakdown (days in month, occupied days, daily rent, etc.)
-  // for the "Rent" cell tooltip/expansion on the Rent page — see
-  // resolveTenantRent above for the rule this mirrors.
+  // Full breakdown (days in month, occupied days, daily rent, etc.)
+  // for the "Rent" cell tooltip/expansion on the Rent page (calendar mode).
   const resolveTenantRentBreakdown = (
     tenantId: number,
     room?: Room,
@@ -345,12 +431,50 @@ const RentPage = () => {
     return computeRentBreakdown(flatRent, tenant?.checkInDate, forMonth, forYear);
   };
 
-  // NEW: a "DAILY" stay tenant pays their full stay's Rent *and* an EB
-  // advance up front at check-in (Tenant.totalAmount / Tenant.ebAmount,
-  // captured by the check-in form). That advance rent must never be
-  // re-billed on the Rent page — it's already collected. The only thing
-  // that still needs settling is the gap between the EB they advanced
-  // and what they actually used:
+  // Rent Due for one tenant's row.
+  //  • A generated Rent record is the source of truth: its stored dueAmount /
+  //    dueDays (kept current by the backend until the rent is paid).
+  //  • Otherwise it's a live preview from the active Business Model — the same
+  //    figure the backend stores when the record is generated.
+  //      - JOINING_DATE_CYCLE: due date = the cycle's start date.
+  //      - CALENDAR_MONTH:     due date from the configured due day.
+  // NO_DUE always gives ₹0, and so does a DAILY-stay tenant (rent is settled
+  // at check-in).
+  const resolveTenantDue = (
+    tenantId: number,
+    room: Room | undefined,
+    rentRecord: Rent | undefined
+  ): RentDueResult => {
+    if (rentRecord) {
+      return {
+        dueDate: rentRecord.dueDate ?? null,
+        dueDays: Number(rentRecord.dueDays ?? 0),
+        dueAmount: Number(rentRecord.dueAmount ?? 0),
+        perDay: Number(rentRecord.duePerDay ?? 0),
+      };
+    }
+    const tenant = tenantMap.get(Number(tenantId));
+    if (!tenant || isDailyTenant(tenant)) return NO_DUE_RESULT;
+
+    const cyc = getCyclePreview(tenantId, room);
+    if (cyc) {
+      return {
+        dueDate: cyc.dueDate ? toISODate(cyc.dueDate) : null,
+        dueDays: cyc.dueDays,
+        dueAmount: cyc.dueAmount,
+        perDay: cyc.duePerDay,
+      } as RentDueResult;
+    }
+
+    const cfg = dueConfigByBranch.get(String(room?.unitId)) ?? NO_DUE_CONFIG;
+    return computeRentDue(cfg, tenant.checkInDate, month, year);
+  };
+
+  // A "DAILY" stay tenant pays their full stay's Rent *and* an EB
+  // advance up front at check-in (Tenant.totalAmount / Tenant.ebAmount).
+  // That advance rent must never be re-billed on the Rent page. The only
+  // thing that still needs settling is the gap between the EB they
+  // advanced and what they actually used:
   //   advanceRent = totalAmount - ebAmount   (falls back to amountPerDay*noOfDays)
   //   ebBalance   = advanceEB - actualEB     ( >0 refund owed, <0 tenant owes more)
   const isDailyTenant = (tenant?: Tenant): boolean => tenant?.tenantStay === "DAILY";
@@ -364,12 +488,8 @@ const RentPage = () => {
     return { advanceRent, advanceEB };
   };
 
-  // NEW: mirrors EBReadingsPage.tsx's tenantLastBilledReadingAll — the
-  // highest currentReading ever saved for each tenant specifically, built
-  // off the full unfiltered raw-readings list. Needed so
-  // calculateInformationalShare below can tell that a roommate was
-  // already "closed out" of a segment, exactly like the EB Readings page
-  // and CheckoutPage do.
+  // Mirrors EBReadingsPage.tsx's tenantLastBilledReadingAll — the
+  // highest currentReading ever saved for each tenant specifically.
   const tenantLastBilledReadingAll = useMemo(() => {
     const map = new Map<number, number>();
     allEBReadings.forEach((r: any) => {
@@ -382,13 +502,11 @@ const RentPage = () => {
     return map;
   }, [allEBReadings]);
 
-  // NEW: recomputes a checked-out DAILY tenant's true proportional share
+  // Recomputes a checked-out DAILY tenant's true proportional share
   // of a shared meter window (previousReading -> currentReading) — the
-  // SAME segment math EBReadingsPage.tsx / CheckoutPage.tsx use. This is
-  // only a fallback for when the backend hasn't (yet) persisted the
-  // derived unitsConsumed/ebAmount on the informational reading row
-  // itself; whenever those are already present on the row we use them
-  // directly instead (see informationalRows below).
+  // SAME segment math EBReadingsPage.tsx / CheckoutPage.tsx use. Only a
+  // fallback for when the backend hasn't persisted the derived
+  // unitsConsumed/ebAmount on the informational reading row itself.
   const calculateInformationalShare = useCallback(
     (
       targetTenantId: number,
@@ -465,16 +583,12 @@ const RentPage = () => {
     [tenantLastBilledReadingAll]
   );
 
-  // NEW: same-period informational (checkout) EB readings, keyed by
+  // Same-period informational (checkout) EB readings, keyed by
   // tenantId, one per tenant — the latest if there's more than one. A
   // tenant who transferred rooms mid-period leaves this behind in their
-  // *old* room; getTenantWiseEBBill never echoes it back (that endpoint
-  // only reflects a room's *current* occupants), so without this it's
-  // either lost entirely or shows as a disconnected "Unassigned" row
-  // under the old room. The fix folds it straight into the tenant's
-  // normal row for their *current* room instead (see rowData below) —
-  // hoisted to component scope so handleGenerateAll can bill the same
-  // combined figure it displays.
+  // *old* room; the fix folds it straight into the tenant's normal row for
+  // their *current* room (see rowData below) — hoisted to component scope
+  // so handleGenerateAll can bill the same combined figure it displays.
   const informationalByTenant = useMemo(() => {
     const map = new Map<number, any>();
     allEBReadings.forEach((r: any) => {
@@ -489,10 +603,9 @@ const RentPage = () => {
     return map;
   }, [allEBReadings, month, year]);
 
-  // NEW: resolves the ₹ amount for one informational reading — prefers
+  // Resolves the ₹ amount for one informational reading — prefers
   // whatever the backend already persisted on the row, falling back to
-  // the same proportional-segment math calculateInformationalShare uses,
-  // only when neither is present.
+  // the same proportional-segment math only when neither is present.
   const resolveInformationalAmount = useCallback(
     (tenantId: number, r: any): number => {
       const storedUnits  = Number(r.unitsConsumed ?? 0);
@@ -525,8 +638,8 @@ const RentPage = () => {
         fetchAllPages<Rent>(getRents),
         fetchAllPages<Tenant>(getTenants),
         getPendingDamageSummary().catch(() => ({} as Record<number, number>)),
-        // NEW: raw EB readings, unfiltered — this is the only place a
-        // checked-out DAILY tenant's informational settlement row lives.
+        // Raw EB readings, unfiltered — the only place a checked-out DAILY
+        // tenant's informational settlement row lives.
         fetchAllPages<EBReading>(getEBReadings).catch(() => [] as EBReading[]),
       ]);
 
@@ -543,9 +656,8 @@ const RentPage = () => {
       );
       setAllEBReadings(rawReadings);
 
-      // Month/year selection didn't change here, but the underlying
-      // room/tenant data did — so any cached EB results keyed off the
-      // old room/tenant snapshot must be dropped and re-fetched.
+      // Any cached EB results keyed off the old room/tenant snapshot must be
+      // dropped and re-fetched.
       fetchedEBKeys.current = new Set();
       setEbBillsMap(new Map());
     } catch {
@@ -559,8 +671,35 @@ const RentPage = () => {
     reload();
   }, []);
 
+  // Load the Business Model (Rent Due + Rent Billing Mode) for every branch
+  // these rooms belong to. A failed lookup falls back to NO_DUE + calendar
+  // billing, i.e. nothing extra is ever charged and billing is unchanged.
+  // NOTE: getRentDueConfig must return the raw backend object so that
+  // `rentBillingMode` is preserved (see RentDueConfigDTO).
   useEffect(() => {
     if (rooms.length === 0) return;
+    let cancelled = false;
+    const branchIds = [...new Set(rooms.map((r) => String(r.unitId)))];
+    Promise.all(
+      branchIds.map(async (id): Promise<[string, RentDueConfig]> => {
+        try {
+          return [id, (await getRentDueConfig(id)) ?? NO_DUE_CONFIG];
+        } catch {
+          return [id, NO_DUE_CONFIG];
+        }
+      })
+    ).then((entries) => {
+      if (!cancelled) setDueConfigByBranch(new Map(entries));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [rooms]);
+
+  useEffect(() => {
+    if (rooms.length === 0) return;
+
+    if (isFuturePeriod) return;
 
     const key = `${month}-${year}`;
     if (fetchedEBKeys.current.has(key)) return;
@@ -589,9 +728,6 @@ const RentPage = () => {
             try {
               // IMPORTANT: month & year must be passed through so the
               // backend can filter EB readings for the selected period.
-              // Without this the API previously returned whatever EB
-              // reading it had (in this DB, only the Aug-2026 row),
-              // which is why every month/year selection looked identical.
               const bills = await getTenantWiseEBBillWithMonthYear({
                 flatId,
                 roomId: null,
@@ -716,7 +852,7 @@ const RentPage = () => {
     };
 
     loadEBForMonth();
-  }, [rooms, tenants, month, year]);
+  }, [rooms, tenants, month, year, isFuturePeriod]);
 
   const getRoomObj = (roomNumber: string) =>
     rooms.find((r) => r.roomNumber === roomNumber);
@@ -826,32 +962,24 @@ const RentPage = () => {
   }, [ebBills, role, branchId, rooms, tenants, search]);
 
   const rowData = useMemo((): RentRow[] => {
+    // A month that hasn't started has nothing to bill or collect — no rows of
+    // any kind (EB rows, rent records, checkout rows or damage-only rows).
+    if (isFuturePeriod) return [];
+
     // Tenant IDs whose checkout settlement (informationalByTenant, above)
     // got folded straight into their current-room row while building
     // ebRows below. Tracked so the informationalRows branch further down
-    // — which still exists for the case where a checked-out tenant has
-    // *no* current room to fold into — doesn't also render them a second
-    // time as their own disconnected row.
+    // doesn't also render them a second time as their own row.
     const mergedInformationalTenantIds = new Set<number>();
 
     const ebRows: RentRow[] = filteredBills
       .map((bill): RentRow | null => {
       const b = bill as any;
 
-      // NEW: a bill with no tenantId means the backend found no *current*
-      // occupant for this room/flat (e.g. the only tenant since transferred
-      // to another room). It still computes the EB amount for the period,
-      // but has nobody real to attach, so it stamps a placeholder name
-      // ("Unassigned") — which is what used to render as a ghost row here
-      // with a fabricated room-default Rent figure and no real tenant.
-      //
-      // The real identity for that reading isn't lost though: it's the
-      // same period's checkout/settlement row in allEBReadings, which the
-      // informationalRows branch below builds a properly-attributed row
-      // from. So skip building a row here when there's no real tenantId —
-      // that branch (once it isn't wrongly suppressed, see below) is the
-      // single source of truth for this case instead of two conflicting
-      // half-rows.
+      // A bill with no tenantId means the backend found no *current*
+      // occupant for this room/flat. It stamps a placeholder name
+      // ("Unassigned"), which used to render as a ghost row. The real
+      // identity lives in the informationalRows branch below.
       if (b.tenantId == null) return null;
 
       let room = resolveRoom(bill.roomNumber);
@@ -867,25 +995,27 @@ const RentPage = () => {
         room?.id
       );
 
+      // A tenant who checks in AFTER the selected month wasn't living
+      // here yet, so no rent/EB row is shown for that month — unless a Rent
+      // record was already generated for it (that record stays the source
+      // of truth).
+      if (!rentRecord && checkedInAfterMonth(tenant?.checkInDate, month, year)) {
+        return null;
+      }
+
       const liveEB = b.amount ?? 0;
 
-      // NEW: daily-stay tenants who haven't had a Rent record generated
-      // for this period yet are handled on a completely separate branch —
-      // their "rent" is the advance already collected at check-in, not
-      // the room/tenant's monthlyRent, and what's actually outstanding is
-      // only the EB shortfall (if any) plus any pending damage.
+      // Daily-stay tenants who haven't had a Rent record generated for this
+      // period yet are handled on a separate branch — their "rent" is the
+      // advance already collected at check-in, and only the EB shortfall
+      // (if any) plus any pending damage is outstanding.
       if (tenant && isDailyTenant(tenant) && !rentRecord) {
         const { advanceRent, advanceEB } = computeDailyAdvance(tenant);
         const ebBalance = advanceEB - liveEB;
         const additionalEBDue = ebBalance < 0 ? -ebBalance : 0;
         const displayDamage = pendingDamageMap.get(Number(b.tenantId)) ?? 0;
         // The RENT column shows the full amount the tenant actually paid
-        // at check-in (rent + EB advance together — same figure the
-        // Tenants page shows under RENT/TOTAL), not just the rent-only
-        // portion. The EB column and EB BALANCE column already break the
-        // EB advance vs. actual-usage reconciliation out separately, so
-        // this doesn't double count — `advanceRent` (rent-only) is still
-        // what drives the Total/Pending math below.
+        // at check-in (rent + EB advance together).
         const totalPaidAtCheckIn = tenant.totalAmount ?? advanceRent + advanceEB;
 
         const flatNumber =
@@ -922,9 +1052,9 @@ const RentPage = () => {
         };
       }
 
-      // CHANGED: was `room?.rentPerBed ?? 0` — now uses the tenant's own
-      // monthlyRent (falls back to the room's default only if unset), so
-      // two tenants in the same room can show different rent amounts.
+      // Uses the tenant's own monthlyRent (falls back to the room's default
+      // only if unset). Calendar hostels pro-rate the check-in month;
+      // joining-date-cycle hostels bill the full cycle rent.
       const rentPerBed = resolveTenantRent(Number(b.tenantId), room);
 
       const recordTotal  = rentRecord ? Number(rentRecord.totalAmount  || 0) : 0;
@@ -934,26 +1064,16 @@ const RentPage = () => {
 
       const isPaid = normalizeStatus(rentRecord?.paymentStatus) === "PAID";
 
-      // CHANGED: once a Rent row is generated, rentRecord.ebAmount is
-      // frozen at whatever the EB reading was at that moment. If the EB
-      // reading is later corrected/edited (e.g. units or amount fixed on
-      // the EB Readings page), an already-generated but still-unpaid Rent
-      // row kept showing the old, stale ebAmount instead of the corrected
-      // one — that's why ASKING showed ₹195 here while EB Readings showed
-      // ₹325. For any rent that hasn't been fully paid yet, prefer the
-      // *current* EB reading (bill.amount) over the frozen recordEB, and
-      // recompute total/pending off that live number. A PAID rent still
-      // shows exactly what was actually billed and collected.
+      // Once a Rent row is generated, rentRecord.ebAmount is frozen at the
+      // EB reading of that moment. For any rent that hasn't been fully paid
+      // yet, prefer the *current* EB reading (bill.amount) over the frozen
+      // recordEB and recompute total/pending off that live number. A PAID
+      // rent still shows exactly what was actually billed and collected.
 
       let displayEB = rentRecord ? (isPaid ? recordEB : liveEB) : liveEB;
 
-      // NEW: fold in a same-period checkout settlement left behind in a
-      // room this tenant has since transferred out of (see
-      // informationalByTenant above). getTenantWiseEBBill only reflects
-      // this room's *current* occupants, so that old-room reading never
-      // reaches `liveEB` on its own — merge it here so the tenant's
-      // current-room row carries the combined EB figure in one place,
-      // rather than a second disconnected row under the old room name.
+      // Fold in a same-period checkout settlement left behind in a room this
+      // tenant has since transferred out of (see informationalByTenant).
       // Skip once PAID: that figure is already final and collected.
       const infoReading = informationalByTenant.get(Number(b.tenantId));
       if (infoReading && !isPaid) {
@@ -962,15 +1082,16 @@ const RentPage = () => {
       }
 
       const displayRent   = rentRecord ? recordRent   : rentPerBed;
+      // Rent Due Model: due amount for overdue days (₹0 under NO_DUE).
+      const due = resolveTenantDue(Number(b.tenantId), room, rentRecord);
       // Once a Rent row exists, its damageAmount is the source of truth.
-      // Until then, fall back to unbilled DamageTenant shares for this
-      // tenant so a reported damage is visible before "Generate" is clicked.
+      // Until then, fall back to unbilled DamageTenant shares for this tenant.
       const displayDamage = rentRecord
         ? recordDamage
         : (pendingDamageMap.get(Number(b.tenantId)) ?? 0);
       const displayTotal  = rentRecord
-        ? (isPaid ? recordTotal : displayRent + displayEB + displayDamage)
-        : rentPerBed + displayEB + displayDamage;
+        ? (isPaid ? recordTotal : displayRent + displayEB + displayDamage + due.dueAmount)
+        : rentPerBed + displayEB + displayDamage + due.dueAmount;
 
       const currentPaid   = Number(rentRecord?.paidAmount || 0);
       const currentStatus = normalizeStatus(rentRecord?.paymentStatus);
@@ -981,7 +1102,7 @@ const RentPage = () => {
           : currentStatus === "PARTIAL"
           ? displayTotal - currentPaid
           : displayTotal
-        : rentPerBed + displayEB + displayDamage;
+        : rentPerBed + displayEB + displayDamage + due.dueAmount;
 
       const { previousPending } = rentRecord
         ? computePreviousPending(b.tenantId, month, year, rents)
@@ -997,6 +1118,11 @@ const RentPage = () => {
           return flatBill?.flatNumber ?? String(room.flatId);
         })();
 
+      // NEW: joining-date-cycle hostels can't bill a cycle that hasn't started.
+      const cyclePreview = !rentRecord ? getCyclePreview(Number(b.tenantId), room) : null;
+      const generateBlockedReason =
+        cyclePreview && !cyclePreview.billable ? cyclePreview.reason : undefined;
+
       return {
         tenantId:      b.tenantId,
         tenantName:    b.tenantName ?? resolveTenantName(Number(b.tenantId)),
@@ -1006,6 +1132,9 @@ const RentPage = () => {
         rentPerBed:    displayRent,
         displayEB,
         damageAmount:  displayDamage,
+        dueAmount:     due.dueAmount,
+        dueDays:       due.dueDays,
+        duePerDay:     due.perDay,
         total:         displayTotal,
         paid:          currentPaid,
         previousPending,
@@ -1015,12 +1144,11 @@ const RentPage = () => {
           : currentPending,
         rentRecord,
         unitId:        room?.unitId,
-        // CHANGED: was `b.amount ?? 0` — now the merged displayEB (raw
-        // bill amount plus any folded-in checkout settlement) so that
-        // "Generate" bills the same combined figure shown on-screen,
-        // instead of silently dropping the folded-in portion.
+        // The merged displayEB (raw bill amount plus any folded-in checkout
+        // settlement) so "Generate" bills the same combined figure shown.
         amount:        displayEB,
         paymentStatus: rentRecord?.paymentStatus,
+        generateBlockedReason,
       };
       })
       .filter((r): r is RentRow => r !== null);
@@ -1113,6 +1241,9 @@ const RentPage = () => {
           displayEB:       recordEB,
           rentPerBed:      recordRent,
           damageAmount:    recordDamage,
+          dueAmount:       Number(r.dueAmount ?? 0),
+          dueDays:         Number(r.dueDays ?? 0),
+          duePerDay:       Number(r.duePerDay ?? 0),
           total:           recordTotal,
           paid:            currentPaid,
           previousPending,
@@ -1125,17 +1256,10 @@ const RentPage = () => {
         };
       });
 
-    // NEW: DAILY-stay tenants who have a checkout/settlement EB reading
-    // for this exact month/year, and — unlike the common case just above,
-    // which folds that reading straight into the tenant's current-room
-    // row — have no current room at all to fold it into (fully checked
-    // out of the property, not just transferred between rooms). Pulled
-    // straight from the raw EB readings list (allEBReadings), same source
-    // EBReadingsPage.tsx reads from, and classified with the same
-    // isInformationalReading rule: tenantId != null && isCheckout === true.
-    // `informationalByTenant` is the same component-level map the merge
-    // step above already used, so a tenant it already folded in doesn't
-    // also get a second, disconnected row here.
+    // DAILY-stay tenants who have a checkout/settlement EB reading for this
+    // exact month/year, and have no current room to fold it into (fully
+    // checked out of the property). Pulled straight from the raw EB readings
+    // list, classified with isInformationalReading.
     const informationalRows: RentRow[] = Array.from(informationalByTenant.entries())
       .map(([tenantIdRaw, r]) => {
         const tenantId = Number(tenantIdRaw);
@@ -1143,11 +1267,7 @@ const RentPage = () => {
 
         const tenant   = tenantMap.get(tenantId);
 
-        // Only DAILY-stay tenants settle through the check-in
-        // advance/checkout-reading flow this row represents. A MONTHLY
-        // tenant's own checkout writes a room-wide row with no tenantId
-        // (see EBReadingsPage.tsx), so it would never reach here anyway —
-        // this guard is just defense in case of legacy/odd data.
+        // Only DAILY-stay tenants settle through this flow.
         if (!tenant || !isDailyTenant(tenant)) return null;
 
         const room =
@@ -1177,8 +1297,7 @@ const RentPage = () => {
           : tenants.filter((t) => String(t.roomId) === String(r.roomId));
 
         // Prefer a real value the backend already persisted on this row;
-        // only recompute client-side (same proportional-segment math the
-        // EB Readings page uses) when both are missing/zero.
+        // only recompute client-side when both are missing/zero.
         const storedUnits  = Number(r.unitsConsumed ?? 0);
         const storedAmount = Number(r.ebAmount ?? 0);
 
@@ -1227,9 +1346,7 @@ const RentPage = () => {
       .filter((r): r is RentRow => r !== null);
 
     // Tenants with an unbilled damage share but no EB bill row and no Rent
-    // row yet for this month (e.g. damage reported before any EB reading
-    // exists) would otherwise never show up on this page at all. Surface
-    // them as their own rows so the pending damage is still visible.
+    // row yet for this month would otherwise never show up on this page.
     const coveredTenantIds = new Set<number>([
       ...ebRows.map((r) => r.tenantId),
       ...orphanRows.map((r) => r.tenantId),
@@ -1253,9 +1370,8 @@ const RentPage = () => {
         if (!searchStr.includes(search.toLowerCase())) return null;
 
         const damageAmount = pendingDamageMap.get(Number(tenantId)) ?? 0;
-        // CHANGED: was `room?.rentPerBed ?? 0` — now uses the tenant's own
-        // monthlyRent so a damage-only row shows their actual rent too.
-        // A daily-stay tenant's "rent" here is their already-paid advance.
+        // Uses the tenant's own monthlyRent so a damage-only row shows their
+        // actual rent too. A daily-stay tenant's "rent" is their already-paid advance.
         const rentPerBed = tenant && isDailyTenant(tenant)
           ? (tenant.totalAmount ?? (() => {
               const { advanceRent, advanceEB } = computeDailyAdvance(tenant);
@@ -1307,11 +1423,13 @@ const RentPage = () => {
     selectedRoom,
     month,
     year,
+    isFuturePeriod,
     rents,
     search,
     tenantNameMap,
     tenantRentMap,
     pendingDamageMap,
+    dueConfigByBranch,
     allEBReadings,
     calculateInformationalShare,
     informationalByTenant,
@@ -1342,6 +1460,13 @@ const RentPage = () => {
   }, [rooms]);
 
   const handleGenerate = async (bill: RentRow) => {
+    if (isFuturePeriod) {
+      return toast.error(`Rent can't be generated for ${MONTHS[month - 1]} ${year} — that month hasn't started yet`);
+    }
+    // NEW: joining-date-cycle hostel whose cycle hasn't started yet.
+    if (bill.generateBlockedReason) {
+      return toast.error(bill.generateBlockedReason);
+    }
     let room = getRoomObj(bill.roomNumber);
     if (!room) {
       const tenant = tenants.find((t) => Number(t.id) === bill.tenantId);
@@ -1350,19 +1475,13 @@ const RentPage = () => {
 
     if (!room) return toast.error("Room not found for this tenant");
 
-    // NEW: for a daily-stay tenant, Rent was already collected at
-    // check-in — only the EB shortfall (if any) should be billed here.
-    // rentAmount is left at 0 so the generated record never double-charges
-    // the advance the tenant already paid.
+    // For a daily-stay tenant, Rent was already collected at check-in —
+    // only the EB shortfall (if any) should be billed here.
     const tenant = tenants.find((t) => Number(t.id) === bill.tenantId);
     const isDaily = tenant && isDailyTenant(tenant);
     const rentAmount = isDaily ? 0 : resolveTenantRent(bill.tenantId, room);
-    // CHANGED: bill.amount holds the EB figure from getTenantWiseEBBill
-    // for ordinary bill-derived daily rows. For a row that instead came
-    // from an informational reading (bill.fromInformationalReading), the
-    // computed EB share already lives in bill.displayEB / bill.amount —
-    // both were set to the same grossAmount when the row was built — so
-    // this still resolves correctly without a separate branch.
+    // bill.amount holds the EB figure. For a row built from an informational
+    // reading, the computed EB share is already in bill.displayEB / bill.amount.
     const ebAmount = isDaily ? Math.max(0, -(bill.ebBalance ?? 0)) : bill.amount;
 
     try {
@@ -1371,22 +1490,26 @@ const RentPage = () => {
         roomId:     String(room.id),
         rentMonth:  month,
         rentYear:   year,
-        // CHANGED: was `room.rentPerBed` — now the tenant's own monthlyRent
-        // (with room.rentPerBed only as a fallback) so the generated Rent
-        // record is billed at the tenant's actual agreed rent, or 0 for a
-        // daily-stay tenant whose rent is already covered by their advance.
         rentAmount,
         ebAmount,
       });
       toast.success(`Rent generated for ${bill.tenantName}`);
       reload();
-    } catch {
-      toast.error("Failed to generate rent");
+    } catch (e: any) {
+      // The server rejects cycles that are before joining / not started yet.
+      toast.error(e?.response?.data?.message || "Failed to generate rent");
     }
   };
 
   const handleGenerateAll = async () => {
+    if (isFuturePeriod) {
+      return toast.error(`Rent can't be generated for ${MONTHS[month - 1]} ${year} — that month hasn't started yet`);
+    }
     if (!confirm("Generate rent for all tenants?")) return;
+
+    // NEW: tenants skipped because their joining-date cycle hasn't started.
+    let skippedCycle = 0;
+
     const billsToGenerate = ebBills.filter((bill) => {
       const bAny = bill as any;
       let room = getRoomObj(bill.roomNumber);
@@ -1394,18 +1517,30 @@ const RentPage = () => {
         const tenant = tenants.find((t) => Number(t.id) === Number(bAny.tenantId));
         if (tenant) room = getRoomById(tenant.roomId);
       }
-      return !getRentStatus(bAny.tenantId, bill.roomNumber, room?.id);
+      // Never generate for a tenant who checks in after the selected month.
+      const billTenant = bAny.tenantId != null ? tenantMap.get(Number(bAny.tenantId)) : undefined;
+      if (checkedInAfterMonth(billTenant?.checkInDate, month, year)) return false;
+      if (getRentStatus(bAny.tenantId, bill.roomNumber, room?.id)) return false;
+
+      // NEW: skip (don't fail the batch for) cycles that haven't started.
+      if (bAny.tenantId != null) {
+        const cyc = getCyclePreview(Number(bAny.tenantId), room);
+        if (cyc && !cyc.billable) {
+          skippedCycle++;
+          return false;
+        }
+      }
+      return true;
     });
 
     // Tenant IDs whose checkout settlement gets folded into their
     // current-room bill in the main pass below — tracked so the second
-    // pass (for tenants with no current room to fold into) doesn't also
-    // generate a duplicate record for the same reading. Mirrors
-    // rowData's mergedInformationalTenantIds.
+    // pass doesn't also generate a duplicate record for the same reading.
     const mergedInformationalTenantIds = new Set<number>();
 
     try {
-      await Promise.all(
+      // allSettled: one tenant failing must not abort the rest of the batch.
+      const results = await Promise.allSettled(
         billsToGenerate.map(async (bill) => {
           const b = bill as any;
           let room = getRoomObj(bill.roomNumber);
@@ -1417,10 +1552,8 @@ const RentPage = () => {
 
           const tenant = tenants.find((t) => Number(t.id) === Number(b.tenantId));
           if (tenant && isDailyTenant(tenant)) {
-            // NEW: skip daily-stay tenants who don't owe an EB shortfall —
-            // nothing to generate for them this run. Anyone who does owe
-            // is billed for the shortfall only, with rentAmount 0 (see
-            // handleGenerate for the reasoning).
+            // Skip daily-stay tenants who don't owe an EB shortfall.
+            // Anyone who does owe is billed for the shortfall only, rentAmount 0.
             const { advanceEB } = computeDailyAdvance(tenant);
             const ebBalance = advanceEB - (b.amount ?? 0);
             if (ebBalance >= 0) return;
@@ -1435,10 +1568,8 @@ const RentPage = () => {
             return;
           }
 
-          // NEW: fold in the same same-period checkout settlement the
-          // Rent table already merges into this tenant's displayed EB
-          // (see the mergedInformationalTenantIds comment in rowData) —
-          // otherwise "Generate All" would bill less than what's shown.
+          // Fold in the same same-period checkout settlement the Rent table
+          // already merges into this tenant's displayed EB.
           let ebAmount = b.amount ?? 0;
           const infoReading = informationalByTenant.get(Number(b.tenantId));
           if (infoReading) {
@@ -1451,19 +1582,16 @@ const RentPage = () => {
             roomId:     String(room.id),
             rentMonth:  month,
             rentYear:   year,
-            // CHANGED: was `room.rentPerBed` — see handleGenerate above.
             rentAmount: resolveTenantRent(Number(b.tenantId), room),
             ebAmount,
           });
         })
       );
+      const failed = results.filter((r) => r.status === "rejected").length;
 
-      // NEW: "Generate All" is driven off ebBills (getTenantWiseEBBill),
-      // which never includes a checked-out tenant's informational reading.
-      // Sweep those in as a second pass — but only for tenants who weren't
-      // already folded into a current-room bill above (i.e. tenants with
-      // no current room at all to fold into), so nobody gets billed twice
-      // for the same reading.
+      // "Generate All" is driven off ebBills, which never includes a
+      // checked-out tenant's informational reading. Sweep those in as a
+      // second pass — only for tenants not already folded in above.
       await Promise.all(
         Array.from(informationalByTenant.entries()).map(async ([tenantIdRaw, r]) => {
           const tenantId = Number(tenantIdRaw);
@@ -1471,9 +1599,6 @@ const RentPage = () => {
 
           const tenant = tenants.find((t) => Number(t.id) === tenantId);
           if (!tenant || !isDailyTenant(tenant)) return;
-          // Skip if a Rent record already exists for this tenant/room/period
-          // (covers the case where this run itself, or an earlier one,
-          // already generated it).
           const room =
             (r.roomId != null ? getRoomById(r.roomId) : undefined) ??
             getRoomById(tenant.roomId);
@@ -1505,7 +1630,14 @@ const RentPage = () => {
         })
       );
 
-      toast.success("All rents generated");
+      const notes: string[] = [];
+      if (skippedCycle > 0) notes.push(`${skippedCycle} skipped (cycle not started)`);
+      if (failed > 0) notes.push(`${failed} failed`);
+      if (notes.length > 0) {
+        toast.warning(`Rents generated — ${notes.join(", ")}`);
+      } else {
+        toast.success("All rents generated");
+      }
       reload();
     } catch {
       toast.error("Failed generating rents");
@@ -1563,15 +1695,22 @@ const RentPage = () => {
   const pageSize = 10;
   const paginatedRows = rowData.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
-  // CHANGED: total page count, used both to bound the "Next" button and
-  // to build the numbered page list below.
+  // Total page count, used both to bound the "Next" button and to build
+  // the numbered page list below.
   const totalPages = Math.max(1, Math.ceil(rowData.length / pageSize));
 
-  // CHANGED: builds a windowed list of 1-indexed page numbers with "..."
-  // collapsing for longer runs — e.g. [1, 2, 3, 4, '...', 53] near the
-  // start, or [1, '...', 5, 6, 7, '...', 53] in the middle. Replaces the
-  // old control, which only ever rendered the current page number and
-  // had no way to jump ahead past page+1.
+  // Go back to page 1 whenever a filter changes, and never sit on a page
+  // that no longer exists (e.g. after the row count shrinks).
+  useEffect(() => {
+    setCurrentPage(0);
+  }, [selectedBranch, selectedRoom, month, year, search]);
+
+  useEffect(() => {
+    if (currentPage > totalPages - 1) setCurrentPage(totalPages - 1);
+  }, [currentPage, totalPages]);
+
+  // Windowed list of 1-indexed page numbers with "..." collapsing for
+  // longer runs — e.g. [1, 2, 3, 4, '...', 53].
   const getPageNumbers = (current: number, total: number): (number | "...")[] => {
     if (total <= 7) {
       return Array.from({ length: total }, (_, i) => i + 1);
@@ -1599,7 +1738,9 @@ const RentPage = () => {
 
         .rt-header { margin-bottom: 24px; display: flex; justify-content: space-between; align-items: flex-end; }
         .rt-title { font-size: 24px; font-weight: 700; color: #0f172a; margin-bottom: 4px; }
-        .rt-subtitle { font-size: 13px; color: #64748b; font-weight: 500; }
+        /* A11Y: all #64748b / #94a3b8 greys below were bumped to #475569 or
+           #64748b-on-white so they clear the 4.5:1 contrast ratio. */
+        .rt-subtitle { font-size: 13px; color: #475569; font-weight: 500; }
 
         .rt-layout { display: flex; flex-direction: column; gap: 24px; align-items: stretch; }
         @media (min-width: 1536px) { .rt-layout { flex-direction: row; } .rt-content { flex: 1; min-width: 0; } .rt-sidebar { width: 340px; flex-shrink: 0; } }
@@ -1609,69 +1750,67 @@ const RentPage = () => {
         .rt-panel-title { font-size: 15px; font-weight: 700; color: #0f172a; }
 
         .rt-table { width: 100%; border-collapse: collapse; min-width: 1300px; }
-        .rt-table th { font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; padding: 14px 20px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fafafa; letter-spacing: 0.5px; }
+        .rt-table th { font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; padding: 14px 20px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fafafa; letter-spacing: 0.5px; }
         .rt-table td { padding: 14px 20px; border-bottom: 1px solid #f8fafc; vertical-align: middle; }
         .rt-table tr:hover { background: #fdfcff; }
+        .rt-empty { color: #475569; }
 
         .rt-avatar { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; margin-right: 12px; flex-shrink: 0; }
         .rt-tenant-name { font-size: 13px; font-weight: 600; color: #0f172a; }
-        .rt-tenant-phone { font-size: 11px; color: #64748b; margin-top: 2px; }
+        .rt-tenant-phone { font-size: 11px; color: #475569; margin-top: 2px; }
 
         .rt-room { font-size: 13px; font-weight: 600; color: #0f172a; }
         .rt-room-type { font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 4px; display: inline-block; margin-top: 4px; }
         .rt-branch { font-size: 13px; font-weight: 500; color: #0f172a; }
-        .rt-branch-sub { font-size: 11px; color: #64748b; margin-top: 2px; }
+        .rt-branch-sub { font-size: 11px; color: #475569; margin-top: 2px; }
         .rt-value { font-size: 13px; font-weight: 600; color: #0f172a; }
-        .rt-value.muted { color: #94a3b8; font-weight: 500; }
+        .rt-value.muted { color: #64748b; font-weight: 500; }
         .rt-date { font-size: 13px; font-weight: 500; color: #475569; }
 
         .rt-status { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; background: #fff; }
         .rt-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; }
-        .rt-status.paid { color: #16a34a; }
-        .rt-status.paid::before { background: #16a34a; }
-        .rt-status.pending { color: #f97316; }
-        .rt-status.pending::before { background: #f97316; }
-        .rt-status.overdue { color: #e11d48; }
-        .rt-status.overdue::before { background: #e11d48; }
-        .rt-status.not-due { color: #3b82f6; }
-        .rt-status.not-due::before { background: #3b82f6; }
-        .rt-status.ungenerated { color: #64748b; }
-        .rt-status.ungenerated::before { background: #64748b; }
+        .rt-status.paid { color: #15803d; }
+        .rt-status.paid::before { background: #15803d; }
+        .rt-status.pending { color: #c2410c; }
+        .rt-status.pending::before { background: #c2410c; }
+        .rt-status.overdue { color: #be123c; }
+        .rt-status.overdue::before { background: #be123c; }
+        .rt-status.not-due { color: #1d4ed8; }
+        .rt-status.not-due::before { background: #1d4ed8; }
+        .rt-status.ungenerated { color: #475569; }
+        .rt-status.ungenerated::before { background: #475569; }
 
-        /* NEW: EB-balance badges for daily-stay tenants */
+        /* EB-balance badges for daily-stay tenants */
         .rt-eb-badge { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 20px; display: inline-block; }
-        .rt-eb-badge.refund { color: #16a34a; background: #f0fdf4; }
-        .rt-eb-badge.due    { color: #e11d48; background: #fef2f2; }
-        .rt-eb-badge.even   { color: #64748b; background: #f8fafc; }
+        .rt-eb-badge.refund { color: #15803d; background: #f0fdf4; }
+        .rt-eb-badge.due    { color: #be123c; background: #fef2f2; }
+        .rt-eb-badge.even   { color: #475569; background: #f8fafc; }
 
         .rt-chart-container { padding: 20px; display: flex; flex-direction: column; align-items: center; position: relative; }
 
         .rt-sum-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px dashed #e2e8f0; }
         .rt-sum-item:last-child { border-bottom: none; }
 
-        /* CHANGED: pagination bar can now hold many numbered buttons
-           (1 2 3 4 … 53), so let the row wrap on narrow screens instead
-           of overflowing, and give every page button a consistent
-           min-width so single- and double-digit pages line up. The
-           "..." marker gets its own non-interactive look. */
+        /* Pagination bar can hold many numbered buttons (1 2 3 4 … 53). */
         .rt-page-row { flex-wrap: wrap; }
         .rt-page-btn {
           width: 32px; height: 32px; min-width: 32px; border-radius: 6px;
           border: 1px solid #e2e8f0; display: flex; align-items: center;
-          justify-content: center; color: #64748b; background: #fff;
+          justify-content: center; color: #475569; background: #fff;
           font-weight: 500; font-size: 14px; cursor: pointer;
         }
         .rt-page-btn:hover:not(:disabled) { background: #f8fafc; }
+        .rt-page-btn:focus-visible { outline: 2px solid #5200FF; outline-offset: 2px; }
         .rt-page-btn:disabled { opacity: 0.5; cursor: not-allowed; }
         .rt-page-btn.active { background: #5200FF; border-color: #5200FF; color: #fff; }
-        .rt-page-ellipsis { cursor: default; color: #94a3b8; }
+        .rt-page-ellipsis { cursor: default; color: #64748b; }
       `}</style>
 
       <div className="rt-wrap">
         <div className="rt-header">
           <div>
             <h1 className="rt-title">Rent Management</h1>
-            <p className="rt-subtitle">Home <ChevronRight size={12} className="inline opacity-50" /> Rent</p>
+            <p className="rt-subtitle">Home <ChevronRight size={12} className="inline opacity-50" aria-hidden="true" /> Rent</p>
           </div>
         </div>
 
@@ -1679,7 +1818,7 @@ const RentPage = () => {
           <div>
             <div className="rt-panel">
               <div className="rt-panel-header">
-                <div className="rt-panel-title">Rent Collection</div>
+                <h2 className="rt-panel-title">Rent Collection</h2>
                 <div className="flex gap-2">
                   {hasAccess && (
                     <Button size="sm" className="h-8 bg-[#5200FF] hover:bg-[#4200cc] text-white" onClick={handleGenerateAll}>
@@ -1689,10 +1828,13 @@ const RentPage = () => {
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 p-4 border-b border-[#f1f5f9] bg-white flex-wrap">
+              <div className="rent-mobile-filters flex items-center gap-3 p-4 border-b border-[#f1f5f9] bg-white flex-wrap">
                 <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[150px]">
                   <Select value={selectedBranch} onValueChange={(v) => { setSelectedBranch(v); setSelectedRoom("all"); }} disabled={!hasAccess || (role !== "ADMIN" && role !== "SUPER_ADMIN")}>
-                    <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600">
+                    {/* A11Y: Radix renders each trigger as a <button role="combobox">
+                        with no text label of its own, which Lighthouse flags as
+                        "Buttons do not have an accessible name". */}
+                    <SelectTrigger aria-label="Filter by branch" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600">
                       <SelectValue placeholder="All Branches" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1709,7 +1851,7 @@ const RentPage = () => {
                     value={selectedRoom}
                     onValueChange={setSelectedRoom}
                   >
-                    <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600">
+                    <SelectTrigger aria-label="Filter by room" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600">
                       <SelectValue placeholder="All Rooms" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1723,20 +1865,34 @@ const RentPage = () => {
 
                 <div className="flex items-center bg-white border border-[#e2e8f0] rounded-md h-9 w-[130px] px-0">
                    <Select value={String(month)} onValueChange={(v) => setMonth(Number(v))}>
-                    <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600">
+                    <SelectTrigger aria-label="Filter by month" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       {MONTHS.map((m, i) => (
-                        <SelectItem key={i} value={String(i + 1)}>{m}</SelectItem>
+                        <SelectItem
+                          key={i}
+                          value={String(i + 1)}
+                          disabled={year === currentYear && i + 1 > currentMonth}
+                        >
+                          {m}
+                        </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </div>
 
                 <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[110px]">
-                  <Select value={String(year)} onValueChange={(v) => setYear(Number(v))}>
-                    <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600">
+                  <Select
+                    value={String(year)}
+                    onValueChange={(v) => {
+                      const y = Number(v);
+                      setYear(y);
+                      // Switching to the current year must never leave a later month selected.
+                      if (y === currentYear && month > currentMonth) setMonth(currentMonth);
+                    }}
+                  >
+                    <SelectTrigger aria-label="Filter by year" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full font-medium text-slate-600">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1748,18 +1904,20 @@ const RentPage = () => {
                 </div>
 
                 <div className="flex bg-white border border-[#e2e8f0] rounded-md h-9 px-3 w-[200px] items-center">
-                  <Search size={14} className="text-slate-400 mr-2" />
+                  <Search size={14} className="text-slate-500 mr-2" aria-hidden="true" />
                   <input
                     type="text"
                     placeholder="Search tenant or room..."
+                    aria-label="Search tenant or room"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    className="border-0 bg-transparent outline-none text-sm w-full font-medium text-slate-600 placeholder:font-normal"
+                    className="border-0 bg-transparent outline-none text-sm w-full font-medium text-slate-600 placeholder:font-normal placeholder:text-slate-500"
                   />
                 </div>
 
                 <button
-                  className="flex items-center gap-1.5 text-sm text-[#64748b] font-medium hover:text-[#0f172a] ml-auto"
+                  type="button"
+                  className="flex items-center gap-1.5 text-sm text-[#475569] font-medium hover:text-[#0f172a] ml-auto"
                   onClick={() => {
                     setSelectedBranch(role !== "ADMIN" && branchId ? String(branchId) : "all");
                     setSelectedRoom("all");
@@ -1768,36 +1926,37 @@ const RentPage = () => {
                     setYear(new Date().getFullYear());
                   }}
                 >
-                  <RefreshCw size={14} /> Clear Filters
+                  <RefreshCw size={14} aria-hidden="true" /> Clear Filters
                 </button>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="rt-table">
+                  <caption className="sr-only">Rent collection for {MONTHS[month - 1]} {year}</caption>
                   <thead>
                     <tr>
-                      <th>TENANT</th>
-                      <th>ROOM</th>
-                      <th>BRANCH</th>
-                      <th>RENT (₹)</th>
-                      <th>EB (₹)</th>
-                      <th>DAMAGE (₹)</th>
-                      <th>EB BALANCE</th>
-                      <th>TOTAL (₹)</th>
-                      <th>STATUS</th>
-                      <th>PENDING (₹)</th>
-                      <th>ACTIONS</th>
+                      <th scope="col">TENANT</th>
+                      <th scope="col">ROOM</th>
+                      <th scope="col">BRANCH</th>
+                      <th scope="col">RENT (₹)</th>
+                      <th scope="col">EB (₹)</th>
+                      <th scope="col">DAMAGE (₹)</th>
+                      <th scope="col">DUE (₹)</th>
+                      <th scope="col">EB BALANCE</th>
+                      <th scope="col">TOTAL (₹)</th>
+                      <th scope="col">STATUS</th>
+                      <th scope="col">PENDING (₹)</th>
+                      <th scope="col">ACTIONS</th>
                     </tr>
                   </thead>
                   <tbody>
                     {paginatedRows.length === 0 ? (
-                      <tr><td colSpan={11} className="text-center py-12 text-slate-400">No rent records found for {MONTHS[month - 1]} {year}.</td></tr>
+                      <tr><td colSpan={12} className="text-center py-12 rt-empty">No rent records found for {MONTHS[month - 1]} {year}.</td></tr>
                     ) : (
                       paginatedRows.map((row, i) => {
-                        // NEW: daily-stay tenants who haven't had a Rent
-                        // record generated yet get their own status —
-                        // "EB Due" when they owe the shortfall, otherwise
-                        // "Settled" (fully covered or owed a refund).
+                        // Daily-stay tenants who haven't had a Rent record
+                        // generated yet get their own status — "EB Due" when
+                        // they owe the shortfall, otherwise "Settled".
                         let sStatus: string;
                         let statusClass: string;
                         let displayStatus: string;
@@ -1820,7 +1979,9 @@ const RentPage = () => {
                         }
 
                         const initials = row.tenantName.substring(0, 2).toUpperCase();
-                        const colors = ['bg-indigo-100 text-indigo-600', 'bg-emerald-100 text-emerald-600', 'bg-rose-100 text-rose-600', 'bg-amber-100 text-amber-600'];
+                        // A11Y: the -600 text shades on -100 backgrounds were under
+                        // 4.5:1 (emerald/rose/amber especially); darker shades used.
+                        const colors = ['bg-indigo-100 text-indigo-700', 'bg-emerald-100 text-emerald-700', 'bg-rose-100 text-rose-700', 'bg-amber-100 text-amber-800'];
                         const avatarClass = colors[i % colors.length];
 
                         const roomObj = getRoomObj(row.roomNumber) || getRoomById(row.rentRecord?.roomId ?? 0);
@@ -1830,7 +1991,7 @@ const RentPage = () => {
                           <tr key={row.tenantId + "-" + row.roomNumber}>
                             <td>
                               <div className="flex items-center">
-                                <div className={`rt-avatar ${avatarClass}`}>{initials}</div>
+                                <div className={`rt-avatar ${avatarClass}`} aria-hidden="true">{initials}</div>
                                 <div>
                                   <div className="rt-tenant-name">{row.tenantName}</div>
                                   <div className="rt-tenant-phone">{row.tenantPhone}</div>
@@ -1839,7 +2000,7 @@ const RentPage = () => {
                             </td>
                             <td>
                               <div className="rt-room">{row.roomNumber}</div>
-                              <div className={`rt-room-type ${isAc ? 'bg-green-100 text-green-700' : 'bg-indigo-100 text-indigo-700'}`}>
+                              <div className={`rt-room-type ${isAc ? 'bg-green-100 text-green-800' : 'bg-indigo-100 text-indigo-700'}`}>
                                 {isAc ? 'AC' : 'Non-AC'}
                               </div>
                             </td>
@@ -1849,14 +2010,26 @@ const RentPage = () => {
 
                             <td>
                               <span className="rt-value">{new Intl.NumberFormat('en-IN').format(Math.round(row.rentPerBed))}</span>
-                              {/* NEW: for the tenant's check-in month, show the pro-ration
-                                  (occupied days / days in that month) behind the rent figure —
-                                  see resolveTenantRentBreakdown / lib/rentCalculation.ts. */}
+                              {/* Sub-label behind the rent figure:
+                                  • JOINING_DATE_CYCLE hostel → the billing cycle's dates
+                                  • CALENDAR_MONTH hostel     → pro-ration for the check-in month */}
                               {!row.isDaily && (() => {
+                                const cyc = getCyclePreview(row.tenantId, roomObj);
+                                if (cyc) {
+                                  if (!cyc.start || !cyc.end) return null;
+                                  return (
+                                    <div
+                                      className="text-[10px] text-indigo-700 mt-0.5"
+                                      title={`Joining-date cycle · ${cyc.days} days · full monthly rent`}
+                                    >
+                                      {fmtDate(cyc.start)} → {fmtDate(cyc.end)}
+                                    </div>
+                                  );
+                                }
                                 const breakdown = resolveTenantRentBreakdown(row.tenantId, roomObj);
                                 if (!breakdown.proRated) return null;
                                 return (
-                                  <div className="text-[10px] text-indigo-500 mt-0.5" title={`Check-in ${breakdown.checkInDate ?? ""} · Daily rent ₹${breakdown.dailyRent.toFixed(2)}`}>
+                                  <div className="text-[10px] text-indigo-700 mt-0.5" title={`Check-in ${breakdown.checkInDate ?? ""} · Daily rent ₹${breakdown.dailyRent.toFixed(2)}`}>
                                     Pro-rated: {breakdown.occupiedDays}/{breakdown.daysInMonth} days
                                   </div>
                                 );
@@ -1869,6 +2042,23 @@ const RentPage = () => {
                                   ? new Intl.NumberFormat('en-IN').format(Math.round(row.damageAmount))
                                   : '—'}
                               </span>
+                            </td>
+                            <td>
+                              {/* Due Amount, shown separately from rent/EB/damage; it is
+                                  part of TOTAL and PENDING only when it is above ₹0
+                                  (i.e. FIXED_DUE with overdue days). */}
+                              {(row.dueAmount ?? 0) > 0 ? (
+                                <>
+                                  <span className="rt-value text-rose-700">
+                                    {new Intl.NumberFormat('en-IN').format(Math.round(row.dueAmount ?? 0))}
+                                  </span>
+                                  <div className="text-[10px] text-rose-700 mt-0.5">
+                                    {row.dueDays} day{row.dueDays === 1 ? "" : "s"} × ₹{new Intl.NumberFormat('en-IN').format(row.duePerDay ?? 0)}
+                                  </div>
+                                </>
+                              ) : (
+                                <span className="rt-value muted">—</span>
+                              )}
                             </td>
                             <td>
                               {row.isDaily && row.ebBalance !== undefined ? (
@@ -1903,33 +2093,35 @@ const RentPage = () => {
                 </table>
               </div>
 
-              <div className="flex items-center justify-between px-5 py-4 border-t border-[#f1f5f9]">
-                <div className="text-[13px] text-[#64748b]">
+              <div className="rent-mobile-pagination flex items-center justify-between px-5 py-4 border-t border-[#f1f5f9]">
+                <div className="text-[13px] text-[#475569]" aria-live="polite">
                   Showing {paginatedRows.length === 0 ? 0 : currentPage * pageSize + 1} to {Math.min((currentPage + 1) * pageSize, rowData.length)} of {rowData.length} records
                 </div>
-                {/* CHANGED: numbered pagination row (1 2 3 … n) replacing
-                    the old control, which only ever showed the current
-                    page number and could only ever jump to page+2 via
-                    the "next" arrow. Prev/Next stay on either end and
-                    disable correctly at the first/last page. */}
-                <div className="flex gap-2 rt-page-row">
+                {/* Numbered pagination row (1 2 3 … n). Prev/Next stay on
+                    either end and disable correctly at the first/last page. */}
+                <nav aria-label="Pagination" className="flex gap-2 rt-page-row">
                   <button
+                    type="button"
                     className="rt-page-btn"
+                    aria-label="Previous page"
                     disabled={currentPage === 0}
                     onClick={() => setCurrentPage(p => Math.max(0, p - 1))}
                   >
-                    &#8249;
+                    <span aria-hidden="true">&#8249;</span>
                   </button>
 
                   {pageNumbers.map((p, idx) =>
                     p === "..." ? (
-                      <span key={`ellipsis-${idx}`} className="rt-page-btn rt-page-ellipsis">
+                      <span key={`ellipsis-${idx}`} className="rt-page-btn rt-page-ellipsis" aria-hidden="true">
                         <MoreHorizontal size={14} />
                       </span>
                     ) : (
                       <button
+                        type="button"
                         key={p}
                         className={`rt-page-btn ${p === currentPage + 1 ? "active" : ""}`}
+                        aria-label={`Page ${p}`}
+                        aria-current={p === currentPage + 1 ? "page" : undefined}
                         onClick={() => setCurrentPage(p - 1)}
                       >
                         {p}
@@ -1938,13 +2130,15 @@ const RentPage = () => {
                   )}
 
                   <button
+                    type="button"
                     className="rt-page-btn"
+                    aria-label="Next page"
                     disabled={currentPage + 1 >= totalPages}
                     onClick={() => setCurrentPage(p => Math.min(totalPages - 1, p + 1))}
                   >
-                    &#8250;
+                    <span aria-hidden="true">&#8250;</span>
                   </button>
-                </div>
+                </nav>
               </div>
             </div>
           </div>

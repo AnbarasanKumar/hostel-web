@@ -535,8 +535,13 @@ export default function Login() {
           .pg-right {
             width: 100%;
             padding: 32px 24px;
-            justify-content: flex-start;
+            justify-content: center;
             overflow-y: auto;
+          }
+          .form-container {
+            width: 100%;
+            max-width: 420px;
+            margin: auto;
           }
           .form-title { font-size: 34px; }
           .form-subtitle { margin-bottom: 26px; }
@@ -547,16 +552,17 @@ export default function Login() {
       `}</style>
 
       <div className="pg-root">
+        {/* Decorative brand panel (hidden on mobile) */}
         <div className="pg-left">
-          <div className="arch-bg" />
-          <div className="arch-bg-2" />
+          <div className="arch-bg" aria-hidden="true" />
+          <div className="arch-bg-2" aria-hidden="true" />
 
-          <div className="h-lines">
+          <div className="h-lines" aria-hidden="true">
             {Array.from({ length: 12 }).map((_, i) => <span key={i} />)}
           </div>
 
           <div className="pg-badge">
-            <div className="pg-badge-icon">🏡</div>
+            <div className="pg-badge-icon" aria-hidden="true">🏡</div>
             <span className="pg-badge-text">Est. 2014</span>
           </div>
 
@@ -571,10 +577,12 @@ export default function Login() {
           </div>
         </div>
 
-        <div className="pg-right">
+        {/* Lighthouse: "Document does not have a main landmark" —
+            the form panel is the page's main content, so it is now <main>. */}
+        <main className="pg-right">
           <div className="form-container">
             <div className="form-eyebrow">
-              <div className="eyebrow-line" />
+              <div className="eyebrow-line" aria-hidden="true" />
               <span className="eyebrow-text">Staff Portal</span>
             </div>
 
@@ -588,7 +596,7 @@ export default function Login() {
               <div className="field-group">
                 <label className="field-label" htmlFor="email">
                   Email Address
-                  <span className="field-label-dot" />
+                  <span className="field-label-dot" aria-hidden="true" />
                 </label>
                 <div className="field-input-wrap">
                   <input
@@ -607,7 +615,7 @@ export default function Login() {
               <div className="field-group">
                 <label className="field-label" htmlFor="password">
                   Password
-                  <span className="field-label-dot" />
+                  <span className="field-label-dot" aria-hidden="true" />
                 </label>
                 <div className="field-input-wrap">
                   <input
@@ -628,7 +636,7 @@ export default function Login() {
                     aria-pressed={showPassword}
                     tabIndex={0}
                   >
-                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                    {showPassword ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
                   </button>
                 </div>
                 <div style={{ textAlign: "right", marginTop: "10px" }}>
@@ -647,8 +655,8 @@ export default function Login() {
               </div>
 
               {error && (
-                <div className="error-banner">
-                  <span className="error-icon">⚠</span>
+                <div className="error-banner" role="alert">
+                  <span className="error-icon" aria-hidden="true">⚠</span>
                   <span className="error-text">{error}</span>
                 </div>
               )}
@@ -658,7 +666,7 @@ export default function Login() {
                   <div className="btn-inner">
                     {loading ? (
                       <>
-                        <span className="spinner" />
+                        <span className="spinner" aria-hidden="true" />
                         Signing in…
                       </>
                     ) : (
@@ -679,7 +687,7 @@ export default function Login() {
               <strong>Brindhavanam PG Hostel</strong> &nbsp;·&nbsp; &copy; {new Date().getFullYear()}
             </div>
           </div>
-        </div>
+        </main>
       </div>
     </>
   );

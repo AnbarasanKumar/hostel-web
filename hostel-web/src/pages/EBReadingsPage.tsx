@@ -1033,54 +1033,61 @@ const getFlatStartingReading = useCallback(
   };
 
   /* ─── DELETE ────────────────────────────────────────────── */
-  const handleDelete = async (id: string, flatId?: number, roomId?: number) => {
-    try {
-      if (flatId) {
-        await deleteEBReadingsByFlat(flatId);
-        toast.success("Flat readings deleted");
-      } else if (roomId) {
-        await deleteEBReadingsByRoom(roomId);
-        toast.success("Room readings deleted");
-      } else {
-        await deleteEBReading(id);
-        toast.success("Reading deleted");
-      }
-      reload();
-    } catch {
-      toast.error("Failed to delete readings");
+const handleDelete = async (id: string, flatId?: number, roomId?: number) => {
+  try {
+    if (flatId) {
+      await deleteEBReadingsByFlat(flatId, selMonth, selYear);
+      toast.success("Flat readings deleted for selected month");
+    } else if (roomId) {
+      await deleteEBReadingsByRoom(roomId, selMonth, selYear);
+      toast.success("Room readings deleted for selected month");
+    } else {
+      await deleteEBReading(id);
+      toast.success("Reading deleted");
     }
-  };
+    reload();
+  } catch {
+    toast.error("Failed to delete readings");
+  }
+};
 
-  const handleDeleteReadingClick = (row: any) => {
-    // An informational row is deleted BY ID ONLY. The room/flat variants
-    // wipe every reading for that room or flat, which would destroy the
-    // room's real billing history just to remove one record line.
-    if (row.informational) {
-      askConfirm(
-        "Remove this checkout record?",
-        () => handleDelete(String(row.id)),
-        {
-          description:
-            "This only removes the record of the daily tenant's checkout. No bill is affected.",
-          confirmLabel: "Remove",
-          danger: true,
-        }
-      );
-      return;
-    }
-
+const handleDeleteReadingClick = (row: any) => {
+  // An informational row is deleted BY ID ONLY.
+  if (row.informational) {
     askConfirm(
-      "Delete this EB reading?",
-      () => {
-        handleDelete(
-          String(row.id),
-          row.flatId ? Number(row.flatId) : undefined,
-          row.roomId ? Number(row.roomId) : undefined
-        );
-      },
-      { description: "This action cannot be undone.", confirmLabel: "Delete", danger: true }
+      "Remove this checkout record?",
+      () => handleDelete(String(row.id)),
+      {
+        description:
+          "This only removes the record of the daily tenant's checkout. No bill is affected.",
+        confirmLabel: "Remove",
+        danger: true,
+      }
     );
-  };
+    return;
+  }
+
+  const monthLabel = new Date(selYear, selMonth - 1, 1).toLocaleString("en-US", {
+    month: "long",
+    year: "numeric",
+  });
+
+  askConfirm(
+    "Delete this EB reading?",
+    () => {
+      handleDelete(
+        String(row.id),
+        row.flatId ? Number(row.flatId) : undefined,
+        row.roomId ? Number(row.roomId) : undefined
+      );
+    },
+    {
+      description: `This deletes the ${row.flatId ? "flat" : "room"}'s readings for ${monthLabel} only. This action cannot be undone.`,
+      confirmLabel: "Delete",
+      danger: true,
+    }
+  );
+};
 
   /* ─── WHATSAPP ──────────────────────────────────────────── */
   const handleSendWhatsApp = async (roomId: string) => {
@@ -1193,6 +1200,17 @@ const getFlatStartingReading = useCallback(
   // the numbered page list below.
   const totalPages = Math.max(1, Math.ceil(filteredTenantRows.length / pageSize));
 
+  // Go back to page 1 whenever the filters change, and never sit on a
+  // page that no longer exists (e.g. after deleting the last row of the
+  // last page).
+  useEffect(() => {
+    setCurrentPage(0);
+  }, [selectedBranch, selectedRoomId, selMonth, selYear]);
+
+  useEffect(() => {
+    if (currentPage > totalPages - 1) setCurrentPage(totalPages - 1);
+  }, [currentPage, totalPages]);
+
   const getPageNumbers = (current: number, total: number): (number | "...")[] => {
     if (total <= 7) {
       return Array.from({ length: total }, (_, i) => i + 1);
@@ -1225,33 +1243,40 @@ const getFlatStartingReading = useCallback(
         @media (min-width: 1536px) { .eb-layout { flex-direction: row; } .eb-content { flex: 1; min-width: 0; } .eb-sidebar { width: 340px; flex-shrink: 0; } }
 
         .eb-panel { background: #fff; border-radius: 16px; border: 1px solid #f1f5f9; box-shadow: 0 1px 3px rgba(0,0,0,0.02); overflow: hidden; margin-bottom: 24px; }
-        .eb-panel-header { padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f1f5f9; }
+        .eb-panel-header { padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid #f1f5f9; }
         .eb-panel-title { font-size: 16px; font-weight: 700; color: #0f172a; }
 
         .eb-table { width: 100%; border-collapse: collapse; min-width: 900px; }
-        .eb-table th { font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; padding: 14px 20px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fafafa; letter-spacing: 0.5px; }
+        /* A11Y: header text darkened from #64748b to #475569 so it clears
+           the 4.5:1 contrast ratio on the #fafafa header background. */
+        .eb-table th { font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; padding: 14px 20px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fafafa; letter-spacing: 0.5px; }
         .eb-table td { padding: 14px 20px; border-bottom: 1px solid #f8fafc; vertical-align: middle; }
         .eb-table tr:hover { background: #fdfcff; }
 
         .eb-room-name { font-size: 13px; font-weight: 600; color: #0f172a; }
-        .eb-tenant-name { font-size: 12px; color: #64748b; margin-top: 2px; }
+        .eb-tenant-name { font-size: 12px; color: #475569; margin-top: 2px; }
         .eb-reading-val { font-size: 13px; font-weight: 600; color: #0f172a; }
         .eb-amount { font-size: 13px; font-weight: 600; color: #0f172a; }
+        .eb-empty { color: #475569; }
 
+        /* A11Y: every status badge text colour was re-picked so it meets
+           4.5:1 against its own tinted background (orange #f97316 and
+           green #16a34a were both below that). */
         .eb-status { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; }
-        .eb-status.collected { color: #16a34a; background: #f0fdf4; border: 1px solid #bbf7d0; }
-        .eb-status.pending { color: #f97316; background: #fff7ed; border: 1px solid #fed7aa; }
-        .eb-status.not-read { color: #64748b; background: #f1f5f9; border: 1px solid #e2e8f0; }
+        .eb-status.collected { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; }
+        .eb-status.pending { color: #c2410c; background: #fff7ed; border: 1px solid #fed7aa; }
+        .eb-status.not-read { color: #475569; background: #f1f5f9; border: 1px solid #e2e8f0; }
         .eb-status.prepaid { color: #0369a1; background: #f0f9ff; border: 1px solid #bae6fd; }
-        .eb-status.due { color: #f97316; background: #fff7ed; border: 1px solid #fed7aa; }
-        .eb-status.refund { color: #16a34a; background: #f0fdf4; border: 1px solid #bbf7d0; }
+        .eb-status.due { color: #c2410c; background: #fff7ed; border: 1px solid #fed7aa; }
+        .eb-status.refund { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; }
         .eb-status.settled { color: #0369a1; background: #f0f9ff; border: 1px solid #bae6fd; }
-        .eb-status.pay { color: #f97316; background: #fff7ed; border: 1px solid #fed7aa; }
+        .eb-status.pay { color: #c2410c; background: #fff7ed; border: 1px solid #fed7aa; }
 
         .eb-row-informational td { background: #fcfdff; }
         .eb-daily-tag { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; color: #0369a1; background: #f0f9ff; border: 1px solid #bae6fd; letter-spacing: 0.3px; }
 
-        .eb-action-btn { width: 28px; height: 28px; min-width: 28px; border-radius: 6px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; color: #64748b; background: #fff; cursor: pointer; transition: all 0.2s; flex-shrink: 0; padding: 0; line-height: 0; font-size: 12px; font-weight: 600; }
+        .eb-action-btn { width: 28px; height: 28px; min-width: 28px; border-radius: 6px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; color: #475569; background: #fff; cursor: pointer; transition: all 0.2s; flex-shrink: 0; padding: 0; line-height: 0; font-size: 12px; font-weight: 600; }
+        .eb-action-btn:focus-visible { outline: 2px solid #5200FF; outline-offset: 2px; }
         .eb-action-btn svg {
           display: inline-block !important;
           visibility: visible !important;
@@ -1260,8 +1285,8 @@ const getFlatStartingReading = useCallback(
           height: 14px !important;
           min-width: 14px !important;
           min-height: 14px !important;
-          stroke: #64748b !important;
-          color: #64748b !important;
+          stroke: #475569 !important;
+          color: #475569 !important;
           flex-shrink: 0 !important;
           pointer-events: none;
         }
@@ -1272,7 +1297,7 @@ const getFlatStartingReading = useCallback(
 
         .eb-pagination-row { flex-wrap: wrap; }
         .eb-page-ellipsis { cursor: default; background: transparent; border-color: transparent; }
-        .eb-page-ellipsis svg { stroke: #94a3b8 !important; color: #94a3b8 !important; }
+        .eb-page-ellipsis svg { stroke: #64748b !important; color: #64748b !important; }
 
         .eb-chart-container { padding: 20px; }
 
@@ -1286,16 +1311,16 @@ const getFlatStartingReading = useCallback(
           <div>
             <div className="eb-panel">
               <div className="eb-panel-header">
-                <div className="eb-panel-title">EB Readings List</div>
+                <h1 className="eb-panel-title">EB Readings List</h1>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" onClick={handleDownloadExcel} className="h-8">
-                    <Download size={14} className="mr-2" /> Export
+                    <Download size={14} className="mr-2" aria-hidden="true" /> Export
                   </Button>
                   {hasAccess && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button size="sm" className="h-8 bg-[#5200FF] hover:bg-[#4200cc] text-white">
-                          <Plus size={14} className="mr-2" /> Add EB Reading
+                          <Plus size={14} className="mr-2" aria-hidden="true" /> Add EB Reading
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
@@ -1308,10 +1333,12 @@ const getFlatStartingReading = useCallback(
               </div>
 
               {/* Filters */}
-              <div className="flex items-center gap-3 p-4 border-b border-[#f1f5f9] bg-[#fafafa]">
+              <div className="flex flex-wrap items-center gap-3 p-4 border-b border-[#f1f5f9] bg-[#fafafa]">
                 <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[180px]">
                   <Select value={selectedBranch} onValueChange={setSelectedBranch} disabled={!hasAccess || !canPickBranch}>
-                    <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
+                    {/* A11Y: Radix renders the trigger as a <button role="combobox">
+                        with no text label of its own, so Lighthouse flags it. */}
+                    <SelectTrigger aria-label="Filter by branch" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
                       <SelectValue placeholder="All Branches" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1325,7 +1352,7 @@ const getFlatStartingReading = useCallback(
 
                 <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[150px]">
                   <Select value={selectedRoomId} onValueChange={setSelectedRoomId}>
-                    <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
+                    <SelectTrigger aria-label="Filter by room" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
                       <SelectValue placeholder="All Rooms" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1346,7 +1373,7 @@ const getFlatStartingReading = useCallback(
                       setSelMonth(m);
                     }}
                   >
-                    <SelectTrigger className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
+                    <SelectTrigger aria-label="Filter by month and year" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
                       <SelectValue placeholder="Select month" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1357,33 +1384,40 @@ const getFlatStartingReading = useCallback(
                   </Select>
                 </div>
 
-                <button className="flex items-center gap-1.5 text-sm text-[#64748b] font-medium hover:text-[#0f172a]" onClick={() => {
-                  setSelectedBranch(defaultBranch);
-                  setSelectedRoomId("all");
-                  setSelMonth(now.getMonth() + 1);
-                  setSelYear(now.getFullYear());
-                }}>
-                  <RefreshCw size={14} /> Clear
+                <button
+                  type="button"
+                  className="flex items-center gap-1.5 text-sm text-[#475569] font-medium hover:text-[#0f172a]"
+                  onClick={() => {
+                    setSelectedBranch(defaultBranch);
+                    setSelectedRoomId("all");
+                    setSelMonth(now.getMonth() + 1);
+                    setSelYear(now.getFullYear());
+                  }}
+                >
+                  <RefreshCw size={14} aria-hidden="true" /> Clear
                 </button>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="eb-table">
+                  <caption className="sr-only">EB readings for the selected month</caption>
                   <thead>
                     <tr>
-                      <th>ROOM / BED</th>
-                      <th>PREV READING</th>
-                      <th>CURR READING</th>
-                      <th>UNITS</th>
-                      <th>AMOUNT (₹)</th>
-                      <th>STATUS</th>
-                      <th>ACTIONS</th>
+                      <th scope="col">ROOM / BED</th>
+                      <th scope="col">PREV READING</th>
+                      <th scope="col">CURR READING</th>
+                      <th scope="col">UNITS</th>
+                      <th scope="col">AMOUNT (₹)</th>
+                      <th scope="col">STATUS</th>
+                      <th scope="col">ACTIONS</th>
                     </tr>
                   </thead>
                   <tbody>
                     {paginatedRows.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="text-center py-12 text-slate-400">No EB readings found.</td>
+                        {/* A11Y: was text-slate-400 (#94a3b8, ~2.6:1 on white);
+                            now #475569 (~7.5:1). */}
+                        <td colSpan={7} className="text-center py-12 eb-empty">No EB readings found.</td>
                       </tr>
                     ) : (
                       paginatedRows.map((row, i) => {
@@ -1456,7 +1490,7 @@ const getFlatStartingReading = useCallback(
                               )}
                             </td>
                             <td>
-                              <div className={`eb-status ${status.toLowerCase()}`}>
+                              <div className={`eb-status ${status.toLowerCase().replace(/\s+/g, "-")}`}>
                                 {informational
                                   ? (status === "Pay" ? "Pay" : status === "Refund" ? "Refund" : "Settled")
                                   : status}
@@ -1466,17 +1500,29 @@ const getFlatStartingReading = useCallback(
                               <div className="flex gap-2">
                                 {/* No bill to send for a settled daily stay. */}
                                 {!informational && (
-                                  <button className="eb-action-btn" onClick={() => handleSendWhatsApp(row.roomId)} title="Send Bill">
-                                    <Send size={14} />
+                                  <button
+                                    type="button"
+                                    className="eb-action-btn"
+                                    onClick={() => handleSendWhatsApp(row.roomId)}
+                                    title="Send Bill"
+                                    aria-label={`Send bill for room ${rName} on WhatsApp`}
+                                  >
+                                    <Send size={14} aria-hidden="true" />
                                   </button>
                                 )}
                                 {hasAccess && (
                                   <button
+                                    type="button"
                                     className="eb-action-btn"
                                     onClick={() => handleDeleteReadingClick(row)}
                                     title={informational ? "Remove record" : "Delete"}
+                                    aria-label={
+                                      informational
+                                        ? `Remove checkout record for room ${rName}`
+                                        : `Delete EB reading for room ${rName}`
+                                    }
                                   >
-                                    <Trash2 size={14} />
+                                    <Trash2 size={14} aria-hidden="true" />
                                   </button>
                                 )}
                               </div>
@@ -1489,28 +1535,35 @@ const getFlatStartingReading = useCallback(
                 </table>
               </div>
 
-              <div className="flex items-center justify-between px-5 py-4 border-t border-[#f1f5f9]">
-                <div className="text-[13px] text-[#64748b]">
+              <div className="eb-mobile-pagination flex items-center justify-between px-5 py-4 border-t border-[#f1f5f9]">
+                <div className="text-[13px] text-[#475569]" aria-live="polite">
                   Showing {paginatedRows.length === 0 ? 0 : currentPage * pageSize + 1} to {Math.min((currentPage + 1) * pageSize, filteredTenantRows.length)} of {filteredTenantRows.length} readings
                 </div>
-                <div className="flex gap-2 eb-pagination-row">
+                {/* A11Y: pagination wrapped in a labelled <nav>; the icon-only
+                    prev/next buttons and numbered buttons now have names. */}
+                <nav aria-label="Pagination" className="flex gap-2 eb-pagination-row">
                   <button
+                    type="button"
                     className="eb-action-btn w-8"
+                    aria-label="Previous page"
                     disabled={currentPage === 0}
                     onClick={() => setCurrentPage(p => Math.max(0, p - 1))}
                   >
-                    <ChevronLeft size={14} />
+                    <ChevronLeft size={14} aria-hidden="true" />
                   </button>
 
                   {pageNumbers.map((p, idx) =>
                     p === "..." ? (
-                      <span key={`ellipsis-${idx}`} className="eb-action-btn w-8 eb-page-ellipsis">
+                      <span key={`ellipsis-${idx}`} className="eb-action-btn w-8 eb-page-ellipsis" aria-hidden="true">
                         <MoreHorizontal size={14} />
                       </span>
                     ) : (
                       <button
+                        type="button"
                         key={p}
                         className={`eb-action-btn w-8 ${p === currentPage + 1 ? "active" : ""}`}
+                        aria-label={`Page ${p}`}
+                        aria-current={p === currentPage + 1 ? "page" : undefined}
                         onClick={() => setCurrentPage(p - 1)}
                       >
                         {p}
@@ -1519,13 +1572,15 @@ const getFlatStartingReading = useCallback(
                   )}
 
                   <button
+                    type="button"
                     className="eb-action-btn w-8"
+                    aria-label="Next page"
                     disabled={currentPage + 1 >= totalPages}
                     onClick={() => setCurrentPage(p => Math.min(totalPages - 1, p + 1))}
                   >
-                    <ChevronRight size={14} />
+                    <ChevronRight size={14} aria-hidden="true" />
                   </button>
-                </div>
+                </nav>
               </div>
             </div>
           </div>
@@ -1535,15 +1590,15 @@ const getFlatStartingReading = useCallback(
           <>
 
             <Dialog open={addOpen} onOpenChange={open => { setAddOpen(open); if (!open) resetAddDialog(); }}>
-              <DialogContent className="sm:max-w-[860px] max-h-[90vh] overflow-hidden rounded-2xl p-0 [&>button]:hidden">
-                <div className="relative max-h-[90vh] overflow-y-auto p-6">
+              <DialogContent className="eb-add-mobile-dialog sm:max-w-[860px] max-h-[90vh] overflow-hidden rounded-2xl p-0 [&>button]:hidden">
+                <div className="eb-add-mobile-scroll relative max-h-[90vh] overflow-y-auto p-6">
                   <DialogClose asChild>
                     <button
                       type="button"
                       aria-label="Close"
-                      className="absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+                      className="absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
                     >
-                      <X className="h-4 w-4 shrink-0" />
+                      <X className="h-4 w-4 shrink-0" aria-hidden="true" />
                     </button>
                   </DialogClose>
 
@@ -1570,7 +1625,7 @@ const getFlatStartingReading = useCallback(
                               setFlatSearch("");
                             }}
                           >
-                            <SelectTrigger className="rounded-lg"><SelectValue placeholder="Select Branch" /></SelectTrigger>
+                            <SelectTrigger aria-label="Branch" className="rounded-lg"><SelectValue placeholder="Select Branch" /></SelectTrigger>
                             <SelectContent>
                               {branches.map(b => (
                                 <SelectItem key={b.id} value={String(b.id)}>{b.unitName}</SelectItem>
@@ -1593,12 +1648,12 @@ const getFlatStartingReading = useCallback(
                           onValueChange={val => { setFormFlatId(val); setFlatSearch(""); }}
                           disabled={canPickBranch && !formBranchId}
                         >
-                          <SelectTrigger className="rounded-lg">
+                          <SelectTrigger aria-label="Flat" className="rounded-lg">
                             <SelectValue placeholder={canPickBranch && !formBranchId ? "Select branch first" : "Select Flat"} />
                           </SelectTrigger>
                           <SelectContent>
                             <div className="px-2 py-1.5 sticky top-0 bg-background z-10">
-                              <Input placeholder="Search flat..." value={flatSearch}
+                              <Input placeholder="Search flat..." aria-label="Search flat" value={flatSearch}
                                 onChange={e => setFlatSearch(e.target.value)}
                                 onKeyDown={e => e.stopPropagation()}
                                 className="h-8 text-sm rounded-lg" autoFocus />
@@ -1638,12 +1693,13 @@ const getFlatStartingReading = useCallback(
                           </div>
                           <div className="grid grid-cols-2 gap-4">
                             <div className="space-y-1.5">
-                              <Label className="text-xs font-medium text-muted-foreground">Previous</Label>
-                              <Input className="rounded-lg bg-white" value={flatSharedPrev} readOnly />
+                              <Label htmlFor="eb-flat-prev" className="text-xs font-medium text-muted-foreground">Previous</Label>
+                              <Input id="eb-flat-prev" className="rounded-lg bg-white" value={flatSharedPrev} readOnly />
                             </div>
                             <div className="space-y-1.5">
-                              <Label className="text-xs font-medium text-muted-foreground">Current</Label>
+                              <Label htmlFor="eb-flat-curr" className="text-xs font-medium text-muted-foreground">Current</Label>
                               <Input
+                                id="eb-flat-curr"
                                 className="rounded-lg bg-white"
                                 placeholder="Enter current reading"
                                 value={flatSharedCurr}
@@ -1662,12 +1718,13 @@ const getFlatStartingReading = useCallback(
                             <div className="eb-flat-room-title">Room {row.roomNumber} — AC Meter</div>
                             <div className="grid grid-cols-2 gap-4">
                               <div className="space-y-1.5">
-                                <Label className="text-xs font-medium text-muted-foreground">AC Previous</Label>
-                                <Input className="rounded-lg bg-white" value={row.acPreviousReading} readOnly />
+                                <Label htmlFor={`eb-ac-prev-${row.roomId}`} className="text-xs font-medium text-muted-foreground">AC Previous</Label>
+                                <Input id={`eb-ac-prev-${row.roomId}`} className="rounded-lg bg-white" value={row.acPreviousReading} readOnly />
                               </div>
                               <div className="space-y-1.5">
-                                <Label className="text-xs font-medium text-muted-foreground">AC Current</Label>
+                                <Label htmlFor={`eb-ac-curr-${row.roomId}`} className="text-xs font-medium text-muted-foreground">AC Current</Label>
                                 <Input
+                                  id={`eb-ac-curr-${row.roomId}`}
                                   className="rounded-lg bg-white"
                                   placeholder="Enter AC current reading"
                                   value={row.acCurrentReading}
@@ -1687,12 +1744,12 @@ const getFlatStartingReading = useCallback(
                             onValueChange={val => { setFormRoomId(val); setRoomSearch(""); }}
                             disabled={canPickBranch && !formBranchId}
                           >
-                            <SelectTrigger className="rounded-lg">
+                            <SelectTrigger aria-label="Room" className="rounded-lg">
                               <SelectValue placeholder={canPickBranch && !formBranchId ? "Select branch first" : "Select room"} />
                             </SelectTrigger>
                             <SelectContent>
                               <div className="px-2 py-1.5 sticky top-0 bg-background z-10">
-                                <Input placeholder="Search room..." value={roomSearch}
+                                <Input placeholder="Search room..." aria-label="Search room" value={roomSearch}
                                   onChange={e => setRoomSearch(e.target.value)}
                                   onKeyDown={e => e.stopPropagation()}
                                   className="h-8 text-sm rounded-lg" autoFocus />
@@ -1722,8 +1779,9 @@ const getFlatStartingReading = useCallback(
                             are active in the room. */}
                         <div className="grid grid-cols-2 gap-4">
                           <div className="space-y-1.5">
-                            <Label className="text-xs font-medium text-muted-foreground">Previous</Label>
+                            <Label htmlFor="eb-room-prev" className="text-xs font-medium text-muted-foreground">Previous</Label>
                             <Input
+                              id="eb-room-prev"
                               className="rounded-lg"
                               placeholder="Previous"
                               value={formPrevReading}
@@ -1731,8 +1789,8 @@ const getFlatStartingReading = useCallback(
                             />
                           </div>
                           <div className="space-y-1.5">
-                            <Label className="text-xs font-medium text-muted-foreground">Current</Label>
-                            <Input className="rounded-lg" placeholder="Current" value={formCurrReading}
+                            <Label htmlFor="eb-room-curr" className="text-xs font-medium text-muted-foreground">Current</Label>
+                            <Input id="eb-room-curr" className="rounded-lg" placeholder="Current" value={formCurrReading}
                               onChange={e => setFormCurrReading(e.target.value)} />
                           </div>
                         </div>
@@ -1740,12 +1798,12 @@ const getFlatStartingReading = useCallback(
                         {selectedRoomObj?.hostelType === "AC" && (
                           <div className="grid grid-cols-2 gap-4">
                             <div className="space-y-1.5">
-                              <Label className="text-xs font-medium text-muted-foreground">AC Previous</Label>
-                              <Input className="rounded-lg" type="number" placeholder="Previous" value={formAcPrev} readOnly />
+                              <Label htmlFor="eb-room-ac-prev" className="text-xs font-medium text-muted-foreground">AC Previous</Label>
+                              <Input id="eb-room-ac-prev" className="rounded-lg" type="number" placeholder="Previous" value={formAcPrev} readOnly />
                             </div>
                             <div className="space-y-1.5">
-                              <Label className="text-xs font-medium text-muted-foreground">AC Current</Label>
-                              <Input className="rounded-lg" type="number" placeholder="Current" value={formAcCurr}
+                              <Label htmlFor="eb-room-ac-curr" className="text-xs font-medium text-muted-foreground">AC Current</Label>
+                              <Input id="eb-room-ac-curr" className="rounded-lg" type="number" placeholder="Current" value={formAcCurr}
                                 onChange={e => setFormAcCurr(e.target.value)} />
                             </div>
                           </div>
@@ -1755,20 +1813,20 @@ const getFlatStartingReading = useCallback(
 
                     <div className="flex items-center gap-2">
                       <Label className="text-xs font-medium text-muted-foreground">Mode:</Label>
-                      <Button size="sm" className="rounded-lg" variant={manualMode ? "secondary" : "outline"} onClick={() => setManualMode(false)}>Automatic</Button>
-                      <Button size="sm" className="rounded-lg" variant={manualMode ? "outline" : "secondary"} onClick={() => setManualMode(true)}>Manual</Button>
+                      <Button size="sm" className="rounded-lg" variant={manualMode ? "secondary" : "outline"} aria-pressed={!manualMode} onClick={() => setManualMode(false)}>Automatic</Button>
+                      <Button size="sm" className="rounded-lg" variant={manualMode ? "outline" : "secondary"} aria-pressed={manualMode} onClick={() => setManualMode(true)}>Manual</Button>
                     </div>
 
                     {manualMode && (
                       <div className="space-y-2">
-                        <Label className="text-xs font-medium text-muted-foreground">Unit Rate (₹)</Label>
+                        <Label htmlFor="eb-unit-rate" className="text-xs font-medium text-muted-foreground">Unit Rate (₹)</Label>
                         {(!formFlatId || formFlatId === "all") ? (
-                          <Input className="rounded-lg" type="number" value={roomManualRates[formRoomId] ?? ""}
+                          <Input id="eb-unit-rate" className="rounded-lg" type="number" value={roomManualRates[formRoomId] ?? ""}
                             onChange={e => setRoomManualRates(prev => ({ ...prev, [formRoomId]: Number(e.target.value) }))}
                             placeholder="Enter rate for this room" />
                         ) : (
                           // One meter, one rate — applies to the whole flat.
-                          <Input className="rounded-lg" type="number" value={manualRate}
+                          <Input id="eb-unit-rate" className="rounded-lg" type="number" value={manualRate}
                             onChange={e => setManualRate(Number(e.target.value))}
                             placeholder="Enter unit rate for this flat's shared meter" />
                         )}
@@ -1797,9 +1855,9 @@ const getFlatStartingReading = useCallback(
               <button
                 type="button"
                 aria-label="Close"
-                className="absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+                className="absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
               >
-                <X className="h-4 w-4 shrink-0" />
+                <X className="h-4 w-4 shrink-0" aria-hidden="true" />
               </button>
             </DialogClose>
             <DialogHeader>
@@ -1835,16 +1893,16 @@ const getFlatStartingReading = useCallback(
               <button
                 type="button"
                 aria-label="Close"
-                className="absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+                className="absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
               >
-                <X className="h-4 w-4 shrink-0" />
+                <X className="h-4 w-4 shrink-0" aria-hidden="true" />
               </button>
             </DialogClose>
             <DialogHeader>
               <DialogTitle>Upload EB Excel</DialogTitle>
               <DialogDescription>Upload Excel file with RoomNumber, Previous, Current, AcPrevious, AcCurrent, EbRate columns</DialogDescription>
             </DialogHeader>
-            <Input className="rounded-lg" type="file" accept=".xlsx, .xls" onChange={handleFileUpload} />
+            <Input className="rounded-lg" type="file" accept=".xlsx, .xls" aria-label="Upload EB readings Excel file" onChange={handleFileUpload} />
             <DialogFooter>
               <DialogClose asChild><Button variant="outline" className="rounded-lg">Cancel</Button></DialogClose>
             </DialogFooter>

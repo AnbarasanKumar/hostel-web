@@ -133,6 +133,7 @@ function BedCountPicker({ value, onChange }: { value: string; onChange: (v: stri
     <Input
       type="number"
       min={1}
+      aria-label="Total beds"
       placeholder="e.g. 2"
       value={value}
       className="rounded-lg"
@@ -163,6 +164,7 @@ function FlatAssignmentField({
         <button
           type="button"
           disabled={!unitId}
+          aria-pressed={value.mode === "direct"}
           onClick={() => onChange({ ...EMPTY_FLAT_ASSIGNMENT, mode: "direct" })}
           style={{
             flex: 1, padding: "8px 10px", borderRadius: 8, fontSize: 12.5, fontWeight: 600,
@@ -177,6 +179,7 @@ function FlatAssignmentField({
         <button
           type="button"
           disabled={!unitId}
+          aria-pressed={value.mode === "flat"}
           onClick={() => onChange({ ...value, mode: "flat" })}
           style={{
             flex: 1, padding: "8px 10px", borderRadius: 8, fontSize: 12.5, fontWeight: 600,
@@ -197,7 +200,7 @@ function FlatAssignmentField({
               value={value.flatId}
               onValueChange={(v) => onChange({ ...value, flatId: v, newFlatNumber: "" })}
             >
-              <SelectTrigger className="rounded-lg"><SelectValue placeholder="Select an existing Flat" /></SelectTrigger>
+              <SelectTrigger className="rounded-lg" aria-label="Existing flat"><SelectValue placeholder="Select an existing Flat" /></SelectTrigger>
               <SelectContent>
                 {flatsForBranch.map(f => (
                   <SelectItem key={f.id} value={String(f.id)}>{f.flatNumber}</SelectItem>
@@ -206,6 +209,7 @@ function FlatAssignmentField({
             </Select>
           )}
           <Input
+            aria-label="New flat number"
             placeholder={flatsForBranch.length > 0 ? "...or type a new Flat Number" : "Flat Number (will be created)"}
             value={value.newFlatNumber}
             className="rounded-lg"
@@ -265,14 +269,16 @@ function RoomEntryRow({
           type="button"
           onClick={onRemove}
           title="Remove this room"
+          aria-label="Remove this room"
           style={{ position: "absolute", top: 8, right: 8, background: "transparent", border: "none", cursor: "pointer", padding: 4 }}
         >
-          <Trash2 size={14} color="#ef4444" />
+          <Trash2 size={14} color="#ef4444" aria-hidden="true" />
         </button>
       )}
 
       <Field label="Room Name" required>
         <Input
+          aria-label="Room name"
           placeholder="e.g. HALL, Room-1"
           value={entry.suffix}
           onChange={(e) => onChange({ suffix: e.target.value })}
@@ -281,15 +287,15 @@ function RoomEntryRow({
         />
       </Field>
       {flatLabel && entry.suffix.trim() && (
-        <div style={{ fontSize: 11, color: "#94a3b8", marginTop: -4 }}>
+        <div style={{ fontSize: 11, color: "#64748b", marginTop: -4 }}>
           Will be created as <strong style={{ color: "#5200FF" }}>{buildRoomNumber(flatLabel, entry.suffix)}</strong>
         </div>
       )}
 
       <Field label="Room Type" required>
         <div style={{ display: "flex", gap: 6 }}>
-          <button type="button" onClick={() => onChange({ hostelType: "AC" })} style={pillButtonStyle(entry.hostelType === "AC")}>AC</button>
-          <button type="button" onClick={() => onChange({ hostelType: "NON_AC" })} style={pillButtonStyle(entry.hostelType === "NON_AC")}>Non-AC</button>
+          <button type="button" aria-pressed={entry.hostelType === "AC"} onClick={() => onChange({ hostelType: "AC" })} style={pillButtonStyle(entry.hostelType === "AC")}>AC</button>
+          <button type="button" aria-pressed={entry.hostelType === "NON_AC"} onClick={() => onChange({ hostelType: "NON_AC" })} style={pillButtonStyle(entry.hostelType === "NON_AC")}>Non-AC</button>
         </div>
       </Field>
 
@@ -300,6 +306,7 @@ function RoomEntryRow({
         <Field label="Rent / Bed (Monthly)" className="flex-1">
           <Input
             type="number"
+            aria-label="Rent per bed, monthly"
             placeholder="e.g. 4500"
             value={entry.rentPerBed}
             className="rounded-lg"
@@ -558,12 +565,14 @@ const RoomsPage = () => {
     return `${prefix} ${suffix}`;
   };
 
+  // Darker text colours (Tailwind 700/800 shades) so every badge meets the
+  // 4.5:1 WCAG AA contrast ratio against its pale background.
   const getRoomTypeColor = (typeStr: string) => {
-    if (typeStr.includes('Single')) return { color: '#3b82f6', bg: '#eff6ff' };
-    if (typeStr.includes('Double')) return { color: '#22c55e', bg: '#dcfce7' };
-    if (typeStr.includes('Triple')) return { color: '#8b5cf6', bg: '#f3e8ff' };
-    if (typeStr.includes('Quad')) return { color: '#f97316', bg: '#ffedd5' };
-    return { color: '#64748b', bg: '#f1f5f9' };
+    if (typeStr.includes('Single')) return { color: '#1d4ed8', bg: '#eff6ff' };
+    if (typeStr.includes('Double')) return { color: '#15803d', bg: '#dcfce7' };
+    if (typeStr.includes('Triple')) return { color: '#6d28d9', bg: '#f3e8ff' };
+    if (typeStr.includes('Quad'))   return { color: '#9a3412', bg: '#ffedd5' };
+    return { color: '#475569', bg: '#f1f5f9' };
   };
 
   const resolveFlatId = async (
@@ -839,7 +848,7 @@ const RoomsPage = () => {
         .rm-branch-dropdown-trigger:hover { border-color: #cbd5e1; }
         .rm-branch-dropdown-trigger.disabled { cursor: not-allowed; opacity: 0.6; }
         .rm-branch-dropdown-trigger-left { display: flex; align-items: center; gap: 10px; }
-        .rm-branch-dropdown-chevron { transition: transform 0.15s; color: #94a3b8; }
+        .rm-branch-dropdown-chevron { transition: transform 0.15s; color: #64748b; }
         .rm-branch-dropdown-chevron.open { transform: rotate(180deg); }
 
         .rm-branch-dropdown-menu {
@@ -854,15 +863,17 @@ const RoomsPage = () => {
         }
         .rm-branch-dropdown-search input { border: none; outline: none; width: 100%; font-size: 13px; background: transparent; }
 
+        /* Items are real <button>s now (keyboard accessible); reset button chrome. */
         .rm-branch-dropdown-item {
           display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 8px;
           font-size: 13px; font-weight: 500; color: #334155; cursor: pointer;
+          width: 100%; border: none; background: transparent; text-align: left;
         }
         .rm-branch-dropdown-item:hover { background: #f8fafc; }
         .rm-branch-dropdown-item.active { background: #f3e8ff; color: #5200FF; font-weight: 600; }
         .rm-branch-dropdown-item.disabled { cursor: not-allowed; opacity: 0.5; }
         .rm-branch-dropdown-item .check-slot { width: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-        .rm-branch-dropdown-empty { padding: 12px 10px; font-size: 12.5px; color: #94a3b8; text-align: center; }
+        .rm-branch-dropdown-empty { padding: 12px 10px; font-size: 12.5px; color: #64748b; text-align: center; }
 
         .rm-main-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; gap: 12px; flex-wrap: wrap; }
         .rm-main-header-right { display: flex; align-items: center; gap: 12px; }
@@ -890,10 +901,11 @@ const RoomsPage = () => {
 
         .rm-count { font-size: 14px; font-weight: 600; color: #0f172a; text-align: center; }
 
+        /* Status badge text colours darkened for WCAG AA contrast (was 16a34a / f97316 / 3b82f6). */
         .rm-status-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; }
-        .rm-status-badge.occupied { color: #16a34a; background: #f0fdf4; border: 1px solid #bbf7d0; }
-        .rm-status-badge.partially { color: #f97316; background: #fff7ed; border: 1px solid #fed7aa; }
-        .rm-status-badge.available { color: #3b82f6; background: #eff6ff; border: 1px solid #bfdbfe; }
+        .rm-status-badge.occupied { color: #166534; background: #f0fdf4; border: 1px solid #bbf7d0; }
+        .rm-status-badge.partially { color: #9a3412; background: #fff7ed; border: 1px solid #fed7aa; }
+        .rm-status-badge.available { color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; }
 
         .rm-pagination { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-top: 1px solid #f1f5f9; background: #fff; flex-wrap: wrap; gap: 12px; }
         .rm-page-info { font-size: 13px; color: #64748b; }
@@ -902,7 +914,7 @@ const RoomsPage = () => {
         .rm-page-btn:hover:not(:disabled) { background: #f8fafc; }
         .rm-page-btn.active { background: #5200FF; color: #fff; border-color: #5200FF; }
         .rm-page-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-        .rm-page-ellipsis { min-width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; color: #94a3b8; }
+        .rm-page-ellipsis { min-width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; color: #64748b; }
 
         /* Landscape dialog layout for Add/Edit Room — widened so a
            3-column grid reads comfortably and fields never feel
@@ -951,24 +963,28 @@ const RoomsPage = () => {
               <div className="rm-branch-dropdown-wrap" ref={branchDropdownRef}>
                 <button
                   type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={branchDropdownOpen}
+                  aria-label={`Branch filter: ${selectedBranchLabel}`}
                   className={`rm-branch-dropdown-trigger ${isWarden ? "disabled" : ""}`}
                   onClick={() => { if (!isWarden) setBranchDropdownOpen(o => !o); }}
                 >
                   <span className="rm-branch-dropdown-trigger-left">
-                    <Building2 size={16} color="#8b5cf6" />
+                    <Building2 size={16} color="#8b5cf6" aria-hidden="true" />
                     {selectedBranchLabel}
                   </span>
                   {!isWarden && (
-                    <ChevronDown size={16} className={`rm-branch-dropdown-chevron ${branchDropdownOpen ? "open" : ""}`} />
+                    <ChevronDown size={16} aria-hidden="true" className={`rm-branch-dropdown-chevron ${branchDropdownOpen ? "open" : ""}`} />
                   )}
                 </button>
 
                 {branchDropdownOpen && !isWarden && (
                   <div className="rm-branch-dropdown-menu">
                     <div className="rm-branch-dropdown-search">
-                      <Search size={13} color="#94a3b8" />
+                      <Search size={13} color="#94a3b8" aria-hidden="true" />
                       <input
                         type="text"
+                        aria-label="Search branches"
                         placeholder="Search branches..."
                         value={branchSearchTerm}
                         onChange={(e) => setBranchSearchTerm(e.target.value)}
@@ -976,26 +992,30 @@ const RoomsPage = () => {
                       />
                     </div>
 
-                    <div
+                    <button
+                      type="button"
                       className={`rm-branch-dropdown-item ${selectedBranch === "all" ? "active" : ""}`}
+                      aria-current={selectedBranch === "all" ? "true" : undefined}
                       onClick={() => selectBranchOption("all")}
                     >
-                      <span className="check-slot">{selectedBranch === "all" && <Check size={14} />}</span>
+                      <span className="check-slot">{selectedBranch === "all" && <Check size={14} aria-hidden="true" />}</span>
                       All Branches
-                    </div>
+                    </button>
 
                     {visibleBranches.length === 0 ? (
                       <div className="rm-branch-dropdown-empty">No branches found.</div>
                     ) : (
                       visibleBranches.map(branch => (
-                        <div
+                        <button
+                          type="button"
                           key={branch.id}
                           className={`rm-branch-dropdown-item ${selectedBranch === String(branch.id) ? "active" : ""}`}
+                          aria-current={selectedBranch === String(branch.id) ? "true" : undefined}
                           onClick={() => selectBranchOption(String(branch.id))}
                         >
-                          <span className="check-slot">{selectedBranch === String(branch.id) && <Check size={14} />}</span>
+                          <span className="check-slot">{selectedBranch === String(branch.id) && <Check size={14} aria-hidden="true" />}</span>
                           {branch.unitName}
-                        </div>
+                        </button>
                       ))
                     )}
                   </div>
@@ -1003,14 +1023,14 @@ const RoomsPage = () => {
               </div>
 
               <div className="rm-main-header-right">
-                <button className="rm-btn-outline"><Download size={16} /> Export</button>
+                <button type="button" className="rm-btn-outline"><Download size={16} aria-hidden="true" /> Export</button>
 
                 {isAdmin && (
                   <Dialog open={addOpen} onOpenChange={(v) => { setAddOpen(v); if (!v) resetAddForm(); }}>
                     <DialogTrigger asChild>
-                      <button className="rm-btn-primary"><Plus size={16} /> Add Room</button>
+                      <button type="button" className="rm-btn-primary"><Plus size={16} aria-hidden="true" /> Add Room</button>
                     </DialogTrigger>
-                    <DialogContent className="rounded-2xl overflow-hidden rm-dialog-landscape">
+                    <DialogContent className="rounded-2xl overflow-hidden rm-dialog-landscape mobile-form-dialog">
                       <DialogHeader>
                         <DialogTitle>{flatAssign.mode === "flat" ? "Add Rooms under a Flat" : "Add Room"}</DialogTitle>
                         <DialogDescription>
@@ -1023,7 +1043,7 @@ const RoomsPage = () => {
                         <div className="rm-span-3">
                           {isWarden ? (
                             <Field label="Branch">
-                              <Input value={wardenBranchName} disabled className="bg-slate-50 rounded-lg" />
+                              <Input aria-label="Branch" value={wardenBranchName} disabled className="bg-slate-50 rounded-lg" />
                             </Field>
                           ) : (
                             <Field label="Branch" required>
@@ -1033,7 +1053,7 @@ const RoomsPage = () => {
                                   value={unitId}
                                   onValueChange={(v) => { setUnitId(v); setFlatAssign(EMPTY_FLAT_ASSIGNMENT); }}
                                 >
-                                  <SelectTrigger className="rounded-lg">
+                                  <SelectTrigger className="rounded-lg" aria-label="Branch">
                                     <SelectValue placeholder={branchesLoading ? "Loading branches..." : "Select Branch"} />
                                   </SelectTrigger>
                                   <SelectContent>
@@ -1060,7 +1080,7 @@ const RoomsPage = () => {
                                     onClick={() => loadBranches()}
                                     className="text-[11px] font-medium text-[#5200FF] hover:underline flex items-center gap-1"
                                   >
-                                    <RefreshCw size={11} /> Retry loading branches
+                                    <RefreshCw size={11} aria-hidden="true" /> Retry loading branches
                                   </button>
                                 )}
                               </div>
@@ -1079,12 +1099,12 @@ const RoomsPage = () => {
                         {flatAssign.mode === "direct" ? (
                           <>
                             <Field label="Room Number" required>
-                              <Input placeholder="e.g. 101" value={roomNumber} className="rounded-lg" onChange={e => setRoomNumber(e.target.value)} />
+                              <Input aria-label="Room number" placeholder="e.g. 101" value={roomNumber} className="rounded-lg" onChange={e => setRoomNumber(e.target.value)} />
                             </Field>
 
                             <Field label="Room Type" required>
                               <Select value={hostelType} onValueChange={(v) => setHostelType(v as HostelType)}>
-                                <SelectTrigger className="rounded-lg"><SelectValue placeholder="Select Type" /></SelectTrigger>
+                                <SelectTrigger className="rounded-lg" aria-label="Room type"><SelectValue placeholder="Select Type" /></SelectTrigger>
                                 <SelectContent>
                                   <SelectItem value="AC">AC</SelectItem>
                                   <SelectItem value="NON_AC">Non-AC</SelectItem>
@@ -1098,7 +1118,7 @@ const RoomsPage = () => {
                             </Field>
 
                             <Field label="Rent per Bed (Monthly)" className="rm-span-2">
-                              <Input type="number" placeholder="e.g. 4500" value={rentPerBed} className="rounded-lg" onChange={e => setRentPerBed(e.target.value)} />
+                              <Input type="number" aria-label="Rent per bed, monthly" placeholder="e.g. 4500" value={rentPerBed} className="rounded-lg" onChange={e => setRentPerBed(e.target.value)} />
                             </Field>
                           </>
                         ) : (
@@ -1125,7 +1145,7 @@ const RoomsPage = () => {
                                 fontSize: 12.5, fontWeight: 600, color: "#5200FF", cursor: "pointer",
                               }}
                             >
-                              <Plus size={14} /> Add Another Room
+                              <Plus size={14} aria-hidden="true" /> Add Another Room
                             </button>
                           </div>
                         )}
@@ -1149,16 +1169,17 @@ const RoomsPage = () => {
 
             <div className="rm-filters-row">
               <div className="rm-search-main">
-                <Search size={16} color="#94a3b8" />
+                <Search size={16} color="#94a3b8" aria-hidden="true" />
                 <input
                   type="text"
+                  aria-label="Search rooms or branches"
                   placeholder="Search rooms or branches..."
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                 />
               </div>
-              <button className="rm-clear-btn" onClick={clearFilters}>
-                <RefreshCw size={14} /> Clear Filters
+              <button type="button" className="rm-clear-btn" onClick={clearFilters}>
+                <RefreshCw size={14} aria-hidden="true" /> Clear Filters
               </button>
             </div>
 
@@ -1179,9 +1200,9 @@ const RoomsPage = () => {
                   </thead>
                   <tbody>
                     {loading ? (
-                      <tr><td colSpan={isAdmin ? 8 : 7} className="text-center py-12 text-slate-400">Loading rooms...</td></tr>
+                      <tr><td colSpan={isAdmin ? 8 : 7} className="text-center py-12 text-slate-600">Loading rooms...</td></tr>
                     ) : rooms.length === 0 ? (
-                      <tr><td colSpan={isAdmin ? 8 : 7} className="text-center py-12 text-slate-400">No rooms found.</td></tr>
+                      <tr><td colSpan={isAdmin ? 8 : 7} className="text-center py-12 text-slate-600">No rooms found.</td></tr>
                     ) : (
                       rooms.map((room: any) => {
                         const typeName  = getRoomTypeName(room.totalBeds, room.hostelType);
@@ -1203,29 +1224,36 @@ const RoomsPage = () => {
                             <td className="text-center"><span className="rm-count">{room.available}</span></td>
                             <td>
                               <div className={`rm-status-badge ${room.status === 'Occupied' ? 'occupied' : room.status === 'Partially Occupied' ? 'partially' : 'available'}`}>
-                                <div className={`w-1.5 h-1.5 rounded-full ${room.status === 'Occupied' ? 'bg-green-500' : room.status === 'Partially Occupied' ? 'bg-orange-500' : 'bg-blue-500'}`}></div>
+                                <div aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${room.status === 'Occupied' ? 'bg-green-500' : room.status === 'Partially Occupied' ? 'bg-orange-500' : 'bg-blue-500'}`}></div>
                                 {room.status}
                               </div>
                             </td>
                             {isAdmin && (
                               <td>
                                 <div className="flex gap-2">
+                                  {/* Lighthouse: "Buttons do not have an accessible name" — icon-only edit/delete */}
                                   <Button
+                                    type="button"
                                     size="icon"
                                     variant="outline"
+                                    aria-label={`Edit room ${room.roomNumber}`}
+                                    title="Edit"
                                     className="w-8 h-8 rounded-lg bg-white border-slate-200 hover:bg-slate-50 shadow-none"
                                     onClick={() => openEditRoom(room)}
                                   >
-                                    <Pencil className="h-3.5 w-3.5 text-slate-500" />
+                                    <Pencil className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
                                   </Button>
                                   <AlertDialog>
                                     <AlertDialogTrigger asChild>
                                       <Button
+                                        type="button"
                                         size="icon"
                                         variant="outline"
+                                        aria-label={`Delete room ${room.roomNumber}`}
+                                        title="Delete"
                                         className="w-8 h-8 rounded-lg bg-white border-slate-200 hover:bg-slate-50 shadow-none"
                                       >
-                                        <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                                        <Trash2 className="h-3.5 w-3.5 text-red-500" aria-hidden="true" />
                                       </Button>
                                     </AlertDialogTrigger>
                                     <AlertDialogContent className="rounded-2xl">
@@ -1255,22 +1283,27 @@ const RoomsPage = () => {
                   Showing {rooms.length === 0 ? 0 : page * pageSize + 1} to {Math.min((page + 1) * pageSize, totalCount)} of {totalCount} rooms
                 </div>
 
-                <div className="rm-page-controls">
+                <nav aria-label="Pagination" className="rm-page-controls">
                   <Button
+                    type="button"
                     size="icon" variant="outline" className="w-8 h-8 rounded-lg"
+                    aria-label="Previous page"
                     disabled={page === 0} onClick={() => setPage(p => Math.max(p - 1, 0))}
                   >
-                    <ChevronLeft className="h-4 w-4" />
+                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                   </Button>
 
                   {pageNumbers.map((p, idx) =>
                     p === "..." ? (
-                      <span key={`ellipsis-${idx}`} className="rm-page-ellipsis">
+                      <span key={`ellipsis-${idx}`} className="rm-page-ellipsis" aria-hidden="true">
                         <MoreHorizontal className="h-4 w-4" />
                       </span>
                     ) : (
                       <button
+                        type="button"
                         key={p}
+                        aria-label={`Page ${p}`}
+                        aria-current={p === currentPage1Based ? "page" : undefined}
                         className={`rm-page-btn ${p === currentPage1Based ? "active" : ""}`}
                         onClick={() => setPage(p - 1)}
                       >
@@ -1280,12 +1313,14 @@ const RoomsPage = () => {
                   )}
 
                   <Button
+                    type="button"
                     size="icon" variant="outline" className="w-8 h-8 rounded-lg"
+                    aria-label="Next page"
                     disabled={currentPage1Based >= totalPages} onClick={() => setPage(p => Math.min(p + 1, totalPages - 1))}
                   >
-                    <ChevronRight className="h-4 w-4" />
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
                   </Button>
-                </div>
+                </nav>
               </div>
             </div>
           </div>
@@ -1294,7 +1329,7 @@ const RoomsPage = () => {
         {isAdmin && (
           <Dialog open={editOpen} onOpenChange={(v) => { setEditOpen(v); if (!v) { setEditRoomData(null); setEditFlatAssign(EMPTY_FLAT_ASSIGNMENT); } }}>
 
-            <DialogContent className="rounded-2xl overflow-hidden rm-dialog-landscape">
+            <DialogContent className="rounded-2xl overflow-hidden rm-dialog-landscape mobile-form-dialog">
               <DialogHeader>
                 <DialogTitle>Edit Room</DialogTitle>
                 <DialogDescription>Update room details.</DialogDescription>
@@ -1311,7 +1346,7 @@ const RoomsPage = () => {
                           setEditFlatAssign(EMPTY_FLAT_ASSIGNMENT); // branch changed — flat choice no longer valid
                         }}
                       >
-                        <SelectTrigger className="rounded-lg"><SelectValue placeholder="Select Branch" /></SelectTrigger>
+                        <SelectTrigger className="rounded-lg" aria-label="Branch"><SelectValue placeholder="Select Branch" /></SelectTrigger>
                         <SelectContent>
                           {branches.map(b => (
                             <SelectItem key={b.id} value={String(b.id)}>{b.unitName}</SelectItem>
@@ -1334,12 +1369,12 @@ const RoomsPage = () => {
                   {/* Step 3 — Room Number, Room Type, Beds and Rent laid
                       out across the 3-column landscape grid. */}
                   <Field label="Room Number" required>
-                    <Input placeholder="e.g. 101" value={editRoomData.roomNumber} className="rounded-lg" onChange={e => setEditRoomData({ ...editRoomData, roomNumber: e.target.value })} />
+                    <Input aria-label="Room number" placeholder="e.g. 101" value={editRoomData.roomNumber} className="rounded-lg" onChange={e => setEditRoomData({ ...editRoomData, roomNumber: e.target.value })} />
                   </Field>
 
                   <Field label="Room Type" required>
                     <Select value={editRoomData.hostelType || ""} onValueChange={(v) => setEditRoomData({ ...editRoomData, hostelType: v as HostelType })}>
-                      <SelectTrigger className="rounded-lg"><SelectValue placeholder="Select Type" /></SelectTrigger>
+                      <SelectTrigger className="rounded-lg" aria-label="Room type"><SelectValue placeholder="Select Type" /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="AC">AC</SelectItem>
                         <SelectItem value="NON_AC">Non-AC</SelectItem>
@@ -1355,7 +1390,7 @@ const RoomsPage = () => {
                   </Field>
 
                   <Field label="Rent per Bed (Monthly)" className="rm-span-2">
-                    <Input type="number" placeholder="e.g. 4500" value={String(editRoomData.rentPerBed ?? 0)} className="rounded-lg" onChange={e => setEditRoomData({ ...editRoomData, rentPerBed: Number(e.target.value) })} />
+                    <Input type="number" aria-label="Rent per bed, monthly" placeholder="e.g. 4500" value={String(editRoomData.rentPerBed ?? 0)} className="rounded-lg" onChange={e => setEditRoomData({ ...editRoomData, rentPerBed: Number(e.target.value) })} />
                   </Field>
                 </div>
               )}
