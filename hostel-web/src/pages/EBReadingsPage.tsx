@@ -50,7 +50,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { toast } from "sonner";
-import { Plus, Download, RefreshCw, Send, Trash2, ChevronLeft, ChevronRight, X, MoreHorizontal } from "lucide-react";
+import { Plus, Download, RefreshCw, Send, Trash2, ChevronLeft, ChevronRight, X, MoreHorizontal, Zap } from "lucide-react";
+import { usePropertyType } from "@/lib/propertyType";
 
 const isMonthlyTenant = (t: any) => (t?.tenantStay ?? "MONTHLY") !== "DAILY";
 
@@ -61,6 +62,13 @@ const EBReadingsPage = () => {
   // ── role is uppercased for all comparisons ────────────────────────────
   const role     = getUserRole()?.toUpperCase();
   const branchId = getBranchId(); // number | null
+
+  // Business Model property type (ROOM / FLAT / null = not configured).
+  // Only controls which selector the Add EB Reading form shows - the EB
+  // calculation itself (EBServiceImpl) is untouched.
+  const { propertyType, loading: propertyTypeLoading } = usePropertyType();
+  const isFlatMode = propertyType === "FLAT";
+  const isRoomMode = propertyType === "ROOM";
 
   const isAdmin   = role === "ADMIN" || role === "WARDEN";
   const hasAccess = isAdmin;
@@ -872,6 +880,12 @@ const getFlatStartingReading = useCallback(
     try {
       const branchIdNum = formBranchId ? Number(formBranchId) : undefined;
 
+      // Flat-based hostel: a reading is always entered against a flat.
+      if (isFlatMode && (!formFlatId || formFlatId === "all")) {
+        toast.error("Select a flat first");
+        return;
+      }
+
       if (formFlatId && formFlatId !== "all") {
         // ── SHARED FLAT METER ──
         // One physical meter for the whole flat: every room in the flat
@@ -1233,6 +1247,14 @@ const handleDeleteReadingClick = (row: any) => {
   /* ══════════════════════════════════════════════════════════
      RENDER
   ══════════════════════════════════════════════════════════ */
+  if (propertyTypeLoading) {
+    return (
+      <div role="status" className="flex items-center justify-center py-24 text-sm text-slate-500">
+        Loading…
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-full bg-[#fcfcfc] text-gray-900 font-sans pb-10">
       <style>{`
@@ -1304,6 +1326,23 @@ const handleDeleteReadingClick = (row: any) => {
         .eb-flat-room-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; background: #fafafa; }
         .eb-flat-room-card + .eb-flat-room-card { margin-top: 14px; }
         .eb-flat-room-title { font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 12px; }
+
+        .eb-dlg-head { display: flex; align-items: center; gap: 12px; padding-right: 36px; margin-bottom: 18px; }
+        .eb-dlg-icon { width: 40px; height: 40px; border-radius: 12px; background: #f1ebff; color: #5200FF; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .eb-dlg-title { font-size: 18px; font-weight: 700; color: #0f172a; line-height: 1.2; }
+        .eb-dlg-sub { font-size: 12.5px; color: #64748b; margin-top: 2px; }
+        .eb-dlg-section { border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; background: #fff; }
+        .eb-dlg-section + .eb-dlg-section { margin-top: 14px; }
+        .eb-dlg-section-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 14px; }
+        .eb-dlg-step { width: 20px; height: 20px; border-radius: 999px; background: #5200FF; color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+        .eb-dlg-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        .eb-dlg-meter { border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; background: #fafafa; }
+        .eb-dlg-meter + .eb-dlg-meter { margin-top: 12px; }
+        .eb-dlg-empty { border: 1.5px dashed #cbd5e1; border-radius: 12px; padding: 20px; text-align: center; font-size: 13px; color: #64748b; background: #f8fafc; }
+        .eb-dlg-seg { display: inline-flex; padding: 3px; border-radius: 10px; background: #f1f5f9; gap: 2px; }
+        .eb-dlg-seg button { border: 0; background: transparent; padding: 6px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; color: #64748b; cursor: pointer; }
+        .eb-dlg-seg button[aria-pressed="true"] { background: #fff; color: #5200FF; box-shadow: 0 1px 2px rgba(15,23,42,.12); }
+        @media (max-width: 520px) { .eb-dlg-grid-2 { grid-template-columns: 1fr; } }
       `}</style>
 
       <div className="eb-wrap">
@@ -1324,8 +1363,8 @@ const handleDeleteReadingClick = (row: any) => {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={openAddDialog}>Single Room Reading</DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setUploadOpen(true)}>Upload Excel Reading</DropdownMenuItem>
+                        <DropdownMenuItem onClick={openAddDialog}>{isFlatMode ? "Single Flat Reading" : "Single Room Reading"}</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => setUploadOpen(true)}>{isFlatMode ? "Upload Bulk Flat Reading" : "Upload Bulk Room Reading"}</DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
@@ -1350,7 +1389,7 @@ const handleDeleteReadingClick = (row: any) => {
                   </Select>
                 </div>
 
-                <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[150px]">
+                <div className={`${isFlatMode ? "hidden" : "flex"} bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[150px]`}>
                   <Select value={selectedRoomId} onValueChange={setSelectedRoomId}>
                     <SelectTrigger aria-label="Filter by room" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
                       <SelectValue placeholder="All Rooms" />
@@ -1590,7 +1629,7 @@ const handleDeleteReadingClick = (row: any) => {
           <>
 
             <Dialog open={addOpen} onOpenChange={open => { setAddOpen(open); if (!open) resetAddDialog(); }}>
-              <DialogContent className="eb-add-mobile-dialog sm:max-w-[860px] max-h-[90vh] overflow-hidden rounded-2xl p-0 [&>button]:hidden">
+              <DialogContent onOpenAutoFocus={e => e.preventDefault()} className="eb-add-mobile-dialog sm:max-w-[760px] max-h-[90vh] overflow-hidden rounded-2xl p-0 [&>button]:hidden">
                 <div className="eb-add-mobile-scroll relative max-h-[90vh] overflow-y-auto p-6">
                   <DialogClose asChild>
                     <button
@@ -1602,14 +1641,27 @@ const handleDeleteReadingClick = (row: any) => {
                     </button>
                   </DialogClose>
 
-                  <DialogHeader>
-                    <DialogTitle>Add EB Reading</DialogTitle>
-                    <DialogDescription>Enter the electricity meter readings for this month.</DialogDescription>
+                  <DialogHeader className="space-y-0">
+                    <div className="eb-dlg-head">
+                      <div className="eb-dlg-icon"><Zap className="h-5 w-5" aria-hidden="true" /></div>
+                      <div>
+                        <DialogTitle className="eb-dlg-title">Add EB Reading</DialogTitle>
+                        <DialogDescription className="eb-dlg-sub">
+                          {isFlatMode
+                            ? "Enter the shared meter reading for a flat."
+                            : isRoomMode
+                              ? "Enter the meter reading for a room."
+                              : "Enter the electricity meter readings for this month."}
+                        </DialogDescription>
+                      </div>
+                    </div>
                   </DialogHeader>
 
-                  <div className="grid gap-4 mt-2">
-                    {/* Branch + Flat side by side */}
-                    <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    {/* Section 1 — Branch + Flat side by side (Room-based hostel: Branch only) */}
+                    <div className="eb-dlg-section">
+                      <div className="eb-dlg-section-title"><span className="eb-dlg-step">1</span>{isRoomMode ? "Branch" : "Branch & Flat"}</div>
+                    <div className={isRoomMode ? "grid grid-cols-1 gap-4" : "eb-dlg-grid-2"}>
                       <div className="space-y-1.5">
                         <Label className="text-xs font-medium text-muted-foreground">Branch</Label>
                         {canPickBranch ? (
@@ -1641,7 +1693,7 @@ const handleDeleteReadingClick = (row: any) => {
                         )}
                       </div>
 
-                      <div className="space-y-1.5">
+                      <div className={isRoomMode ? "hidden" : "space-y-1.5"}>
                         <Label className="text-xs font-medium text-muted-foreground">Flat</Label>
                         <Select
                           value={formFlatId}
@@ -1675,14 +1727,17 @@ const handleDeleteReadingClick = (row: any) => {
                         </Select>
                       </div>
                     </div>
+                    </div>
 
+                    <div className="eb-dlg-section">
+                      <div className="eb-dlg-section-title"><span className="eb-dlg-step">2</span>Meter reading</div>
                     {(formFlatId && formFlatId !== "all") ? (
-                      <div className="space-y-0 max-h-[420px] overflow-y-auto pr-1">
+                      <div className="space-y-0 max-h-[360px] overflow-y-auto pr-1">
                         {/* ── SHARED FLAT METER ──
                             One physical EB meter for the whole flat — one
                             Previous/Current pair, applied to every room
                             listed below once saved. */}
-                        <div className="eb-flat-room-card">
+                        <div className="eb-dlg-meter">
                           <div className="eb-flat-room-title">
                             Shared Flat Meter
                             {roomsInFormFlat.length > 0 && (
@@ -1691,7 +1746,7 @@ const handleDeleteReadingClick = (row: any) => {
                               </span>
                             )}
                           </div>
-                          <div className="grid grid-cols-2 gap-4">
+                          <div className="eb-dlg-grid-2">
                             <div className="space-y-1.5">
                               <Label htmlFor="eb-flat-prev" className="text-xs font-medium text-muted-foreground">Previous</Label>
                               <Input id="eb-flat-prev" className="rounded-lg bg-white" value={flatSharedPrev} readOnly />
@@ -1714,9 +1769,9 @@ const handleDeleteReadingClick = (row: any) => {
 
                         {/* AC units stay per-room even inside a shared-meter flat. */}
                         {flatAcRows.map(row => (
-                          <div key={row.roomId} className="eb-flat-room-card">
+                          <div key={row.roomId} className="eb-dlg-meter">
                             <div className="eb-flat-room-title">Room {row.roomNumber} — AC Meter</div>
-                            <div className="grid grid-cols-2 gap-4">
+                            <div className="eb-dlg-grid-2">
                               <div className="space-y-1.5">
                                 <Label htmlFor={`eb-ac-prev-${row.roomId}`} className="text-xs font-medium text-muted-foreground">AC Previous</Label>
                                 <Input id={`eb-ac-prev-${row.roomId}`} className="rounded-lg bg-white" value={row.acPreviousReading} readOnly />
@@ -1735,6 +1790,8 @@ const handleDeleteReadingClick = (row: any) => {
                           </div>
                         ))}
                       </div>
+                    ) : isFlatMode ? (
+                      <div className="eb-dlg-empty">Select a flat above to enter its shared meter reading.</div>
                     ) : (
                       <>
                         <div className="space-y-1.5">
@@ -1777,7 +1834,7 @@ const handleDeleteReadingClick = (row: any) => {
                             getRoomStartingReading) — no tenant selection is
                             ever needed here, regardless of how many tenants
                             are active in the room. */}
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="eb-dlg-grid-2">
                           <div className="space-y-1.5">
                             <Label htmlFor="eb-room-prev" className="text-xs font-medium text-muted-foreground">Previous</Label>
                             <Input
@@ -1796,7 +1853,7 @@ const handleDeleteReadingClick = (row: any) => {
                         </div>
 
                         {selectedRoomObj?.hostelType === "AC" && (
-                          <div className="grid grid-cols-2 gap-4">
+                          <div className="eb-dlg-grid-2">
                             <div className="space-y-1.5">
                               <Label htmlFor="eb-room-ac-prev" className="text-xs font-medium text-muted-foreground">AC Previous</Label>
                               <Input id="eb-room-ac-prev" className="rounded-lg" type="number" placeholder="Previous" value={formAcPrev} readOnly />
@@ -1811,14 +1868,16 @@ const handleDeleteReadingClick = (row: any) => {
                       </>
                     )}
 
-                    <div className="flex items-center gap-2">
-                      <Label className="text-xs font-medium text-muted-foreground">Mode:</Label>
-                      <Button size="sm" className="rounded-lg" variant={manualMode ? "secondary" : "outline"} aria-pressed={!manualMode} onClick={() => setManualMode(false)}>Automatic</Button>
-                      <Button size="sm" className="rounded-lg" variant={manualMode ? "outline" : "secondary"} aria-pressed={manualMode} onClick={() => setManualMode(true)}>Manual</Button>
                     </div>
 
+                    <div className="eb-dlg-section">
+                      <div className="eb-dlg-section-title"><span className="eb-dlg-step">3</span>Unit rate</div>
+                      <div className="eb-dlg-seg" role="group" aria-label="Rate mode">
+                        <button type="button" aria-pressed={!manualMode} onClick={() => setManualMode(false)}>Automatic</button>
+                        <button type="button" aria-pressed={manualMode} onClick={() => setManualMode(true)}>Manual</button>
+                      </div>
                     {manualMode && (
-                      <div className="space-y-2">
+                      <div className="space-y-2 mt-3">
                         <Label htmlFor="eb-unit-rate" className="text-xs font-medium text-muted-foreground">Unit Rate (₹)</Label>
                         {(!formFlatId || formFlatId === "all") ? (
                           <Input id="eb-unit-rate" className="rounded-lg" type="number" value={roomManualRates[formRoomId] ?? ""}
@@ -1832,12 +1891,13 @@ const handleDeleteReadingClick = (row: any) => {
                         )}
                       </div>
                     )}
+                    </div>
                   </div>
 
                   <DialogFooter className="mt-4">
                     <DialogClose asChild><Button variant="outline" className="rounded-lg">Cancel</Button></DialogClose>
-                    <Button className="rounded-lg" onClick={handleAdd} disabled={isSaving}>
-                      {isSaving ? "Saving..." : "Save"}
+                    <Button className="rounded-lg bg-[#5200FF] text-white hover:bg-[#4200cc]" onClick={handleAdd} disabled={isSaving}>
+                      {isSaving ? "Saving..." : "Save Reading"}
                     </Button>
                   </DialogFooter>
                 </div>
@@ -1899,8 +1959,12 @@ const handleDeleteReadingClick = (row: any) => {
               </button>
             </DialogClose>
             <DialogHeader>
-              <DialogTitle>Upload EB Excel</DialogTitle>
-              <DialogDescription>Upload Excel file with RoomNumber, Previous, Current, AcPrevious, AcCurrent, EbRate columns</DialogDescription>
+              <DialogTitle>{isFlatMode ? "Upload Bulk Flat Reading" : "Upload Bulk Room Reading"}</DialogTitle>
+              <DialogDescription>
+                {isFlatMode
+                  ? "Upload an Excel file with RoomNumber, Previous, Current, AcPrevious, AcCurrent, EbRate columns. Every room of the same flat must carry the same Previous/Current (shared flat meter)."
+                  : "Upload an Excel file with RoomNumber, Previous, Current, AcPrevious, AcCurrent, EbRate columns."}
+              </DialogDescription>
             </DialogHeader>
             <Input className="rounded-lg" type="file" accept=".xlsx, .xls" aria-label="Upload EB readings Excel file" onChange={handleFileUpload} />
             <DialogFooter>

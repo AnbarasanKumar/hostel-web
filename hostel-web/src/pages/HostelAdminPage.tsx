@@ -353,6 +353,12 @@ const toRawHostelStatus = (status?: string | null): "ACTIVE" | "INACTIVE" | "SUS
   return "ACTIVE";
 };
 
+// Safe numeric coercion for counts coming back from the API (number | string | null | undefined).
+const toCount = (v: unknown): number => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
 function buildHostelAdminPayload(
   base: Omit<HostelAdminRequest, "document">,
   document: File | null
@@ -772,34 +778,52 @@ const HostelAdminPage = () => {
   const err = (e: any, fallback: string) =>
     toast.error(e?.response?.data?.message || e?.message || fallback);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  // `silent` = background refresh: no full-table loading state and no error toast,
+  // so counts can be re-fetched without flicker.
+  // NOTE: always call as loadData() or loadData(true). If you ever pass it directly
+  // as an event handler, wrap it: onClick={() => loadData()}.
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const hList = await fetchAllPages<HostelAdmin>(
         (pg, size) => getAllHostelsWithAdmins(pg, size), 10
       );
       setHostels(hList);
     } catch {
-      toast.error("Failed to load hostels");
+      if (!silent) toast.error("Failed to load hostels");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => { loadData(); }, [loadData]);
 
+  // Re-fetch branch / room / bed / tenant counts when the user returns to this
+  // tab or window (e.g. after an admin has added branches or tenants elsewhere).
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") loadData(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [loadData]);
+
   const enrichedHostels: EnrichedHostel[] = hostels.map((h) => {
-    const capacityBeds = h.capacityBeds ?? 0;
-    const bedPrice = h.bedPrice ?? 0;
-    const durationMonths = h.durationMonths ?? 1;
+    const capacityBeds = toCount(h.capacityBeds);
+    const bedPrice = Number(h.bedPrice) || 0;
+    const durationMonths = Number(h.durationMonths) || 1;
 
     return {
       ...h,
-      activeTenantCount: (h as any).activeTenantCount ?? 0,
-      branchCount: h.branchCount ?? 0,
-      totalRooms: h.totalRooms ?? 0,
-      totalBeds: h.totalBeds ?? 0,
-      occupiedBeds: h.occupiedBeds ?? 0,
+      activeTenantCount: toCount((h as any).activeTenantCount),
+      branchCount: toCount(h.branchCount),
+      totalRooms: toCount(h.totalRooms),
+      totalBeds: toCount(h.totalBeds),
+      occupiedBeds: toCount(h.occupiedBeds),
       capacityBeds,
       bedPrice,
       durationMonths,
@@ -1450,12 +1474,14 @@ const HostelAdminPage = () => {
                           <div style={{ fontWeight: 600, color: "#0f172a" }}>
                             {h.occupiedBeds} / {h.capacityBeds || h.totalBeds} occupied
                           </div>
-                          <div className="h-cell-sub">{h.totalRooms} rooms total</div>
+                          <div className="h-cell-sub">
+                            {h.totalRooms} room{h.totalRooms === 1 ? "" : "s"} total
+                          </div>
                         </td>
                         <td>
                           <div className="h-cell-tenants">
                             <Users size={14} color={C.subtle} aria-hidden="true" />
-                            <span>{h.activeTenantCount} Tenants</span>
+                            <span>{h.activeTenantCount} Tenant{h.activeTenantCount === 1 ? "" : "s"}</span>
                           </div>
                           <div className="h-cell-sub">{h.branchCount} branch{h.branchCount === 1 ? "" : "es"}</div>
                         </td>
@@ -1595,6 +1621,14 @@ const HostelAdminPage = () => {
               <div className="h-view-row">
                 <span className="h-view-label">Bed Capacity / Occupied</span>
                 <span className="h-view-value">{viewHostel.occupiedBeds} / {viewHostel.capacityBeds}</span>
+              </div>
+              <div className="h-view-row">
+                <span className="h-view-label">Branches</span>
+                <span className="h-view-value">{viewHostel.branchCount}</span>
+              </div>
+              <div className="h-view-row">
+                <span className="h-view-label">Active Tenants</span>
+                <span className="h-view-value">{viewHostel.activeTenantCount}</span>
               </div>
               <div className="h-view-row">
                 <span className="h-view-label">Total Projection</span>

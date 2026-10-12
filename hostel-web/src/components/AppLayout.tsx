@@ -18,6 +18,7 @@ import {
 
 import { cn } from "@/lib/utils";
 import NotificationBell from "@/components/NotificationBell";
+import { usePropertyType } from "@/lib/propertyType";
 
 /* ================= NAV CONFIGURATION ================= */
 interface SubNavItem {
@@ -38,12 +39,11 @@ interface NavGroup {
   allow?: string[];
   permission?: string;
   anyOf?: string[];
-  to?: string; // For single links without children
+  to?: string; 
   children?: SubNavItem[];
 }
 
 const navGroups: NavGroup[] = [
-  // Standalone Dashboards
   { 
     id: "dashboard-user",
     to: "/dashboard", 
@@ -62,7 +62,6 @@ const navGroups: NavGroup[] = [
     allow: ["SUPER_ADMIN"] 
   },
 
-  // Standalone: Staff Register (promoted out of Property group)
   {
     id: "staff-register",
     to: "/staff-register",
@@ -73,10 +72,6 @@ const navGroups: NavGroup[] = [
     anyOf: ["MANAGE_WARDENS", "MANAGE_TENANTS"]
   },
 
-  // Standalone — Notice Period (TENANT only, create/view own).
-  // Per spec: only the Tenant can create/submit a notice period
-  // request; Admin/Warden never get a "Create" entry point — they
-  // only monitor via the "Tenants & Notice Period" screen below.
   {
     id: "notice-period-tenant",
     to: "/notice-period",
@@ -108,8 +103,6 @@ const navGroups: NavGroup[] = [
     children: [
       { to: "/branch", label: "Branch", icon: GitBranch, color: "text-indigo-400", allow: ["ADMIN"], permission: "MANAGE_BRANCHES" },
       { to: "/rooms", label: "Room & Bed", icon: BedDouble, color: "text-orange-400", allow: ["ADMIN", "WARDEN"], permission: "MANAGE_ROOMS" },
-      // RELABELED: this screen also hosts notice-period monitoring
-      // (Warden/Admin view/manage-only — no create option, per spec)
       { to: "/tenants", label: "Tenants", icon: BookUser, color: "text-pink-400", allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
       { to: "/checkout", label: "Tenant Check-Out", icon: LogOut, color: "text-gray-400", allow: ["ADMIN", "WARDEN"], permission: "MANAGE_TENANTS" },
       { to: "/eb-readings", label: "EB Readings", icon: Zap, color: "text-yellow-400", allow: ["ADMIN", "WARDEN"], permission: "MANAGE_EB_READINGS" },
@@ -235,6 +228,9 @@ export default function AppLayout() {
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [userPermissions, setUserPermissionsState] = useState<string[]>(getUserPermissions());
 
+  // ROOM / FLAT as configured in the hostel's Business Model (null = not configured).
+  const { propertyType } = usePropertyType();
+
   if (!role) return <Navigate to="/" replace />;
 
   const meta = roleMeta[role?.toUpperCase() ?? ""] ?? { label: role, bg: "bg-gray-50", text: "text-gray-600", ring: "ring-gray-200", dot: "bg-gray-400" };
@@ -248,10 +244,6 @@ export default function AppLayout() {
     .slice(0, 2)
     .toUpperCase();
 
-  // Helper function to verify permissions — reads from the tracked
-  // `userPermissions` state instead of re-reading sessionStorage fresh
-  // on every call, so the whole nav re-evaluates correctly whenever
-  // that state updates.
   const checkAccess = (item: { allow?: string[]; permission?: string; anyOf?: string[] }) => {
     if (item.allow && !item.allow.includes(role?.toUpperCase() ?? "")) return false;
     if (item.permission && role !== "SUPER_ADMIN" && !userPermissions.includes(item.permission)) return false;
@@ -259,10 +251,15 @@ export default function AppLayout() {
     return true;
   };
 
+  const applyPropertyType = (item: SubNavItem): SubNavItem =>
+    item.to === "/rooms" && propertyType === "FLAT"
+      ? { ...item, label: "Flats", icon: Building, color: "text-orange-400" }
+      : item;
+
   // Filter groups and sub-items dynamically based on user role/permissions
   const visibleGroups = navGroups.map(group => {
     if (group.children) {
-      const validChildren = group.children.filter(checkAccess);
+      const validChildren = group.children.filter(checkAccess).map(applyPropertyType);
       return { ...group, children: validChildren };
     }
     return group;
@@ -340,10 +337,6 @@ export default function AppLayout() {
     return () => window.removeEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
   }, []);
 
-  // Keep permissions in sync with the DB: when the tab regains focus, re-fetch
-  // /users/me (getMyProfile honours its 30s cache, so this is cheap) and push the
-  // fresh list into state. Fixes sessionStorage "permissions" going stale after an
-  // admin changes this user's permissions while they are logged in.
   useEffect(() => {
     const sync = async () => {
       if (document.visibilityState !== "visible") return;
@@ -399,9 +392,6 @@ export default function AppLayout() {
     if (searchResults.length > 0) goToSearchResult(searchResults[0].to);
   };
 
-  // Gated on `profileLoaded` and reads from the tracked `userPermissions`
-  // state instead of calling getUserPermissions() live. Won't show
-  // "no permissions" prematurely before the first profile fetch resolves.
   const noPermissionsAssigned =
     role !== "SUPER_ADMIN" && profileLoaded && userPermissions.length === 0;
 
@@ -606,10 +596,6 @@ export default function AppLayout() {
           })}
         </nav>
 
-        {/* ================= PINNED BOTTOM CORNER ITEM(S) ================= */}
-        {/* Raise Ticket lives here — always visible, never scrolls away,
-            and stays out of the collapsible "Operations & Support" group.
-            Rendered as a bordered square/card-style button. */}
         {pinnedBottomGroups.length > 0 && (
           <div className="px-3 py-3 border-t border-slate-800/60 shrink-0 space-y-2">
             {pinnedBottomGroups.map((group) => {
@@ -812,9 +798,7 @@ export default function AppLayout() {
         {/* Page Content */}
         <div className="app-page-content max-w-6xl mx-auto px-4 md:px-8 py-6 md:py-8 w-full min-w-0">
           {!profileLoaded ? (
-            // Lightweight loading state for the gap between mount and the
-            // first profile fetch resolving, instead of flashing
-            // "No permissions" and then replacing it.
+            
             <div role="status" className="flex items-center justify-center py-24 text-sm text-slate-400">
               Loading your workspace…
             </div>

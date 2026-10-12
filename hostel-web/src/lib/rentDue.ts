@@ -1,23 +1,5 @@
 import type { RentDueConfig } from "@/lib/types";
 
-// Rent Due Model helpers (Super Admin → Business Model).
-//
-//   NO_DUE    → Due Amount = ₹0
-//   FIXED_DUE → Due Amount = Due Days × Fixed Due Per Day
-//
-// DUE DATE: a month's rent is not overdue during that month. It falls due on the
-// configured due day of the NEXT month (clamped to that month's length), and Due
-// Days count the whole days AFTER that date.
-//   e.g. August rent, due day 10 → due date 10-Sep.
-//        On 08-Oct: 20 days (11–30 Sep) + 8 days (1–8 Oct) = 28 days.
-//
-// The per-day amount and the due day always come from the hostel's saved
-// Business Model (GET /rents/due-config) — nothing is hard-coded here. This
-// mirrors the backend's RentDueUtil exactly; keep the two in sync. The backend
-// stays the authority: it recomputes the due when a Rent record is generated
-// and keeps it up to date until the rent is paid. This file only drives the
-// preview for rows that have not been generated yet.
-
 export const DEFAULT_RENT_DUE_DAY = 1;
 
 export const NO_DUE_CONFIG: RentDueConfig = {
@@ -27,11 +9,9 @@ export const NO_DUE_CONFIG: RentDueConfig = {
 };
 
 export interface RentDueResult {
-  /** "YYYY-MM-DD" the rent falls due, or null when no due applies. */
   dueDate: string | null;
   dueDays: number;
   dueAmount: number;
-  /** ₹ per due day in force (0 for NO_DUE). */
   perDay: number;
 }
 
