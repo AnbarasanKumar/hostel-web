@@ -19,8 +19,22 @@ import {
   SundayMealConfirmation, SundayMealResponseRequest, SundayMealCount,
   HostelImageDTO,PublicRoomTypeSummary,
   RentCalculation,
-  BusinessModel, BusinessModelRequest, RentDueConfig,
+  BusinessModel, BusinessModelRequest, RentDueConfig,OcrExtractResult,
+  IdProofType,
 } from "./types";
+
+
+export const extractTenantDocument = async (
+  file: File,
+  idProofType?: IdProofType | ""
+): Promise<OcrExtractResult> => {
+  guard();
+  const fd = new FormData();
+  fd.append("file", file);
+  if (idProofType) fd.append("idProofType", idProofType);
+  return d(await api.post("/ocr/tenant-document", fd, { timeout: 60000 }));
+};
+
 
 const buildDamageFormData = (data: Partial<DamageRequest>): FormData => {
   const fd = new FormData();
@@ -201,10 +215,17 @@ export const invalidateResponsibleContactCache = (): void => {
   responsibleContactCache = null;
 };
 
+/* PERFORMANCE: a floor on the page size. Callers that pass 10 (or rely on the
+   default) used to need one HTTP round-trip per 10 rows (e.g. 2,000 rows = 200
+   requests, all fired at once). Every row is still
+   returned - it just takes ~20x fewer requests. */
+const BULK_PAGE_SIZE_FLOOR = 200;
+
 export async function fetchAllPages<T>(
   fetcher: (page: number, size: number) => Promise<{ content: T[]; totalElements: number }>,
-  pageSize = 10
+  requestedPageSize = 10
 ): Promise<T[]> {
+  const pageSize = Math.max(requestedPageSize, BULK_PAGE_SIZE_FLOOR);
   const first = await fetcher(0, pageSize);
   if (first.totalElements <= pageSize) return first.content;
   const rest = await Promise.all(
@@ -585,8 +606,21 @@ export const getTenants   = fetchTenants;
 export const getActiveTenants = async (pg = 0, size = 10): Promise<Tenant[]> =>
   (await fetchTenants(pg, size)).content.filter((t: Tenant) => t.status === "Active");
 
-export const getActiveTenantsByRoom = async (roomId: number): Promise<Tenant[]> =>
-  (await getActiveTenants()).filter((t) => Number(t.roomId) === Number(roomId));
+// Asks the backend for just this room's active tenants (GET /tenants already
+// supports the roomId + status params), instead of downloading every tenant
+// and filtering in the browser. The old version only looked at the first 10
+// tenants, so anyone beyond page 1 never showed up in the Damage dialog.
+export const getActiveTenantsByRoom = async (roomId: number): Promise<Tenant[]> => {
+  const res = page(
+    await api.get("/tenants", {
+      params: { roomId, status: "Active", page: 0, size: 10 },
+    })
+  );
+  // Safety net: keep only Active tenants of this exact room.
+  return (res.content as Tenant[]).filter(
+    (t) => t.status === "Active" && Number(t.roomId) === Number(roomId)
+  );
+};
 
 export const addTenant = async (data: TenantRequest | FormData): Promise<Tenant> =>
   { guard(); return d(await api.post("/tenants", data)); };
@@ -596,6 +630,34 @@ export const importTenantsExcel = async (file: File): Promise<string> => {
   const fd = new FormData();
   fd.append("file", file);
   return d(await api.post("/tenants/import", fd));
+};
+
+/**
+ * Downloads the tenant list (.xlsx) for the given filters. The backend
+ * (GET /tenants/export) applies the same role scoping and filters as the
+ * Tenants list page. Returns the file as a Blob; the caller triggers the
+ * browser download.
+ */
+export const exportTenantsExcel = async (filters: {
+  unitId?: string;
+  roomId?: string;
+  status?: string;
+  search?: string;
+  sortDir?: string;
+}): Promise<Blob> => {
+  guard();
+  const params: Record<string, any> = {};
+  if (filters.unitId && filters.unitId !== "all") params.unitId = filters.unitId;
+  if (filters.roomId && filters.roomId !== "all") params.roomId = filters.roomId;
+  if (filters.status && filters.status !== "all") params.status = filters.status;
+  if (filters.search?.trim()) params.search = filters.search.trim();
+  params.sortDir = filters.sortDir || "room";
+  const res = await api.get("/tenants/export", {
+    params,
+    responseType: "blob",
+    timeout: 60000,
+  });
+  return res.data as Blob;
 };
 
 export const deleteTenant = async (tenantId: number | string): Promise<void> => {
@@ -1292,6 +1354,23 @@ export const assignUserPermissions = async (
   permissions: string[]
 ): Promise<UserPermissionsResponse> =>
   d(await api.put(`/permissions/user/${userId}`, { permissions }));
+
+// ── Super Admin → Hostel Admin page permissions (keyed by admin_id) ─────────
+export const getAdminPermissions = async (adminId: number): Promise<UserPermissionsResponse> =>
+  d(await api.get(`/super-admin/admins/${adminId}/permissions`));
+
+export const saveAdminPermissions = async (
+  adminId: number,
+  permissions: string[]
+): Promise<UserPermissionsResponse> =>
+  d(await api.put(`/super-admin/admins/${adminId}/permissions`, { permissions }));
+
+/** The logged-in user's effective permissions, read fresh from the server. */
+export const refreshMyPermissions = async (): Promise<string[]> => {
+  const names: string[] = d(await api.get("/permissions/me")) ?? [];
+  setUserPermissions(names);
+  return names;
+};
 
 export const registerUser = async (data: RegisterUserRequest) =>
   (await api.post("/register", data)).data;

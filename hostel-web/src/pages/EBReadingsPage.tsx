@@ -50,13 +50,480 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { toast } from "sonner";
-import { Plus, Download, RefreshCw, Send, Trash2, ChevronLeft, ChevronRight, X, MoreHorizontal, Zap } from "lucide-react";
+import { Plus, Download, RefreshCw, Send, Trash2, ChevronLeft, ChevronRight, ChevronDown, Check, Search, X, MoreHorizontal, Zap } from "lucide-react";
 import { usePropertyType } from "@/lib/propertyType";
 
 const isMonthlyTenant = (t: any) => (t?.tenantStay ?? "MONTHLY") !== "DAILY";
 
-const isInformationalReading = (reading: any) =>
-  reading?.tenantId != null && reading?.isCheckout === true;
+// ── PERFORMANCE ───────────────────────────────────────────────────────
+// Larger pages = far fewer round-trips. Make sure /rooms, /tenants, /flats,
+// /units and /eb-readings accept size=200 (if any caps lower, lower this).
+const PAGE_ALL = 200;
+// How many tenant-wise bill requests may be in flight at once.
+const BILL_CONCURRENCY = 8;
+
+// Runs `worker` over `items` with at most `limit` running at the same time.
+const runPool = async <T,>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<void>
+) => {
+  let next = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      await worker(item);
+    }
+  });
+  await Promise.all(runners);
+};
+
+// Natural (numeric-aware) compare so room names sort G1, G2, G3 ... G10
+// instead of G1, G10, G2.
+const naturalCompare = (a: any, b: any) =>
+  String(a ?? "").localeCompare(String(b ?? ""), undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+
+// An "informational" row is a DAILY-stay tenant's checkout record: it is
+// shown as-is (settled units/amount vs advance) and never goes through the
+// bill endpoint.
+//
+// A MONTHLY tenant's checkout row is a normal billing row; his bill comes
+// from the flat/room bill like everybody else's. The tenant record is the
+// authority for the stay type, the reading's own tenantStay is the fallback.
+const isInformationalReading = (reading: any, tenant?: any) => {
+  if (reading?.tenantId == null || reading?.isCheckout !== true) return false;
+  const stay = tenant?.tenantStay ?? reading?.tenantStay ?? "MONTHLY";
+  return stay === "DAILY";
+};
+
+// VACANCY FIX: if nobody was living on this meter at the last saved
+// reading (the room was vacant), the next billing "Previous" is the
+// earliest join reading above it.
+// Example: last reading 200, room empty, tenant joins at 210 -> Previous = 210.
+// The 200 -> 210 units were used while vacant and belong to the owner.
+const bumpPastVacancy = (base: number, meterTenants: any[]): number => {
+  const activeAtBase = meterTenants.some(t => {
+    const join = Number(t.joinReading ?? 0);
+    if (!Number.isFinite(join) || join > base) return false;
+    if (t.status === "Checked_Out") {
+      const co = Number(t.checkoutReading);
+      return Number.isFinite(co) && co > base;
+    }
+    return true;
+  });
+  if (activeAtBase) return base;
+
+  const laterJoins = meterTenants
+    .map(t => Number(t.joinReading))
+    .filter(v => Number.isFinite(v) && v > base);
+
+  return laterJoins.length > 0 ? Math.min(...laterJoins) : base;
+};
+
+/* ══════════════════════════════════════════════════════════════════
+   SEARCHABLE SELECT (used for Room / Flat inside the Add EB Reading dialog)
+   - compact panel, exactly as wide as its trigger
+   - search box pinned at the top, list scrolls (max 224px)
+   - keyboard: ↑ / ↓ move, Enter picks, Esc closes ONLY the menu
+   - menu is position:absolute (NOT fixed) because Radix Dialog content
+     uses a CSS transform
+   ══════════════════════════════════════════════════════════════════ */
+type SearchableOption = { value: string; label: string; hint?: string };
+
+const SearchableSelect = ({
+  value,
+  onChange,
+  options,
+  placeholder = "Select",
+  searchPlaceholder = "Search...",
+  ariaLabel,
+  disabled = false,
+  emptyText = "No results found",
+  noun = "result",
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  options: SearchableOption[];
+  placeholder?: string;
+  searchPlaceholder?: string;
+  ariaLabel: string;
+  disabled?: boolean;
+  emptyText?: string;
+  noun?: string;
+}) => {
+  const [open, setOpen] = useState(false);
+  const [term, setTerm] = useState("");
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [dropUp, setDropUp] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const trimmed = term.trim().toLowerCase();
+
+  const filtered = useMemo(
+    () => (trimmed
+      ? options.filter(o => o.label.toLowerCase().includes(trimmed))
+      : options),
+    [options, trimmed]
+  );
+
+  const selected = options.find(o => o.value === value);
+
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setTerm("");
+    setActiveIdx(0);
+  }, []);
+
+  const openMenu = () => {
+    if (disabled) return;
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const spaceBelow = window.innerHeight - rect.bottom;
+      setDropUp(spaceBelow < 320 && rect.top > spaceBelow);
+    }
+    const idx = options.findIndex(o => o.value === value);
+    setActiveIdx(idx >= 0 ? idx : 0);
+    setOpen(true);
+  };
+
+  const pick = (v: string) => {
+    onChange(v);
+    closeMenu();
+    triggerRef.current?.focus();
+  };
+
+  // Close on outside click / tap
+  useEffect(() => {
+    if (!open) return;
+    const handle = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) closeMenu();
+    };
+    document.addEventListener("pointerdown", handle);
+    return () => document.removeEventListener("pointerdown", handle);
+  }, [open, closeMenu]);
+
+  // Esc should close only this menu, not the surrounding Dialog.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.preventDefault();
+        closeMenu();
+        triggerRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, closeMenu]);
+
+  // Focus the search box when the menu opens
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  // Keep the highlighted row inside the visible scroll area
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const el = listRef.current.querySelector<HTMLElement>(`[data-idx="${activeIdx}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [activeIdx, open]);
+
+  // Keep the highlight valid when the filtered list shrinks
+  useEffect(() => {
+    setActiveIdx(i => Math.min(i, Math.max(filtered.length - 1, 0)));
+  }, [filtered.length]);
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIdx(i => Math.min(i + 1, Math.max(filtered.length - 1, 0)));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIdx(i => Math.max(i - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const item = filtered[activeIdx];
+      if (item) pick(item.value);
+    }
+  };
+
+  return (
+    <div className="eb-ss" ref={wrapRef}>
+      <button
+        type="button"
+        ref={triggerRef}
+        className="eb-ss-trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        disabled={disabled}
+        onClick={() => (open ? closeMenu() : openMenu())}
+      >
+        <span className={`eb-ss-trigger-label ${selected ? "" : "placeholder"}`}>
+          {selected ? selected.label : placeholder}
+        </span>
+        {selected?.hint && <span className="eb-ss-badge">{selected.hint}</span>}
+        <ChevronDown size={16} aria-hidden="true" className={`eb-ss-chevron ${open ? "open" : ""}`} />
+      </button>
+
+      {open && (
+        <div className={`eb-ss-menu ${dropUp ? "up" : ""}`}>
+          <div className="eb-ss-search">
+            <Search size={14} color="#64748b" className="shrink-0" aria-hidden="true" />
+            <input
+              ref={inputRef}
+              type="text"
+              aria-label={searchPlaceholder}
+              placeholder={searchPlaceholder}
+              value={term}
+              onChange={e => { setTerm(e.target.value); setActiveIdx(0); }}
+              onKeyDown={handleKeyDown}
+            />
+            {term && (
+              <button
+                type="button"
+                className="eb-ss-search-clear"
+                aria-label="Clear search"
+                onClick={() => { setTerm(""); setActiveIdx(0); inputRef.current?.focus(); }}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="eb-ss-list" role="listbox" aria-label={ariaLabel} ref={listRef}>
+            {filtered.map((item, idx) => {
+              const isSelected = item.value === value;
+              return (
+                <button
+                  type="button"
+                  key={item.value}
+                  role="option"
+                  aria-selected={isSelected}
+                  data-idx={idx}
+                  className={`eb-ss-item ${isSelected ? "selected" : ""} ${idx === activeIdx ? "active" : ""}`}
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => pick(item.value)}
+                >
+                  <span className="eb-ss-check">{isSelected && <Check size={14} aria-hidden="true" />}</span>
+                  <span className="eb-ss-item-label">{item.label}</span>
+                  {item.hint && <span className="eb-ss-badge">{item.hint}</span>}
+                </button>
+              );
+            })}
+            {filtered.length === 0 && <div className="eb-ss-empty">{emptyText}</div>}
+          </div>
+
+          {filtered.length > 0 && (
+            <div className="eb-ss-footer">
+              {filtered.length} {noun}{filtered.length > 1 ? "s" : ""}
+              {trimmed && options.length !== filtered.length ? ` of ${options.length}` : ""}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ══════════════════════════════════════════════════════════════════
+   SEARCHABLE ROOM FILTER (toolbar "All Rooms" dropdown)
+   ══════════════════════════════════════════════════════════════════ */
+const RoomFilterDropdown = ({
+  value, onChange, options,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  options: Room[];
+}) => {
+  const [open, setOpen] = useState(false);
+  const [term, setTerm] = useState("");
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number }>({ top: 0, left: 0, width: 220 });
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const trimmed = term.trim().toLowerCase();
+
+  const sortedOptions = useMemo(
+    () => [...options].sort((a, b) => naturalCompare(a.roomNumber, b.roomNumber)),
+    [options]
+  );
+
+  const filtered = useMemo(
+    () => (trimmed
+      ? sortedOptions.filter((r) => String(r.roomNumber ?? "").toLowerCase().includes(trimmed))
+      : sortedOptions),
+    [sortedOptions, trimmed]
+  );
+
+  // "All Rooms" is only offered while nothing is typed in the search box.
+  const items = useMemo(
+    () => [
+      ...(trimmed ? [] : [{ id: "all", label: "All Rooms" }]),
+      ...filtered.map((r) => ({ id: String(r.id), label: String(r.roomNumber) })),
+    ],
+    [filtered, trimmed]
+  );
+
+  const selectedLabel =
+    value === "all"
+      ? "All Rooms"
+      : (options.find((r) => String(r.id) === value)?.roomNumber ?? "Room");
+
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setTerm("");
+    setActiveIdx(0);
+  }, []);
+
+  const openMenu = () => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const width = Math.min(Math.max(rect.width, 220), window.innerWidth - 16);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      setMenuPos({ top: rect.bottom + 4, left, width });
+    }
+    setOpen(true);
+  };
+
+  const pick = (id: string) => {
+    onChange(id);
+    closeMenu();
+  };
+
+  // Close on outside click
+  useEffect(() => {
+    if (!open) return;
+    const handle = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) closeMenu();
+    };
+    document.addEventListener("mousedown", handle);
+    return () => document.removeEventListener("mousedown", handle);
+  }, [open, closeMenu]);
+
+  // The menu is fixed-position, so close it if the page scrolls or resizes
+  // (scrolling inside the room list itself is fine).
+  useEffect(() => {
+    if (!open) return;
+    const onScroll = (e: Event) => {
+      if (listRef.current && e.target instanceof Node && listRef.current.contains(e.target)) return;
+      closeMenu();
+    };
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", closeMenu);
+    return () => {
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", closeMenu);
+    };
+  }, [open, closeMenu]);
+
+  // Focus the search box when the menu opens
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  // Keep the highlighted row inside the visible scroll area
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const el = listRef.current.querySelector<HTMLElement>(`[data-idx="${activeIdx}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [activeIdx, open]);
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIdx((i) => Math.min(i + 1, Math.max(items.length - 1, 0)));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIdx((i) => Math.max(i - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const item = items[activeIdx];
+      if (item) pick(item.id);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeMenu();
+    }
+  };
+
+  return (
+    <div className="eb-room-dd w-[150px]" ref={wrapRef}>
+      <button
+        type="button"
+        ref={triggerRef}
+        className="eb-room-trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Filter by room"
+        onClick={() => (open ? closeMenu() : openMenu())}
+      >
+        <span className="eb-room-trigger-label">{selectedLabel}</span>
+        <ChevronDown size={16} aria-hidden="true" className={`eb-room-chevron ${open ? "open" : ""}`} />
+      </button>
+
+      {open && (
+        <div className="eb-room-menu" style={{ top: menuPos.top, left: menuPos.left, width: menuPos.width }}>
+          <div className="eb-room-search">
+            <Search size={14} color="#64748b" className="shrink-0" aria-hidden="true" />
+            <input
+              ref={inputRef}
+              type="text"
+              aria-label="Search rooms"
+              placeholder="Search room..."
+              value={term}
+              onChange={(e) => { setTerm(e.target.value); setActiveIdx(0); }}
+              onKeyDown={handleKeyDown}
+            />
+            {term && (
+              <button
+                type="button"
+                className="eb-room-search-clear"
+                aria-label="Clear room search"
+                onClick={() => { setTerm(""); setActiveIdx(0); inputRef.current?.focus(); }}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="eb-room-list" role="listbox" aria-label="Rooms" ref={listRef}>
+            {items.map((item, idx) => {
+              const isSelected = item.id === value;
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  role="option"
+                  aria-selected={isSelected}
+                  data-idx={idx}
+                  className={`eb-room-item ${isSelected ? "selected" : ""} ${idx === activeIdx ? "active" : ""}`}
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => pick(item.id)}
+                >
+                  <span className="eb-room-check">{isSelected && <Check size={14} aria-hidden="true" />}</span>
+                  {item.label}
+                </button>
+              );
+            })}
+            {filtered.length === 0 && (
+              <div className="eb-room-empty">No rooms found</div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const EBReadingsPage = () => {
   // ── role is uppercased for all comparisons ────────────────────────────
@@ -64,8 +531,6 @@ const EBReadingsPage = () => {
   const branchId = getBranchId(); // number | null
 
   // Business Model property type (ROOM / FLAT / null = not configured).
-  // Only controls which selector the Add EB Reading form shows - the EB
-  // calculation itself (EBServiceImpl) is untouched.
   const { propertyType, loading: propertyTypeLoading } = usePropertyType();
   const isFlatMode = propertyType === "FLAT";
   const isRoomMode = propertyType === "ROOM";
@@ -80,8 +545,9 @@ const EBReadingsPage = () => {
       ? "all"
       : branchId != null ? String(branchId) : "all";
 
+  // ── PAGE-LEVEL CASCADING FILTERS: Branch → Flat → Room ────────────────
   const [selectedBranch, setSelectedBranch] = useState<string>(defaultBranch);
-
+  const [selectedFlatId, setSelectedFlatId] = useState<string>("all");
   const [selectedRoomId, setSelectedRoomId] = useState<string>("all");
 
   const [rooms,        setRooms]        = useState<Room[]>([]);
@@ -93,6 +559,12 @@ const EBReadingsPage = () => {
   const [tenantRows,   setTenantRows]   = useState<any[]>([]);
   const [tenantBills,  setTenantBills]  = useState<any[]>([]);
 
+  // PERF: true while tenant-wise bills are still arriving (rows stream in).
+  const [billsLoading, setBillsLoading] = useState(false);
+  // PERF: per-page-visit cache of bill responses. Cleared on every reload()
+  // and gone on unmount, so it can never show data older than this visit.
+  const billCacheRef = useRef<Map<string, any[]>>(new Map());
+
   const [uploadOpen, setUploadOpen] = useState(false);
   const [addOpen,    setAddOpen]    = useState(false);
   const [billOpen,   setBillOpen]   = useState(false);
@@ -102,24 +574,23 @@ const EBReadingsPage = () => {
   const [manualMode,      setManualMode]      = useState(false);
   const [roomManualRates, setRoomManualRates] = useState<Record<string, number>>({});
 
-  // Page-level "flat" filter shown in the table's filter row.
+  // Flat selected INSIDE the Add EB Reading dialog (separate from the
+  // page-level `selectedFlatId` filter above).
   const [formFlatId,      setFormFlatId]      = useState("all");
   const [formRoomId,      setFormRoomId]      = useState("");
   const [formPrevReading, setFormPrevReading] = useState("");
   const [formCurrReading, setFormCurrReading] = useState("");
   const [formAcPrev,      setFormAcPrev]      = useState("");
   const [formAcCurr,      setFormAcCurr]      = useState("");
-  const [roomSearch,      setRoomSearch]      = useState("");
-  const [flatSearch,      setFlatSearch]      = useState("");
   const [billRoom,        setBillRoom]        = useState("");
   const [formBranchId, setFormBranchId] = useState("");
 
   const [flatSharedPrev, setFlatSharedPrev] = useState("");
   const [flatSharedCurr, setFlatSharedCurr] = useState("");
 
-const [flatAcRows, setFlatAcRows] = useState<
-  { roomId: number; roomNumber: string; acPreviousReading: string; acCurrentReading: string }[]
->([]);
+  const [flatAcRows, setFlatAcRows] = useState<
+    { roomId: number; roomNumber: string; acPreviousReading: string; acCurrentReading: string }[]
+  >([]);
 
   const now = new Date();
   const [selMonth, setSelMonth] = useState(now.getMonth() + 1);
@@ -159,16 +630,12 @@ const [flatAcRows, setFlatAcRows] = useState<
   }, []);
 
   /* ─── MONTHLY-ONLY TENANTS ───────────────────────────────────────────
-     Single source of truth for "tenants whose meter readings count".
-     Everything that anchors a Previous reading derives from this list,
-     never from `tenants` directly. */
+     Single source of truth for "tenants whose meter readings count". */
   const monthlyTenants = useMemo(
     () => tenants.filter(isMonthlyTenant),
     [tenants]
   );
 
-  // Lookup used to resolve an informational row's tenant (name, advance
-  // paid, etc.) once it has already been classified via isInformationalReading.
   const tenantById = useMemo(() => {
     const map = new Map<number, any>();
     tenants.forEach(t => map.set(Number(t.id), t));
@@ -293,176 +760,177 @@ const [flatAcRows, setFlatAcRows] = useState<
   };
 
   /* ─── STARTING READINGS ─────────────────────────────────── */
-  // All three "starting reading" helpers below follow one rule, matching
-  // the required EB Reading flow exactly:
-  //
-  //   1. The Previous Reading for a room/flat must come ONLY from the
-  //      latest GENUINE EB Reading Page entry ever saved for it — i.e.
-  //      a row saved with isCheckout === false via this page's own "Add
-  //      EB Reading" dialog/Excel upload. "Latest" means the most
-  //      recently SAVED row (highest id), so the sequence
-  //      100 -> 150 -> 180 -> 200 stays strictly in save order.
-  //   2. A row written by a tenant checkout/check-in (isCheckout ===
-  //      true, or any tenant-scoped reading) must NEVER be considered —
-  //      intermediate tenant checkouts/check-ins must not move the
-  //      room/flat meter's Previous/Current sequence at all.
-  //   3. Only when NO genuine EB Reading Page entry exists yet at all do
-  //      we fall back to the room/flat's minimum/initial meter reading:
-  //      the earliest joinReading among every MONTHLY tenant who has ever
-  //      lived there (active or already checked out), so the very first
-  //      EB reading still covers whoever moved in first.
-  //   4. DAILY-stay tenants are excluded from that fallback entirely —
-  //      their joinReading is a reference snapshot, not a billing anchor.
+  // Rules:
+  //   1. Previous comes from the latest GENUINE EB Reading Page entry
+  //      (isCheckout === false), "latest" = highest id.
+  //   2. Checkout/check-in rows never move the Previous/Current sequence
+  //      directly, but a real meter value can never go backward, so every
+  //      reading's currentReading is used as a floor.
+  //   3. With no genuine entry, fall back to the earliest joinReading of
+  //      MONTHLY tenants (active or checked out).
+  //   4. DAILY-stay tenants are excluded from that fallback.
+  //   5. VACANCY: see bumpPastVacancy.
+
+  // AC "Previous" for ONE room. A CHECKOUT row only moves this room's AC
+  // floor when a tenant of THIS room owns it (flat checkouts write a copy
+  // onto every room of the flat).
   const getRoomStartingACReading = useCallback(
-  (roomId: string | number) => {
-    const genuineRoomReadings = allReadings.filter(
-      r => r.roomId != null && String(r.roomId) === String(roomId) && r.isCheckout !== true
-    );
+    (roomId: string | number) => {
+      const rid = String(roomId);
 
-    // NEW: a checkout row's AC reading (informational or not) is still a
-    // real physical AC-meter snapshot. It must act as a floor so the
-    // next genuine reading can't start below units already accounted for
-    // by a checkout — this mirrors the main-meter fix below.
-    const anyAcReadingsForRoom = allReadings.filter(
-      r => r.roomId != null && String(r.roomId) === String(roomId)
-    );
-    const checkoutAcFloor = anyAcReadingsForRoom.length > 0
-      ? Math.max(...anyAcReadingsForRoom.map(r => Number(r.acCurrentReading ?? 0)))
-      : 0;
-
-    if (genuineRoomReadings.length > 0) {
-      const latest = genuineRoomReadings.reduce((a, b) =>
-        Number(b.id ?? 0) > Number(a.id ?? 0) ? b : a
+      const roomRows = allReadings.filter(
+        r => r.roomId != null && String(r.roomId) === rid
       );
-      return Math.max(Number(latest.acCurrentReading ?? 0), checkoutAcFloor);
-    }
 
-    const roomTenants = monthlyTenants.filter(t => String(t.roomId) === String(roomId));
-    const joinFloor = roomTenants.length > 0
-      ? Math.min(...roomTenants.map(t => Number(t.acJoinReading ?? 0)))
-      : 0;
+      const roomTenants = monthlyTenants.filter(t => String(t.roomId) === rid);
+      const roomTenantIds = new Set(roomTenants.map(t => Number(t.id)));
 
-    return Math.max(joinFloor, checkoutAcFloor);
-  },
-  [allReadings, monthlyTenants]
-);
+      const rowCountsForAc = (r: any) => {
+        if (r.isCheckout !== true) return true;
+        if (r.tenantId == null) return false;
+        return roomTenantIds.has(Number(r.tenantId));
+      };
 
-// getRoomStartingReading — a room's main EB meter "Previous".
-//
-// FIX (bug: double-billing after a checkout): this used to derive
-// Previous ONLY from rows with isCheckout !== true, on the theory that a
-// checkout row is a per-tenant proportional split and shouldn't move the
-// room's running baseline. That was true for the SPLIT itself, but wrong
-// for the room's own physical meter: whatever currentReading a checkout
-// row recorded (a DAILY tenant's settlement row, or a MONTHLY tenant's
-// own checkout reading) is a real, higher meter value the physical meter
-// has already reached. Excluding it entirely let this dialog default
-// Previous back to a stale, lower number (e.g. 100) even after a
-// checkout had genuinely advanced the meter to 200 — so the next Add EB
-// Reading re-billed the 100→200 span to whoever happened to still be in
-// the room, double-charging units someone already settled.
-//
-// The fix: keep genuine (non-checkout) rows as the primary source of
-// Previous (unchanged), but ALSO compute a floor from every reading
-// (checkout or not) recorded for this room/flat, and never return less
-// than that floor. A meter reading can't go backward regardless of who
-// or what wrote it.
-const getRoomStartingReading = useCallback(
-  (roomId: string | number) => {
-    const room = rooms.find(r => String(r.id) === String(roomId));
+      const rowAcFloor = roomRows
+        .filter(rowCountsForAc)
+        .reduce((m, r) => Math.max(m, Number(r.acCurrentReading ?? 0)), 0);
 
-    const genuineReadings = allReadings.filter(r => {
-      if (r.isCheckout === true) return false;
-      const matchesRoom = String(r.roomId) === String(roomId);
-      const matchesFlat =
-        room?.flatId != null && r.flatId != null && String(r.flatId) === String(room.flatId);
-      return matchesRoom || matchesFlat;
-    });
+      const tenantAcFloor = roomTenants.reduce((m, t) => {
+        const co = Number((t as any).acCheckoutReading);
+        const join = Number((t as any).acJoinReading);
+        if (!Number.isFinite(co) || co <= 0) return m;
+        if (Number.isFinite(join) && join > 0 && co <= join) return m;
+        return Math.max(m, co);
+      }, 0);
 
-    const anyReadingsForMeter = allReadings.filter(r => {
-      const matchesRoom = String(r.roomId) === String(roomId);
-      const matchesFlat =
-        room?.flatId != null && r.flatId != null && String(r.flatId) === String(room.flatId);
-      return matchesRoom || matchesFlat;
-    });
-    const checkoutFloor = anyReadingsForMeter.length > 0
-      ? Math.max(...anyReadingsForMeter.map(r => Number(r.currentReading ?? 0)))
-      : 0;
+      const acFloor = Math.max(rowAcFloor, tenantAcFloor);
 
-    if (genuineReadings.length > 0) {
-      const latest = genuineReadings.reduce((a, b) =>
-        Number(b.id ?? 0) > Number(a.id ?? 0) ? b : a
+      const genuineRoomReadings = roomRows.filter(r => r.isCheckout !== true);
+      if (genuineRoomReadings.length > 0) {
+        const latest = genuineRoomReadings.reduce((a, b) =>
+          Number(b.id ?? 0) > Number(a.id ?? 0) ? b : a
+        );
+        return Math.max(Number(latest.acCurrentReading ?? 0), acFloor);
+      }
+
+      const joins = roomTenants
+        .map(t => Number((t as any).acJoinReading))
+        .filter(v => Number.isFinite(v) && v > 0);
+      const joinFloor = joins.length > 0 ? Math.min(...joins) : 0;
+
+      return Math.max(joinFloor, acFloor);
+    },
+    [allReadings, monthlyTenants]
+  );
+
+  // A room's main EB meter "Previous" (checkout floor + vacancy bump).
+  const getRoomStartingReading = useCallback(
+    (roomId: string | number) => {
+      const room = rooms.find(r => String(r.id) === String(roomId));
+
+      const genuineReadings = allReadings.filter(r => {
+        if (r.isCheckout === true) return false;
+        const matchesRoom = String(r.roomId) === String(roomId);
+        const matchesFlat =
+          room?.flatId != null && r.flatId != null && String(r.flatId) === String(room.flatId);
+        return matchesRoom || matchesFlat;
+      });
+
+      const anyReadingsForMeter = allReadings.filter(r => {
+        const matchesRoom = String(r.roomId) === String(roomId);
+        const matchesFlat =
+          room?.flatId != null && r.flatId != null && String(r.flatId) === String(room.flatId);
+        return matchesRoom || matchesFlat;
+      });
+      const checkoutFloor = anyReadingsForMeter.length > 0
+        ? Math.max(...anyReadingsForMeter.map(r => Number(r.currentReading ?? 0)))
+        : 0;
+
+      const roomTenants = monthlyTenants.filter(t => String(t.roomId) === String(roomId));
+      const flatTenants = room?.flatId != null
+        ? monthlyTenants.filter(t => {
+            const tRoom = rooms.find(r => Number(r.id) === Number(t.roomId));
+            return tRoom?.flatId != null && String(tRoom.flatId) === String(room.flatId);
+          })
+        : [];
+      const baselineTenants = flatTenants.length > 0 ? flatTenants : roomTenants;
+
+      if (genuineReadings.length > 0) {
+        const latest = genuineReadings.reduce((a, b) =>
+          Number(b.id ?? 0) > Number(a.id ?? 0) ? b : a
+        );
+        const base = Math.max(Number(latest.currentReading ?? 0), checkoutFloor);
+        return bumpPastVacancy(base, baselineTenants);
+      }
+
+      const joinFloor = baselineTenants.length > 0
+        ? Math.min(...baselineTenants.map(t => Number(t.joinReading ?? 0)))
+        : 0;
+
+      return Math.max(joinFloor, checkoutFloor);
+    },
+    [allReadings, monthlyTenants, rooms]
+  );
+
+  // The flat's own shared-meter "Previous" value.
+  const getFlatStartingReading = useCallback(
+    (flatId: string | number) => {
+      const genuineFlatReadings = allReadings.filter(
+        r => r.isCheckout !== true && r.flatId != null && String(r.flatId) === String(flatId)
       );
-      return Math.max(Number(latest.currentReading ?? 0), checkoutFloor);
-    }
 
-    // No genuine EB Reading Page entry exists yet for this room (or its
-    // flat) — fall back to the room/flat's minimum/initial meter
-    // reading: the earliest joinReading among every MONTHLY tenant who
-    // has ever lived in the room (active or already checked out), so the
-    // very first EB reading still covers whoever moved in first. Still
-    // never allowed to sit below a real checkout's currentReading.
-    const roomTenants = monthlyTenants.filter(t => String(t.roomId) === String(roomId));
-    const flatTenants = room?.flatId != null
-      ? monthlyTenants.filter(t => {
-          const tRoom = rooms.find(r => Number(r.id) === Number(t.roomId));
-          return tRoom?.flatId != null && String(tRoom.flatId) === String(room.flatId);
-        })
-      : [];
-    const baselineTenants = flatTenants.length > 0 ? flatTenants : roomTenants;
-
-    const joinFloor = baselineTenants.length > 0
-      ? Math.min(...baselineTenants.map(t => Number(t.joinReading ?? 0)))
-      : 0;
-
-    return Math.max(joinFloor, checkoutFloor);
-  },
-  [allReadings, monthlyTenants, rooms]
-);
-
-// The flat's own shared-meter "Previous" value — same checkoutFloor fix
-// as getRoomStartingReading above, keyed on flatId instead of roomId.
-const getFlatStartingReading = useCallback(
-  (flatId: string | number) => {
-    const genuineFlatReadings = allReadings.filter(
-      r => r.isCheckout !== true && r.flatId != null && String(r.flatId) === String(flatId)
-    );
-
-    const anyFlatReadings = allReadings.filter(
-      r => r.flatId != null && String(r.flatId) === String(flatId)
-    );
-    const checkoutFloor = anyFlatReadings.length > 0
-      ? Math.max(...anyFlatReadings.map(r => Number(r.currentReading ?? 0)))
-      : 0;
-
-    if (genuineFlatReadings.length > 0) {
-      const latest = genuineFlatReadings.reduce((a, b) =>
-        Number(b.id ?? 0) > Number(a.id ?? 0) ? b : a
+      const anyFlatReadings = allReadings.filter(
+        r => r.flatId != null && String(r.flatId) === String(flatId)
       );
-      return Math.max(Number(latest.currentReading ?? 0), checkoutFloor);
-    }
+      const checkoutFloor = anyFlatReadings.length > 0
+        ? Math.max(...anyFlatReadings.map(r => Number(r.currentReading ?? 0)))
+        : 0;
 
-    const roomIdsInFlat = new Set(
-      rooms.filter(r => String(r.flatId) === String(flatId)).map(r => r.id)
-    );
-    const flatAllTenants = monthlyTenants.filter(t => roomIdsInFlat.has(t.roomId));
-    const joinFloor = flatAllTenants.length > 0
-      ? Math.min(...flatAllTenants.map(t => Number(t.joinReading ?? 0)))
-      : 0;
+      const roomIdsInFlat = new Set(
+        rooms.filter(r => String(r.flatId) === String(flatId)).map(r => r.id)
+      );
+      const flatAllTenants = monthlyTenants.filter(t => roomIdsInFlat.has(t.roomId));
 
-    return Math.max(joinFloor, checkoutFloor);
-  },
-  [allReadings, rooms, monthlyTenants]
-);
+      if (genuineFlatReadings.length > 0) {
+        const latest = genuineFlatReadings.reduce((a, b) =>
+          Number(b.id ?? 0) > Number(a.id ?? 0) ? b : a
+        );
+        const base = Math.max(Number(latest.currentReading ?? 0), checkoutFloor);
+        return bumpPastVacancy(base, flatAllTenants);
+      }
 
-  const getRoomIdByRoomNumber = (roomNumber: string) =>
-    rooms.find(r => r.roomNumber === roomNumber)?.id;
+      const joinFloor = flatAllTenants.length > 0
+        ? Math.min(...flatAllTenants.map(t => Number(t.joinReading ?? 0)))
+        : 0;
+
+      return Math.max(joinFloor, checkoutFloor);
+    },
+    [allReadings, rooms, monthlyTenants]
+  );
 
   /* ─── FILTERED ROOMS (page-level view filter, driven by selectedBranch) ── */
   const filteredRooms = useMemo(() => {
     if (selectedBranch === "all") return rooms;
     return rooms.filter(r => Number(r.unitId) === Number(selectedBranch));
   }, [rooms, selectedBranch]);
+
+  /* ─── PAGE-LEVEL FLAT FILTER OPTIONS (scoped by branch) ───────────── */
+  const filterFlats = useMemo(() => {
+    if (selectedBranch === "all") return flats;
+    const flatIdsInBranch = new Set(
+      filteredRooms
+        .map(r => r.flatId)
+        .filter((id): id is number => id != null)
+        .map(Number)
+    );
+    return flats.filter(f => flatIdsInBranch.has(Number(f.id)));
+  }, [flats, filteredRooms, selectedBranch]);
+
+  /* ─── PAGE-LEVEL ROOM FILTER OPTIONS (scoped by branch + flat) ───── */
+  const filterRooms = useMemo(() => {
+    if (selectedFlatId === "all") return filteredRooms;
+    return filteredRooms.filter(r => String(r.flatId) === String(selectedFlatId));
+  }, [filteredRooms, selectedFlatId]);
 
   const dialogRooms = useMemo(() => {
     if (!formBranchId) return rooms;
@@ -487,9 +955,26 @@ const getFlatStartingReading = useCallback(
     return flats.filter(f => flatIdsInBranch.has(Number(f.id)));
   }, [flats, formBranchId, dialogRooms]);
 
-  const dialogFilteredFlats = useMemo(
-    () => dialogFlats.filter(f => f.flatNumber.toLowerCase().includes(flatSearch.toLowerCase())),
-    [dialogFlats, flatSearch]
+  // Options for the searchable pickers in the Add EB Reading dialog.
+  // Sorted naturally (G1, G2, G10 — not G1, G10, G2).
+  const dialogFlatOptions = useMemo<SearchableOption[]>(
+    () =>
+      [...dialogFlats]
+        .sort((a, b) => naturalCompare(a.flatNumber, b.flatNumber))
+        .map(f => ({ value: String(f.id), label: String(f.flatNumber) })),
+    [dialogFlats]
+  );
+
+  const dialogRoomOptions = useMemo<SearchableOption[]>(
+    () =>
+      [...dialogFlatFilteredRooms]
+        .sort((a, b) => naturalCompare(a.roomNumber, b.roomNumber))
+        .map(r => ({
+          value: String(r.id),
+          label: String(r.roomNumber),
+          hint: r.hostelType === "AC" ? "AC" : undefined,
+        })),
+    [dialogFlatFilteredRooms]
   );
 
   const roomMap = useMemo(() => {
@@ -501,7 +986,9 @@ const getFlatStartingReading = useCallback(
   // Rooms belonging to the flat currently selected in the Add dialog.
   const roomsInFormFlat = useMemo(() => {
     if (!formFlatId || formFlatId === "all") return [];
-    return dialogRooms.filter(r => String(r.flatId) === String(formFlatId));
+    return dialogRooms
+      .filter(r => String(r.flatId) === String(formFlatId))
+      .sort((a, b) => naturalCompare(a.roomNumber, b.roomNumber));
   }, [dialogRooms, formFlatId]);
 
   /* ─── FILTERED READINGS ─────────────────────────────────── */
@@ -516,11 +1003,25 @@ const getFlatStartingReading = useCallback(
         (r.flatId != null && branchFlatIds.has(r.flatId))
       );
     }
+    // Flat filter: only load bills for the chosen flat (saves bill API calls).
+    if (selectedFlatId !== "all") {
+      const flatRoomIds = new Set(
+        rooms.filter(r => String(r.flatId) === String(selectedFlatId)).map(r => r.id)
+      );
+      data = data.filter(r =>
+        (r.flatId != null && String(r.flatId) === String(selectedFlatId)) ||
+        (r.roomId != null && flatRoomIds.has(r.roomId))
+      );
+    }
     return data;
-  }, [readings, rooms, selectedBranch, selMonth, selYear]);
+  }, [readings, rooms, selectedBranch, selectedFlatId, selMonth, selYear]);
 
   /* ─── RELOAD ─────────────────────────────────────────────── */
   const reload = async () => {
+    // Data may have changed: drop every cached bill response.
+    billCacheRef.current.clear();
+
+    // PERF: PAGE_ALL rows per request -> a handful of calls instead of dozens.
     const [
       roomsResult,
       readingsResult,
@@ -528,11 +1029,11 @@ const getFlatStartingReading = useCallback(
       branchesResult,
       flatsResult,
     ] = await Promise.allSettled([
-      fetchAllPages<Room>(getRooms),
-      fetchAllPages<EBReading>(getEBReadings),
-      fetchAllPages<Tenant>(getTenants),
-      fetchAllPages<Branch>(getBranches),
-      fetchAllPages<Flat>(getFlats),
+      fetchAllPages<Room>(getRooms, PAGE_ALL),
+      fetchAllPages<EBReading>(getEBReadings, PAGE_ALL),
+      fetchAllPages<Tenant>(getTenants, PAGE_ALL),
+      fetchAllPages<Branch>(getBranches, PAGE_ALL),
+      fetchAllPages<Flat>(getFlats, PAGE_ALL),
     ]);
 
     const roomList: Room[] =
@@ -600,14 +1101,7 @@ const getFlatStartingReading = useCallback(
     reload();
   }, []);
 
-  /* ─── FLAT SHARED METER (uses dialog-scoped rooms) ──────────────────
-     A flat has ONE physical EB meter shared by every room inside it, so
-     there is exactly one "Previous"/"Current" pair for the whole flat —
-     not one per room. This effect just computes that single shared
-     Previous value (from the flat's own reading history via
-     getFlatStartingReading) plus, separately, each AC room's own AC
-     previous value (AC units are typically separate per-room, even
-     inside a shared-meter flat). */
+  /* ─── FLAT SHARED METER (uses dialog-scoped rooms) ────────────────── */
   useEffect(() => {
     if (!formFlatId || formFlatId === "all") {
       setFlatSharedPrev("");
@@ -633,19 +1127,7 @@ const getFlatStartingReading = useCallback(
     );
   }, [formFlatId, roomsInFormFlat, allReadings, getFlatStartingReading, getRoomStartingACReading]);
 
-  /* ─── SYNC FORM READINGS ON ROOM CHANGE (standalone rooms only) ─────
-     A standalone room is ONE continuously-advancing shared meter, exactly
-     like the flat's shared meter above — no per-tenant checkout selection
-     happens in this dialog at all, regardless of how many tenants are
-     currently active in the room. Previous always comes straight from
-     getRoomStartingReading/getRoomStartingACReading, which already fold
-     in every MONTHLY tenant's own join reading as a floor and the room's
-     (or its flat's) last saved reading as the running value. Whatever
-     Current gets saved here becomes next time's Previous — individual
-     tenant checkouts (e.g. a mid-month checkout reading for one
-     roommate) are entered on the Tenant Check-Out page instead, which
-     does its own proportional split using each tenant's own join/
-     checkout readings. */
+  /* ─── SYNC FORM READINGS ON ROOM CHANGE (standalone rooms only) ───── */
   useEffect(() => {
     if (!formRoomId) return;
     setFormPrevReading(String(getRoomStartingReading(formRoomId)));
@@ -653,32 +1135,80 @@ const getFlatStartingReading = useCallback(
   }, [formRoomId, allReadings, getRoomStartingReading, getRoomStartingACReading]);
 
   /* ─── BUILD TENANT BILL ROWS ───────────────────────────────
+     PERF: bills are fetched in PARALLEL (BILL_CONCURRENCY at a time) instead
+     of one-by-one, each flat/room+month response is cached for this visit, and
+     rows stream into the table as each bill arrives.
+
      The backend already excludes DAILY-stay tenants from every bill it
      returns. The id sets below are built from monthlyTenants as a second
-     guard so a stale/daily row can never slip into this table. A room
-     whose only occupant is a daily tenant comes back as an "Unassigned"
-     row carrying the room's units — that is intentional: the meter did
-     move, but the units are not billed to someone who already paid their
-     EB advance at check-in. */
+     guard. A room whose only occupant is a daily tenant comes back as an
+     "Unassigned" row carrying the room's units.
+
+     A bill line's room is resolved inside the bill's own flat first, then
+     from the tenant's own room (room numbers are not unique system-wide).
+
+     Tenants transferred OUT of a room during the month still appear on that
+     room's bill, so the id sets hold every MONTHLY tenant. */
   useEffect(() => {
+    let cancelled = false;
+
+    const resolveBillRoomId = (
+      b: any,
+      flatId: number | null | undefined
+    ): number | undefined => {
+      const sameNumber = rooms.filter(rm => rm.roomNumber === b.roomNumber);
+      if (flatId != null) {
+        const inFlat = sameNumber.find(rm => String(rm.flatId) === String(flatId));
+        if (inFlat) return inFlat.id;
+      }
+      if (b.tenantId != null) {
+        const t = tenantById.get(Number(b.tenantId));
+        if (t?.roomId != null) return Number(t.roomId);
+      }
+      return sameNumber[0]?.id;
+    };
+
+    // Informational rows are DAILY tenants' checkout records only. They
+    // never go through getTenantWiseEBBill.
+    const isInfo = (r: any) =>
+      isInformationalReading(
+        r,
+        r.tenantId != null ? tenantById.get(Number(r.tenantId)) : undefined
+      );
+
+    // A tenant whose CURRENT room differs from the room this line was billed
+    // in was transferred out of it: tag the line "moved to <room>".
+    const tagMoved = (rows: any[]) =>
+      rows.map(row => {
+        const t = row.tenantId != null ? tenantById.get(Number(row.tenantId)) : undefined;
+        return t?.roomId != null && row.roomId != null && String(t.roomId) !== String(row.roomId)
+          ? { ...row, movedTo: roomMap[String(t.roomId)] }
+          : row;
+      });
+
+    // Cached fetch: the same flat/room + month is never requested twice per visit.
+    const fetchBills = async (params: {
+      flatId?: number;
+      roomId?: number;
+      month: number;
+      year: number;
+    }): Promise<any[]> => {
+      const key = `${params.flatId != null ? "f" + params.flatId : "r" + params.roomId}:${params.month}:${params.year}`;
+      const hit = billCacheRef.current.get(key);
+      if (hit) return hit;
+      const bills = await getTenantWiseEBBill(params);
+      billCacheRef.current.set(key, bills);
+      return bills;
+    };
+
     const loadTenantBills = async () => {
-      const rows: any[] = [];
-      const flatHandled = new Set<number>();
-      const roomHandled = new Set<number>();
+      setBillsLoading(true);
 
-      // Informational DAILY checkout rows never go through
-      // getTenantWiseEBBill — that endpoint returns the room's MONTHLY
-      // occupants, which is not what these rows represent. They are pushed
-      // straight through and excluded from the grouping loops below so
-      // they can't stand in for a room's real reading and can't be
-      // swallowed by the per-room de-dup logic.
-      const informationalReadings = filteredReadings.filter(r =>
-        isInformationalReading(r)
-      );
-      const billingReadings = filteredReadings.filter(
-        r => !isInformationalReading(r)
-      );
+      const informationalReadings = filteredReadings.filter(r => isInfo(r));
+      const billingReadings = filteredReadings.filter(r => !isInfo(r));
 
+      // ── 1. Informational (DAILY checkout) rows: pure client math, instant ──
+      const infoRows: any[] = [];
       for (const r of informationalReadings) {
         const room = rooms.find(rm => rm.id === r.roomId);
         const tenantIdRaw = (r as any).tenantId;
@@ -717,7 +1247,7 @@ const getFlatStartingReading = useCallback(
         const advancePaid = Number(tenant?.ebAmount ?? 0);
         const netAmount   = grossAmount - advancePaid; // > 0 due, <= 0 paid/refund
 
-        rows.push({
+        infoRows.push({
           id: r.id,
           roomId: r.roomId,
           flatId: room?.flatId ?? null,
@@ -738,6 +1268,7 @@ const getFlatStartingReading = useCallback(
         });
       }
 
+      // ── 2. Work out ONE bill request per flat and per standalone room ──
       const flatReadingMap = new Map<number, EBReading>();
       for (const r of billingReadings.filter(r => r.flatId != null)) {
         const existing = flatReadingMap.get(r.flatId!);
@@ -746,131 +1277,143 @@ const getFlatStartingReading = useCallback(
         }
       }
 
-      for (const r of Array.from(flatReadingMap.values())) {
-        if (flatHandled.has(r.flatId!)) continue;
-        flatHandled.add(r.flatId!);
-        try {
-          const bills = await getTenantWiseEBBill({
-            flatId: r.flatId,
-            month: r.month,
-            year: r.year,
-          });
-
-          const flatTenantIds = new Set(
-            monthlyTenants
-              .filter(t => {
-                const room = rooms.find(rm => rm.id === t.roomId);
-                return room && String(room.flatId) === String(r.flatId);
-              })
-              .map(t => Number(t.id))
-          );
-
-          bills
-            .filter((b: any) => b.tenantId == null || flatTenantIds.has(Number(b.tenantId)))
-            .forEach((b: any) => {
-              rows.push({
-                id: r.id,
-                roomId: getRoomIdByRoomNumber(b.roomNumber),
-                flatId: r.flatId,
-                roomNumber: b.roomNumber,
-                flatNumber: b.flatNumber,
-                branchId: (r as any).branchId ?? null,
-                branchName: (r as any).branchName ?? null,
-                tenantName: b.tenantName,
-                previousReading: b.previousReading,
-                currentReading: b.currentReading,
-                acPreviousReading: b.acPreviousReading,
-                acCurrentReading: b.acCurrentReading,
-                unitsConsumed: b.totalUnits,
-                tenantAmount: b.amount,
-              });
-            });
-        } catch { /* skip failed flat */ }
+      const roomReadingMap = new Map<number, EBReading>();
+      for (const r of billingReadings) {
+        if (r.roomId == null) continue;
+        const room = rooms.find(rm => rm.id === r.roomId);
+        if (!room || room.flatId) continue;          // flat rooms are covered by the flat bill
+        if (!roomReadingMap.has(r.roomId)) roomReadingMap.set(r.roomId, r);
       }
 
-      const roomReadings = billingReadings.filter(r => {
-        const room = rooms.find(rm => rm.id === r.roomId);
-        return !room?.flatId && r.roomId != null;
-      });
-      for (const r of roomReadings) {
-        const room = rooms.find(rm => rm.id === r.roomId);
-        if (!room) continue;
-        if (room.flatId && flatHandled.has(room.flatId)) continue;
-        if (roomHandled.has(r.roomId!)) continue;
-        roomHandled.add(r.roomId!);
+      type Task = { kind: "flat"; r: EBReading } | { kind: "room"; r: EBReading };
+      const tasks: Task[] = [
+        ...Array.from(flatReadingMap.values()).map(r => ({ kind: "flat" as const, r })),
+        ...Array.from(roomReadingMap.values()).map(r => ({ kind: "room" as const, r })),
+      ];
+
+      const monthlyIds = new Set(monthlyTenants.map(t => Number(t.id)));
+      const collected: any[] = [];
+      const publish = () => {
+        if (!cancelled) setTenantRows(tagMoved([...infoRows, ...collected]));
+      };
+
+      publish(); // informational rows show immediately
+
+      // ── 3. Fetch bills in parallel; rows appear as each one finishes ──
+      await runPool(tasks, BILL_CONCURRENCY, async ({ kind, r }) => {
+        if (cancelled) return;
         try {
-          const bills = await getTenantWiseEBBill({
-            roomId: r.roomId,
-            month: r.month,
-            year: r.year,
-          });
+          if (kind === "flat") {
+            const bills = await fetchBills({
+              flatId: r.flatId!,
+              month: r.month,
+              year: r.year,
+            });
 
-          const roomTenantIds = new Set(
-            monthlyTenants
-              .filter(t => String(t.roomId) === String(room.id))
-              .map(t => Number(t.id))
-          );
+            bills
+              .filter((b: any) => b.tenantId == null || monthlyIds.has(Number(b.tenantId)))
+              .forEach((b: any) => {
+                const billTenant = b.tenantId != null ? tenantById.get(Number(b.tenantId)) : undefined;
+                collected.push({
+                  id: r.id,
+                  roomId: resolveBillRoomId(b, r.flatId),
+                  flatId: r.flatId,
+                  roomNumber: b.roomNumber,
+                  flatNumber: b.flatNumber,
+                  branchId: (r as any).branchId ?? null,
+                  branchName: (r as any).branchName ?? null,
+                  tenantId: b.tenantId ?? null,
+                  tenantName: b.tenantName,
+                  checkedOut: billTenant?.status === "Checked_Out",
+                  previousReading: b.previousReading,
+                  currentReading: b.currentReading,
+                  acPreviousReading: b.acPreviousReading,
+                  acCurrentReading: b.acCurrentReading,
+                  unitsConsumed: b.totalUnits,
+                  tenantAmount: b.amount,
+                });
+              });
+          } else {
+            const room = rooms.find(rm => rm.id === r.roomId);
+            if (!room) return;
 
-          const matchedBills = bills.filter(
-            (b: any) => b.tenantId == null || roomTenantIds.has(Number(b.tenantId))
-          );
+            const bills = await fetchBills({
+              roomId: r.roomId!,
+              month: r.month,
+              year: r.year,
+            });
 
-          if (matchedBills.length > 0) {
-            matchedBills.forEach((b: any) => {
-              rows.push({
+            const matchedBills = bills.filter(
+              (b: any) => b.tenantId == null || monthlyIds.has(Number(b.tenantId))
+            );
+
+            if (matchedBills.length > 0) {
+              matchedBills.forEach((b: any) => {
+                const billTenant = b.tenantId != null ? tenantById.get(Number(b.tenantId)) : undefined;
+                collected.push({
+                  id: r.id,
+                  roomId: room.id,
+                  flatId: room.flatId,
+                  roomNumber: room.roomNumber,
+                  flatNumber: b.flatNumber,
+                  branchId: (r as any).branchId ?? null,
+                  branchName: (r as any).branchName ?? null,
+                  tenantId: b.tenantId ?? null,
+                  tenantName: b.tenantName,
+                  checkedOut: billTenant?.status === "Checked_Out",
+                  previousReading: b.previousReading ?? r.previousReading,
+                  currentReading: b.currentReading ?? r.currentReading,
+                  acPreviousReading: b.acPreviousReading,
+                  acCurrentReading: b.acCurrentReading,
+                  unitsConsumed: Number(b.totalUnits ?? 0),
+                  tenantAmount: b.amount,
+                });
+              });
+            } else {
+              collected.push({
                 id: r.id,
                 roomId: room.id,
                 flatId: room.flatId,
                 roomNumber: room.roomNumber,
-                flatNumber: b.flatNumber,
+                flatNumber: "-",
                 branchId: (r as any).branchId ?? null,
                 branchName: (r as any).branchName ?? null,
-                tenantName: b.tenantName,
-                previousReading: b.previousReading ?? r.previousReading,
-                currentReading: b.currentReading ?? r.currentReading,
-                acPreviousReading: b.acPreviousReading,
-                acCurrentReading: b.acCurrentReading,
-                unitsConsumed: Number(b.totalUnits ?? 0),
-                tenantAmount: b.amount,
+                tenantName: "-",
+                previousReading: r.previousReading,
+                currentReading: r.currentReading,
+                acPreviousReading: r.acPreviousReading,
+                acCurrentReading: r.acCurrentReading,
+                unitsConsumed:
+                  r.currentReading != null && r.previousReading != null
+                    ? Number(r.currentReading) - Number(r.previousReading)
+                    : 0,
+                tenantAmount: 0,
               });
-            });
-          } else {
-            rows.push({
-              id: r.id,
-              roomId: room.id,
-              flatId: room.flatId,
-              roomNumber: room.roomNumber,
-              flatNumber: "-",
-              branchId: (r as any).branchId ?? null,
-              branchName: (r as any).branchName ?? null,
-              tenantName: "-",
-              previousReading: r.previousReading,
-              currentReading: r.currentReading,
-              acPreviousReading: r.acPreviousReading,
-              acCurrentReading: r.acCurrentReading,
-              unitsConsumed:
-                r.currentReading != null && r.previousReading != null
-                  ? Number(r.currentReading) - Number(r.previousReading)
-                  : 0,
-              tenantAmount: 0,
-            });
+            }
           }
-        } catch { /* skip failed room */ }
-      }
-      setTenantRows(rows);
+        } catch { /* skip failed flat/room, same as before */ }
+
+        publish(); // show this bill's rows right away
+      });
+
+      if (!cancelled) setBillsLoading(false);
     };
 
-    if (filteredReadings.length > 0) loadTenantBills();
-    else setTenantRows([]);
+    if (filteredReadings.length > 0) {
+      loadTenantBills();
+    } else {
+      setTenantRows([]);
+      setBillsLoading(false);
+    }
+
+    // A newer run (filters changed while bills were loading) wins.
+    return () => { cancelled = true; };
   }, [filteredReadings, roomMap, rooms, monthlyTenants, tenantById, tenants, calculateInformationalShare]);
 
   /* ─── ADD READING ───────────────────────────────────────── */
   const handleAdd = async () => {
     if (isSaving) return;
 
-    // Require an explicit branch for roles that can see multiple branches.
-    // WARDEN never hits this because formBranchId is pre-filled to their
-    // own branch when the dialog opens.
     if (canPickBranch && !formBranchId) {
       toast.error("Select a branch first");
       return;
@@ -888,11 +1431,6 @@ const getFlatStartingReading = useCallback(
 
       if (formFlatId && formFlatId !== "all") {
         // ── SHARED FLAT METER ──
-        // One physical meter for the whole flat: every room in the flat
-        // gets saved with the SAME previousReading/currentReading for
-        // this month. There is no per-tenant attribution here — the
-        // proportional split across MONTHLY tenants happens later, at
-        // checkout time, against this one shared reading.
         if (roomsInFormFlat.length === 0) {
           toast.error("No rooms found in this flat");
           return;
@@ -937,13 +1475,6 @@ const getFlatStartingReading = useCallback(
         if (!anyAcError) toast.success("Flat readings saved");
       } else {
         // ── STANDALONE ROOM, SHARED METER ──
-        // Same shape as the flat branch above: one previousReading/
-        // currentReading pair for the room's own meter, saved with no
-        // tenantId — regardless of how many tenants are currently active
-        // in the room. Per-tenant checkout amounts are worked out
-        // separately by the backend's calculateTenantWiseBillByRoom
-        // (using each MONTHLY tenant's own join/checkout readings), not
-        // by anything selected in this dialog.
         if (!formRoomId || !formCurrReading) { toast.error("Fill room data"); return; }
         if (!formPrevReading) { toast.error("Previous reading is missing"); return; }
         const prev   = Number(formPrevReading);
@@ -994,17 +1525,10 @@ const getFlatStartingReading = useCallback(
         const ebRate  = !isNaN(rowRate) && rowRate > 0 ? rowRate : getRateForRoom(room.id);
         if (curr < prev) { toast.error(`Invalid reading for Room ${row.RoomNumber}`); skippedCount++; continue; }
         if (!row.Current && row.Current !== 0) { skippedCount++; continue; }
-        // NOTE: bulk Excel upload lets an admin type a different
-        // Previous/Current per room row-by-row. If this room belongs to a
-        // flat with a shared meter, make sure every row for that flat's
-        // rooms carries the SAME Previous/Current — the sheet itself
-        // doesn't enforce that, so a mismatched bulk upload can
-        // reintroduce the same drift this fix addresses for the on-screen
-        // Add EB Reading dialog.
+        // NOTE: for a flat with a shared meter, every row of that flat's
+        // rooms must carry the SAME Previous/Current.
         await addEBReading({
           roomId: room.id, flatId: (formFlatId && formFlatId !== "all") ? Number(formFlatId) : undefined,
-          // Use the room's own branch (unitId) when uploading via Excel,
-          // since there's no per-row branch selector for bulk upload.
           branchId: room.unitId != null ? Number(room.unitId) : undefined,
           month: selMonth, year: selYear,
           previousReading: prev, currentReading: curr,
@@ -1047,61 +1571,61 @@ const getFlatStartingReading = useCallback(
   };
 
   /* ─── DELETE ────────────────────────────────────────────── */
-const handleDelete = async (id: string, flatId?: number, roomId?: number) => {
-  try {
-    if (flatId) {
-      await deleteEBReadingsByFlat(flatId, selMonth, selYear);
-      toast.success("Flat readings deleted for selected month");
-    } else if (roomId) {
-      await deleteEBReadingsByRoom(roomId, selMonth, selYear);
-      toast.success("Room readings deleted for selected month");
-    } else {
-      await deleteEBReading(id);
-      toast.success("Reading deleted");
+  const handleDelete = async (id: string, flatId?: number, roomId?: number) => {
+    try {
+      if (flatId) {
+        await deleteEBReadingsByFlat(flatId, selMonth, selYear);
+        toast.success("Flat readings deleted for selected month");
+      } else if (roomId) {
+        await deleteEBReadingsByRoom(roomId, selMonth, selYear);
+        toast.success("Room readings deleted for selected month");
+      } else {
+        await deleteEBReading(id);
+        toast.success("Reading deleted");
+      }
+      reload();
+    } catch {
+      toast.error("Failed to delete readings");
     }
-    reload();
-  } catch {
-    toast.error("Failed to delete readings");
-  }
-};
+  };
 
-const handleDeleteReadingClick = (row: any) => {
-  // An informational row is deleted BY ID ONLY.
-  if (row.informational) {
+  const handleDeleteReadingClick = (row: any) => {
+    // An informational row is deleted BY ID ONLY.
+    if (row.informational) {
+      askConfirm(
+        "Remove this checkout record?",
+        () => handleDelete(String(row.id)),
+        {
+          description:
+            "This only removes the record of the daily tenant's checkout. No bill is affected.",
+          confirmLabel: "Remove",
+          danger: true,
+        }
+      );
+      return;
+    }
+
+    const monthLabel = new Date(selYear, selMonth - 1, 1).toLocaleString("en-US", {
+      month: "long",
+      year: "numeric",
+    });
+
     askConfirm(
-      "Remove this checkout record?",
-      () => handleDelete(String(row.id)),
+      "Delete this EB reading?",
+      () => {
+        handleDelete(
+          String(row.id),
+          row.flatId ? Number(row.flatId) : undefined,
+          row.roomId ? Number(row.roomId) : undefined
+        );
+      },
       {
-        description:
-          "This only removes the record of the daily tenant's checkout. No bill is affected.",
-        confirmLabel: "Remove",
+        description: `This deletes the ${row.flatId ? "flat" : "room"}'s readings for ${monthLabel} only. This action cannot be undone.`,
+        confirmLabel: "Delete",
         danger: true,
       }
     );
-    return;
-  }
-
-  const monthLabel = new Date(selYear, selMonth - 1, 1).toLocaleString("en-US", {
-    month: "long",
-    year: "numeric",
-  });
-
-  askConfirm(
-    "Delete this EB reading?",
-    () => {
-      handleDelete(
-        String(row.id),
-        row.flatId ? Number(row.flatId) : undefined,
-        row.roomId ? Number(row.roomId) : undefined
-      );
-    },
-    {
-      description: `This deletes the ${row.flatId ? "flat" : "room"}'s readings for ${monthLabel} only. This action cannot be undone.`,
-      confirmLabel: "Delete",
-      danger: true,
-    }
-  );
-};
+  };
 
   /* ─── WHATSAPP ──────────────────────────────────────────── */
   const handleSendWhatsApp = async (roomId: string) => {
@@ -1125,8 +1649,13 @@ const handleDeleteReadingClick = (row: any) => {
   /* ─── DOWNLOAD EXCEL ────────────────────────────────────── */
   const handleDownloadExcel = async () => {
     try {
-      const latestReadings = await fetchAllPages<EBReading>(getEBReadings);
-      const data = filteredRooms.map(room => {
+      const latestReadings = await fetchAllPages<EBReading>(getEBReadings, PAGE_ALL);
+      // Export follows the page filters (Branch → Flat → Room), in
+      // natural ascending room-name order (G1, G2, G3 ...).
+      const exportRooms = filterRooms
+        .filter(r => selectedRoomId === "all" ? true : String(r.id) === String(selectedRoomId))
+        .sort((a, b) => naturalCompare(a.roomNumber, b.roomNumber));
+      const data = exportRooms.map(room => {
         let lastReading: EBReading | undefined;
         const roomReadings = latestReadings
           .filter(r => r.roomId === room.id)
@@ -1164,20 +1693,41 @@ const handleDeleteReadingClick = (row: any) => {
     }
   };
 
-  /* ─── FILTERED TENANT ROWS ──────────────────────────────── */
+  /* ─── FILTERED TENANT ROWS (sorted room-wise, ascending) ───────────── */
   const filteredTenantRows = useMemo(() => {
     let data = tenantRows;
     if (selectedBranch !== "all") {
       data = data.filter(row => {
-        const room = rooms.find(r => r.id === row.roomId);
-        return Number(room?.unitId) === Number(selectedBranch);
+        const room = rooms.find(r => Number(r.id) === Number(row.roomId));
+        // Fall back to the row's own branch when its room could not be
+        // resolved, rather than silently dropping the tenant.
+        const unit = room?.unitId ?? row.branchId;
+        return unit != null ? Number(unit) === Number(selectedBranch) : true;
+      });
+    }
+    if (selectedFlatId !== "all") {
+      data = data.filter(row => {
+        const rowFlatId =
+          row.flatId ?? rooms.find(r => Number(r.id) === Number(row.roomId))?.flatId;
+        return rowFlatId != null && String(rowFlatId) === String(selectedFlatId);
       });
     }
     if (selectedRoomId !== "all") {
       data = data.filter(row => String(row.roomId) === String(selectedRoomId));
     }
-    return data;
-  }, [tenantRows, selectedBranch, rooms, selectedRoomId]);
+
+    // ROOM-WISE ORDER: sort by room name ascending with natural numeric
+    // comparison (G1, G2, G3, G4 ... G10), then by tenant name so rows of
+    // the same room stay grouped and in a stable order.
+    const roomLabelOf = (row: any) =>
+      String(roomMap[String(row.roomId)] || row.roomNumber || "");
+
+    return [...data].sort((a, b) => {
+      const byRoom = naturalCompare(roomLabelOf(a), roomLabelOf(b));
+      if (byRoom !== 0) return byRoom;
+      return naturalCompare(a.tenantName ?? "", b.tenantName ?? "");
+    });
+  }, [tenantRows, selectedBranch, selectedFlatId, rooms, selectedRoomId, roomMap]);
 
   /* ─── SELECTED ROOM OBJ ─────────────────────────────────── */
   const selectedRoomObj = useMemo(
@@ -1187,7 +1737,7 @@ const handleDeleteReadingClick = (row: any) => {
 
   /* ─── RESET DIALOG ──────────────────────────────────────── */
   const resetAddDialog = () => {
-    setRoomSearch(""); setFlatSearch(""); setFormFlatId("all"); setFormRoomId("");
+    setFormFlatId("all"); setFormRoomId("");
     setFormBranchId("");
     setFormPrevReading(""); setFormCurrReading("");
     setFormAcPrev(""); setFormAcCurr("");
@@ -1202,7 +1752,21 @@ const handleDeleteReadingClick = (row: any) => {
         ? String(branchId)
         : selectedBranch !== "all" ? selectedBranch : ""
     );
+    // Pre-fill the dialog's flat from the page-level Flat filter.
+    if (selectedFlatId !== "all") setFormFlatId(selectedFlatId);
     setAddOpen(true);
+  };
+
+  /* ─── PAGE-LEVEL FILTER HANDLERS (cascading) ──────────────────────── */
+  const handleBranchFilterChange = (val: string) => {
+    setSelectedBranch(val);
+    setSelectedFlatId("all");
+    setSelectedRoomId("all");
+  };
+
+  const handleFlatFilterChange = (val: string) => {
+    setSelectedFlatId(val);
+    setSelectedRoomId("all");
   };
 
   /* ─── Pagination ─── */
@@ -1210,16 +1774,13 @@ const handleDeleteReadingClick = (row: any) => {
   const pageSize = 10;
   const paginatedRows = filteredTenantRows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
-  // Total page count, used both to bound the "Next" button and to build
-  // the numbered page list below.
   const totalPages = Math.max(1, Math.ceil(filteredTenantRows.length / pageSize));
 
   // Go back to page 1 whenever the filters change, and never sit on a
-  // page that no longer exists (e.g. after deleting the last row of the
-  // last page).
+  // page that no longer exists.
   useEffect(() => {
     setCurrentPage(0);
-  }, [selectedBranch, selectedRoomId, selMonth, selYear]);
+  }, [selectedBranch, selectedFlatId, selectedRoomId, selMonth, selYear]);
 
   useEffect(() => {
     if (currentPage > totalPages - 1) setCurrentPage(totalPages - 1);
@@ -1256,7 +1817,7 @@ const handleDeleteReadingClick = (row: any) => {
   }
 
   return (
-    <div className="min-h-full bg-[#fcfcfc] text-gray-900 font-sans pb-10">
+    <div className="min-h-full w-full min-w-0 bg-[#fcfcfc] text-gray-900 font-sans pb-10">
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
         .eb-wrap { font-family: 'Inter', sans-serif; padding: 24px 32px; max-width: none; margin: 0 auto; }
@@ -1269,8 +1830,6 @@ const handleDeleteReadingClick = (row: any) => {
         .eb-panel-title { font-size: 16px; font-weight: 700; color: #0f172a; }
 
         .eb-table { width: 100%; border-collapse: collapse; min-width: 900px; }
-        /* A11Y: header text darkened from #64748b to #475569 so it clears
-           the 4.5:1 contrast ratio on the #fafafa header background. */
         .eb-table th { font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; padding: 14px 20px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fafafa; letter-spacing: 0.5px; }
         .eb-table td { padding: 14px 20px; border-bottom: 1px solid #f8fafc; vertical-align: middle; }
         .eb-table tr:hover { background: #fdfcff; }
@@ -1281,9 +1840,95 @@ const handleDeleteReadingClick = (row: any) => {
         .eb-amount { font-size: 13px; font-weight: 600; color: #0f172a; }
         .eb-empty { color: #475569; }
 
-        /* A11Y: every status badge text colour was re-picked so it meets
-           4.5:1 against its own tinted background (orange #f97316 and
-           green #16a34a were both below that). */
+        /* ── Searchable room filter dropdown (position:fixed menu) ── */
+        .eb-room-dd { position: relative; }
+        .eb-room-trigger {
+          display: flex; align-items: center; justify-content: space-between; gap: 8px;
+          width: 100%; height: 36px; padding: 0 12px;
+          border: 1px solid #e2e8f0; border-radius: 6px; background: #fff;
+          font-size: 14px; color: #0f172a; cursor: pointer; text-align: left;
+        }
+        .eb-room-trigger:focus-visible { outline: none; border-color: #5200FF; box-shadow: 0 0 0 3px rgba(82,0,255,0.12); }
+        .eb-room-trigger-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .eb-room-chevron { color: #64748b; flex-shrink: 0; transition: transform 0.15s; }
+        .eb-room-chevron.open { transform: rotate(180deg); }
+        .eb-room-menu {
+          position: fixed; z-index: 60;
+          background: #fff; border: 1px solid #e2e8f0; border-radius: 10px;
+          box-shadow: 0 8px 24px rgba(15,23,42,0.12); padding: 6px;
+        }
+        .eb-room-search {
+          display: flex; align-items: center; gap: 8px;
+          border: 1px solid #e2e8f0; border-radius: 8px; padding: 0 10px; height: 34px;
+          margin-bottom: 6px; background: #fafafa;
+        }
+        .eb-room-search:focus-within { border-color: #5200FF; box-shadow: 0 0 0 3px rgba(82,0,255,0.12); background: #fff; }
+        .eb-room-search input { border: none; outline: none; width: 100%; font-size: 13px; background: transparent; min-width: 0; }
+        .eb-room-search input::placeholder { color: #64748b; }
+        .eb-room-search-clear { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: none; background: transparent; border-radius: 4px; color: #64748b; cursor: pointer; flex-shrink: 0; }
+        .eb-room-search-clear:hover { background: #e2e8f0; }
+        .eb-room-list { max-height: 260px; overflow-y: auto; }
+        .eb-room-item {
+          display: flex; align-items: center; gap: 8px; width: 100%;
+          padding: 8px 10px; border: none; background: transparent; border-radius: 8px;
+          font-size: 13.5px; font-weight: 500; color: #334155; cursor: pointer; text-align: left;
+        }
+        .eb-room-item.active { background: #f8fafc; }
+        .eb-room-item.selected { background: #f3e8ff; color: #5200FF; font-weight: 600; }
+        .eb-room-check { width: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .eb-room-empty { padding: 12px 10px; font-size: 12.5px; color: #64748b; text-align: center; }
+
+        /* ── Searchable select (Room / Flat inside the Add EB Reading dialog) ── */
+        .eb-ss { position: relative; width: 100%; }
+        .eb-ss-trigger {
+          display: flex; align-items: center; gap: 8px;
+          width: 100%; height: 36px; padding: 0 12px;
+          border: 1px solid #e2e8f0; border-radius: 8px; background: #fff;
+          font-size: 14px; color: #0f172a; cursor: pointer; text-align: left;
+          transition: border-color 0.15s, box-shadow 0.15s;
+        }
+        .eb-ss-trigger:hover:not(:disabled) { border-color: #cbd5e1; }
+        .eb-ss-trigger:focus-visible,
+        .eb-ss-trigger[aria-expanded="true"] { outline: none; border-color: #5200FF; box-shadow: 0 0 0 3px rgba(82,0,255,0.12); }
+        .eb-ss-trigger:disabled { cursor: not-allowed; opacity: 0.55; background: #f8fafc; }
+        .eb-ss-trigger-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+        .eb-ss-trigger-label.placeholder { color: #64748b; font-weight: 400; }
+        .eb-ss-chevron { color: #64748b; flex-shrink: 0; transition: transform 0.15s; }
+        .eb-ss-chevron.open { transform: rotate(180deg); }
+        .eb-ss-badge {
+          flex-shrink: 0; padding: 1px 7px; border-radius: 999px;
+          font-size: 10px; font-weight: 700; letter-spacing: 0.3px;
+          color: #0369a1; background: #f0f9ff; border: 1px solid #bae6fd;
+        }
+        .eb-ss-menu {
+          position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 50;
+          background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
+          box-shadow: 0 12px 28px rgba(15,23,42,0.14); padding: 8px;
+        }
+        .eb-ss-menu.up { top: auto; bottom: calc(100% + 4px); }
+        .eb-ss-search {
+          display: flex; align-items: center; gap: 8px;
+          border: 1px solid #e2e8f0; border-radius: 8px; padding: 0 10px; height: 34px;
+          margin-bottom: 6px; background: #fafafa;
+        }
+        .eb-ss-search:focus-within { border-color: #5200FF; box-shadow: 0 0 0 3px rgba(82,0,255,0.12); background: #fff; }
+        .eb-ss-search input { border: none; outline: none; width: 100%; font-size: 13px; background: transparent; min-width: 0; color: #0f172a; }
+        .eb-ss-search input::placeholder { color: #64748b; }
+        .eb-ss-search-clear { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: none; background: transparent; border-radius: 4px; color: #64748b; cursor: pointer; flex-shrink: 0; }
+        .eb-ss-search-clear:hover { background: #e2e8f0; }
+        .eb-ss-list { max-height: 224px; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
+        .eb-ss-item {
+          display: flex; align-items: center; gap: 8px; width: 100%;
+          padding: 8px 10px; border: none; background: transparent; border-radius: 8px;
+          font-size: 13.5px; font-weight: 500; color: #334155; cursor: pointer; text-align: left;
+        }
+        .eb-ss-item.active { background: #f8fafc; }
+        .eb-ss-item.selected { background: #f3e8ff; color: #5200FF; font-weight: 600; }
+        .eb-ss-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .eb-ss-check { width: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .eb-ss-empty { padding: 14px 10px; font-size: 12.5px; color: #64748b; text-align: center; line-height: 1.4; }
+        .eb-ss-footer { margin-top: 6px; padding: 6px 10px 0; border-top: 1px solid #f1f5f9; font-size: 11px; color: #64748b; }
+
         .eb-status { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; }
         .eb-status.collected { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; }
         .eb-status.pending { color: #c2410c; background: #fff7ed; border: 1px solid #fed7aa; }
@@ -1343,6 +1988,62 @@ const handleDeleteReadingClick = (row: any) => {
         .eb-dlg-seg button { border: 0; background: transparent; padding: 6px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; color: #64748b; cursor: pointer; }
         .eb-dlg-seg button[aria-pressed="true"] { background: #fff; color: #5200FF; box-shadow: 0 1px 2px rgba(15,23,42,.12); }
         @media (max-width: 520px) { .eb-dlg-grid-2 { grid-template-columns: 1fr; } }
+
+        /* MOBILE SCROLL FIX (Add EB Reading dialog): the dialog body is the
+           ONLY scroll container; dvh tracks the real visible height. */
+        .eb-add-mobile-dialog {
+          max-height: 90vh;
+          max-height: 90dvh;
+          overflow: hidden;
+        }
+        .eb-add-mobile-scroll {
+          max-height: 90vh;
+          max-height: 90dvh;
+          overflow-y: auto;
+          overflow-x: hidden;
+          -webkit-overflow-scrolling: touch;
+          overscroll-behavior: contain;
+          touch-action: pan-y;
+          padding-bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+        }
+        .eb-dlg-meter-stack { display: block; }
+
+        .eb-wrap, .eb-layout, .eb-content, .eb-panel { min-width: 0; }
+        .eb-table-scroll { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .eb-table-scroll:focus-visible { outline: 2px solid #5200FF; outline-offset: -2px; }
+        @media (max-width: 767px) {
+          .eb-wrap { width: 100%; max-width: 100%; padding: 12px 10px 24px; }
+          .eb-layout { gap: 12px; }
+          .eb-layout > div, .eb-content, .eb-sidebar { width: 100%; min-width: 0; max-width: 100%; }
+          .eb-panel { width: 100%; max-width: 100%; border-radius: 12px; margin-bottom: 12px; }
+          .eb-panel-header { padding: 14px 12px; align-items: stretch; gap: 12px; }
+          .eb-panel-title { font-size: 16px; }
+          .eb-panel-header > div { display: flex; flex-wrap: wrap; width: 100%; gap: 8px; }
+          .eb-panel-header > div > button,
+          .eb-panel-header > div > [data-state] { min-width: 0; }
+          .eb-panel-header button { font-size: 12px; }
+          .eb-filters { display: grid !important; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px !important; padding: 12px !important; align-items: stretch; }
+          .eb-filters > div { width: 100% !important; min-width: 0 !important; max-width: 100%; }
+          .eb-filters > div.hidden { display: none !important; }
+          .eb-filters [role="combobox"] { width: 100%; min-width: 0; font-size: 12px; padding-left: 8px; padding-right: 8px; }
+          .eb-room-trigger { font-size: 12px; padding: 0 8px; }
+          .eb-filters > button { justify-self: start; min-height: 36px; }
+          .eb-table { min-width: 900px; }
+          .eb-table th, .eb-table td { padding: 12px 14px; }
+          .eb-mobile-pagination { padding: 12px !important; gap: 10px; flex-wrap: wrap; }
+          .eb-mobile-pagination > div { min-width: 0; }
+          .eb-mobile-pagination nav { margin-left: auto; }
+          .eb-add-mobile-dialog { width: calc(100vw - 20px) !important; max-width: 560px !important; }
+          .eb-dlg-section { padding: 12px; }
+          .eb-dlg-meter { padding: 12px; }
+          .eb-dlg-grid-2 { grid-template-columns: 1fr; gap: 12px; }
+        }
+        @media (max-width: 359px) {
+          .eb-wrap { padding: 8px 6px 18px; }
+          .eb-filters { gap: 7px !important; padding: 8px !important; }
+          .eb-panel-header { padding: 12px 9px; }
+        }
+
       `}</style>
 
       <div className="eb-wrap">
@@ -1371,12 +2072,10 @@ const handleDeleteReadingClick = (row: any) => {
                 </div>
               </div>
 
-              {/* Filters */}
-              <div className="flex flex-wrap items-center gap-3 p-4 border-b border-[#f1f5f9] bg-[#fafafa]">
+              {/* Filters: Branch → Flat → Room → Month */}
+              <div className="eb-filters flex flex-wrap items-center gap-3 p-4 border-b border-[#f1f5f9] bg-[#fafafa]">
                 <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[180px]">
-                  <Select value={selectedBranch} onValueChange={setSelectedBranch} disabled={!hasAccess || !canPickBranch}>
-                    {/* A11Y: Radix renders the trigger as a <button role="combobox">
-                        with no text label of its own, so Lighthouse flags it. */}
+                  <Select value={selectedBranch} onValueChange={handleBranchFilterChange} disabled={!hasAccess || !canPickBranch}>
                     <SelectTrigger aria-label="Filter by branch" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
                       <SelectValue placeholder="All Branches" />
                     </SelectTrigger>
@@ -1389,19 +2088,29 @@ const handleDeleteReadingClick = (row: any) => {
                   </Select>
                 </div>
 
-                <div className={`${isFlatMode ? "hidden" : "flex"} bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[150px]`}>
-                  <Select value={selectedRoomId} onValueChange={setSelectedRoomId}>
-                    <SelectTrigger aria-label="Filter by room" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
-                      <SelectValue placeholder="All Rooms" />
+                {/* Flat filter — hidden only for Room-based hostels. */}
+                <div className={`${isRoomMode ? "hidden" : "flex"} bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[160px]`}>
+                  <Select value={selectedFlatId} onValueChange={handleFlatFilterChange}>
+                    <SelectTrigger aria-label="Filter by flat" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
+                      <SelectValue placeholder="All Flats" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">All Rooms</SelectItem>
-                      {filteredRooms.map(r => (
-                        <SelectItem key={r.id} value={String(r.id)}>{r.roomNumber}</SelectItem>
-                      ))}
+                      <SelectItem value="all">All Flats</SelectItem>
+                      {[...filterFlats]
+                        .sort((a, b) => naturalCompare(a.flatNumber, b.flatNumber))
+                        .map(f => (
+                          <SelectItem key={f.id} value={String(f.id)}>{f.flatNumber}</SelectItem>
+                        ))}
                     </SelectContent>
                   </Select>
                 </div>
+
+                {/* Room filter (with search) */}
+                <RoomFilterDropdown
+                  value={selectedRoomId}
+                  onChange={setSelectedRoomId}
+                  options={filterRooms}
+                />
 
                 <div className="flex bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[160px]">
                   <Select
@@ -1428,6 +2137,7 @@ const handleDeleteReadingClick = (row: any) => {
                   className="flex items-center gap-1.5 text-sm text-[#475569] font-medium hover:text-[#0f172a]"
                   onClick={() => {
                     setSelectedBranch(defaultBranch);
+                    setSelectedFlatId("all");
                     setSelectedRoomId("all");
                     setSelMonth(now.getMonth() + 1);
                     setSelYear(now.getFullYear());
@@ -1437,7 +2147,7 @@ const handleDeleteReadingClick = (row: any) => {
                 </button>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="eb-table-scroll overflow-x-auto" role="region" aria-label="Scrollable EB readings table" tabIndex={0}>
                 <table className="eb-table">
                   <caption className="sr-only">EB readings for the selected month</caption>
                   <thead>
@@ -1454,24 +2164,20 @@ const handleDeleteReadingClick = (row: any) => {
                   <tbody>
                     {paginatedRows.length === 0 ? (
                       <tr>
-                        {/* A11Y: was text-slate-400 (#94a3b8, ~2.6:1 on white);
-                            now #475569 (~7.5:1). */}
-                        <td colSpan={7} className="text-center py-12 eb-empty">No EB readings found.</td>
+                        <td colSpan={7} className="text-center py-12 eb-empty">
+                          {billsLoading ? "Loading EB bills…" : "No EB readings found."}
+                        </td>
                       </tr>
                     ) : (
                       paginatedRows.map((row, i) => {
-                        const rName = roomMap[row.roomId] || "Unknown";
+                        // Prefer the room the row resolved to; fall back to
+                        // the bill's own room number instead of "Unknown".
+                        const rName = roomMap[row.roomId] || row.roomNumber || "Unknown";
                         const tenantName = row.tenantName || "Unassigned";
                         const prev = Number(row.previousReading ?? 0);
                         const curr = Number(row.currentReading ?? 0);
                         const informational = row.informational === true;
 
-                        // An informational row now carries the tenant's
-                        // REAL proportional units/amount (computed at
-                        // checkout, or recomputed client-side as a
-                        // fallback when the backend hasn't sent it yet),
-                        // not a forced-zero placeholder and not the raw
-                        // meter delta.
                         const units = informational
                           ? Math.round(Number(row.unitsConsumed ?? 0))
                           : row.unitsConsumed != null
@@ -1480,23 +2186,16 @@ const handleDeleteReadingClick = (row: any) => {
 
                         const amount = Math.round(Number(row.tenantAmount ?? 0));
 
-                        // For a settled DAILY stay, "Pending/Not Read"
-                        // doesn't mean anything — what matters is whether
-                        // they still owe money (Due) or don't (Paid).
-                        const netAmount = Number(row.netAmount ?? 0);
                         // netAmount = grossAmount (units * rate) - advancePaid
-                        //   > 0  → tenant's real usage cost MORE than their
-                        //          advance, so they still owe the difference: "Pay"
-                        //   < 0  → tenant's advance was MORE than their real
-                        //          usage cost, so they're owed the difference back: "Refund"
-                        //   = 0  → advance exactly covered usage: "Settled"
+                        //   > 0  → "Pay"   < 0 → "Refund"   = 0 → "Settled"
+                        const netAmount = Number(row.netAmount ?? 0);
                         const status = informational
                           ? (netAmount > 0 ? "Pay" : netAmount < 0 ? "Refund" : "Settled")
                           : (row.tenantAmount ? "Pending" : "Not Read");
 
                         return (
                           <tr
-                            key={`${row.id ?? "no-id"}-${row.roomId ?? "no-room"}-${i}`}
+                            key={`${row.id ?? "no-id"}-${row.roomId ?? "no-room"}-${row.tenantId ?? "no-tenant"}-${i}`}
                             className={informational ? "eb-row-informational" : undefined}
                           >
                             <td>
@@ -1506,7 +2205,8 @@ const handleDeleteReadingClick = (row: any) => {
                               </div>
                               <div className="eb-tenant-name">
                                 {tenantName}
-                                {informational && " — checked out"}
+                                {(informational || row.checkedOut) && " — checked out"}
+                                {row.movedTo && ` — moved to ${row.movedTo}`}
                               </div>
                             </td>
                             <td><span className="eb-reading-val">{prev}</span></td>
@@ -1577,9 +2277,8 @@ const handleDeleteReadingClick = (row: any) => {
               <div className="eb-mobile-pagination flex items-center justify-between px-5 py-4 border-t border-[#f1f5f9]">
                 <div className="text-[13px] text-[#475569]" aria-live="polite">
                   Showing {paginatedRows.length === 0 ? 0 : currentPage * pageSize + 1} to {Math.min((currentPage + 1) * pageSize, filteredTenantRows.length)} of {filteredTenantRows.length} readings
+                  {billsLoading && " · loading…"}
                 </div>
-                {/* A11Y: pagination wrapped in a labelled <nav>; the icon-only
-                    prev/next buttons and numbered buttons now have names. */}
                 <nav aria-label="Pagination" className="flex gap-2 eb-pagination-row">
                   <button
                     type="button"
@@ -1629,8 +2328,8 @@ const handleDeleteReadingClick = (row: any) => {
           <>
 
             <Dialog open={addOpen} onOpenChange={open => { setAddOpen(open); if (!open) resetAddDialog(); }}>
-              <DialogContent onOpenAutoFocus={e => e.preventDefault()} className="eb-add-mobile-dialog sm:max-w-[760px] max-h-[90vh] overflow-hidden rounded-2xl p-0 [&>button]:hidden">
-                <div className="eb-add-mobile-scroll relative max-h-[90vh] overflow-y-auto p-6">
+              <DialogContent onOpenAutoFocus={e => e.preventDefault()} className="eb-add-mobile-dialog sm:max-w-[760px] rounded-2xl p-0 [&>button]:hidden">
+                <div className="eb-add-mobile-scroll relative p-6">
                   <DialogClose asChild>
                     <button
                       type="button"
@@ -1671,10 +2370,6 @@ const handleDeleteReadingClick = (row: any) => {
                               setFormBranchId(val);
                               setFormFlatId("all");
                               setFormRoomId("");
-                              setRoomSearch("");
-                              // Branch changed → the flat list this search
-                              // was filtering no longer applies.
-                              setFlatSearch("");
                             }}
                           >
                             <SelectTrigger aria-label="Branch" className="rounded-lg"><SelectValue placeholder="Select Branch" /></SelectTrigger>
@@ -1695,36 +2390,17 @@ const handleDeleteReadingClick = (row: any) => {
 
                       <div className={isRoomMode ? "hidden" : "space-y-1.5"}>
                         <Label className="text-xs font-medium text-muted-foreground">Flat</Label>
-                        <Select
-                          value={formFlatId}
-                          onValueChange={val => { setFormFlatId(val); setFlatSearch(""); }}
+                        <SearchableSelect
+                          ariaLabel="Flat"
+                          noun="flat"
+                          value={formFlatId === "all" ? "" : formFlatId}
+                          onChange={val => setFormFlatId(val || "all")}
+                          options={dialogFlatOptions}
                           disabled={canPickBranch && !formBranchId}
-                        >
-                          <SelectTrigger aria-label="Flat" className="rounded-lg">
-                            <SelectValue placeholder={canPickBranch && !formBranchId ? "Select branch first" : "Select Flat"} />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <div className="px-2 py-1.5 sticky top-0 bg-background z-10">
-                              <Input placeholder="Search flat..." aria-label="Search flat" value={flatSearch}
-                                onChange={e => setFlatSearch(e.target.value)}
-                                onKeyDown={e => e.stopPropagation()}
-                                className="h-8 text-sm rounded-lg" autoFocus />
-                            </div>
-                            <SelectItem value="all">Select Flat</SelectItem>
-                            {dialogFlats.length === 0 ? (
-                              <div className="px-3 py-2 text-sm text-muted-foreground">No flat available</div>
-                            ) : (
-                              <>
-                                {dialogFilteredFlats.map(f => (
-                                  <SelectItem key={f.id} value={String(f.id)}>{f.flatNumber}</SelectItem>
-                                ))}
-                                {dialogFilteredFlats.length === 0 && (
-                                  <div className="px-3 py-2 text-sm text-muted-foreground">No flat found</div>
-                                )}
-                              </>
-                            )}
-                          </SelectContent>
-                        </Select>
+                          placeholder={canPickBranch && !formBranchId ? "Select branch first" : "Select Flat"}
+                          searchPlaceholder="Search flat..."
+                          emptyText={dialogFlats.length === 0 ? "No flat available" : "No flat found"}
+                        />
                       </div>
                     </div>
                     </div>
@@ -1732,11 +2408,8 @@ const handleDeleteReadingClick = (row: any) => {
                     <div className="eb-dlg-section">
                       <div className="eb-dlg-section-title"><span className="eb-dlg-step">2</span>Meter reading</div>
                     {(formFlatId && formFlatId !== "all") ? (
-                      <div className="space-y-0 max-h-[360px] overflow-y-auto pr-1">
-                        {/* ── SHARED FLAT METER ──
-                            One physical EB meter for the whole flat — one
-                            Previous/Current pair, applied to every room
-                            listed below once saved. */}
+                      <div className="eb-dlg-meter-stack">
+                        {/* ── SHARED FLAT METER ── */}
                         <div className="eb-dlg-meter">
                           <div className="eb-flat-room-title">
                             Shared Flat Meter
@@ -1756,6 +2429,7 @@ const handleDeleteReadingClick = (row: any) => {
                               <Input
                                 id="eb-flat-curr"
                                 className="rounded-lg bg-white"
+                                inputMode="decimal"
                                 placeholder="Enter current reading"
                                 value={flatSharedCurr}
                                 onChange={e => setFlatSharedCurr(e.target.value)}
@@ -1768,7 +2442,9 @@ const handleDeleteReadingClick = (row: any) => {
                         </div>
 
                         {/* AC units stay per-room even inside a shared-meter flat. */}
-                        {flatAcRows.map(row => (
+                        {[...flatAcRows]
+                          .sort((a, b) => naturalCompare(a.roomNumber, b.roomNumber))
+                          .map(row => (
                           <div key={row.roomId} className="eb-dlg-meter">
                             <div className="eb-flat-room-title">Room {row.roomNumber} — AC Meter</div>
                             <div className="eb-dlg-grid-2">
@@ -1781,6 +2457,7 @@ const handleDeleteReadingClick = (row: any) => {
                                 <Input
                                   id={`eb-ac-curr-${row.roomId}`}
                                   className="rounded-lg bg-white"
+                                  inputMode="decimal"
                                   placeholder="Enter AC current reading"
                                   value={row.acCurrentReading}
                                   onChange={e => handleFlatAcRowChange(row.roomId, e.target.value)}
@@ -1796,45 +2473,24 @@ const handleDeleteReadingClick = (row: any) => {
                       <>
                         <div className="space-y-1.5">
                           <Label className="text-xs font-medium text-muted-foreground">Room</Label>
-                          <Select
+                          <SearchableSelect
+                            ariaLabel="Room"
+                            noun="room"
                             value={formRoomId}
-                            onValueChange={val => { setFormRoomId(val); setRoomSearch(""); }}
+                            onChange={setFormRoomId}
+                            options={dialogRoomOptions}
                             disabled={canPickBranch && !formBranchId}
-                          >
-                            <SelectTrigger aria-label="Room" className="rounded-lg">
-                              <SelectValue placeholder={canPickBranch && !formBranchId ? "Select branch first" : "Select room"} />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <div className="px-2 py-1.5 sticky top-0 bg-background z-10">
-                                <Input placeholder="Search room..." aria-label="Search room" value={roomSearch}
-                                  onChange={e => setRoomSearch(e.target.value)}
-                                  onKeyDown={e => e.stopPropagation()}
-                                  className="h-8 text-sm rounded-lg" autoFocus />
-                              </div>
-                              {dialogFlatFilteredRooms
-                                .filter(r => r.roomNumber.toLowerCase().includes(roomSearch.toLowerCase()))
-                                .map(r => (
-                                  <SelectItem key={r.id} value={String(r.id)}>{r.roomNumber}</SelectItem>
-                                ))}
-                              {dialogFlatFilteredRooms.filter(r =>
-                                r.roomNumber.toLowerCase().includes(roomSearch.toLowerCase())
-                              ).length === 0 && (
-                                <div className="px-3 py-2 text-sm text-muted-foreground">
-                                  {dialogStandaloneRooms.length === 0
-                                    ? "No standalone rooms in this branch — select a flat above instead"
-                                    : "No room found"}
-                                </div>
-                              )}
-                            </SelectContent>
-                          </Select>
+                            placeholder={canPickBranch && !formBranchId ? "Select branch first" : "Select room"}
+                            searchPlaceholder="Search room..."
+                            emptyText={
+                              dialogStandaloneRooms.length === 0
+                                ? "No standalone rooms in this branch — select a flat above instead"
+                                : "No room found"
+                            }
+                          />
                         </div>
 
-                        {/* Previous + Current side by side. Previous is always
-                            the room's own running shared-meter value (see
-                            getRoomStartingReading) — no tenant selection is
-                            ever needed here, regardless of how many tenants
-                            are active in the room. */}
-                        <div className="eb-dlg-grid-2">
+                        <div className="eb-dlg-grid-2" style={{ marginTop: 14 }}>
                           <div className="space-y-1.5">
                             <Label htmlFor="eb-room-prev" className="text-xs font-medium text-muted-foreground">Previous</Label>
                             <Input
@@ -1847,13 +2503,13 @@ const handleDeleteReadingClick = (row: any) => {
                           </div>
                           <div className="space-y-1.5">
                             <Label htmlFor="eb-room-curr" className="text-xs font-medium text-muted-foreground">Current</Label>
-                            <Input id="eb-room-curr" className="rounded-lg" placeholder="Current" value={formCurrReading}
+                            <Input id="eb-room-curr" className="rounded-lg" inputMode="decimal" placeholder="Current" value={formCurrReading}
                               onChange={e => setFormCurrReading(e.target.value)} />
                           </div>
                         </div>
 
                         {selectedRoomObj?.hostelType === "AC" && (
-                          <div className="eb-dlg-grid-2">
+                          <div className="eb-dlg-grid-2" style={{ marginTop: 14 }}>
                             <div className="space-y-1.5">
                               <Label htmlFor="eb-room-ac-prev" className="text-xs font-medium text-muted-foreground">AC Previous</Label>
                               <Input id="eb-room-ac-prev" className="rounded-lg" type="number" placeholder="Previous" value={formAcPrev} readOnly />

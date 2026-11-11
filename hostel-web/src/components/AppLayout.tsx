@@ -6,6 +6,7 @@ import {
   getUserPermissions 
 } from "@/lib/auth";
 import { getMyProfile, getResponsibleContact } from "@/lib/store";
+import { canAccessPath } from "@/lib/routePermissions";
 import type { ResponsibleContact } from "@/lib/types";
 
 import {
@@ -29,6 +30,8 @@ interface SubNavItem {
   allow: string[];
   permission?: string;
   anyOf?: string[];
+  /** Enforce the permission only for ADMIN/WARDEN (tenants also open this page). */
+  staffOnly?: boolean;
 }
 
 interface NavGroup {
@@ -119,7 +122,7 @@ const navGroups: NavGroup[] = [
     children: [
       { to: "/rent", label: "Rent", icon: IndianRupee, color: "text-green-400", allow: ["ADMIN", "WARDEN"], permission: "MANAGE_RENTS" },
       { to: "/payments", label: "Payments", icon: CreditCard, color: "text-emerald-400", allow: ["ADMIN", "WARDEN", "TENANT"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
-      { to: "/expenses", label: "Expenses", icon: Receipt, color: "text-rose-400", allow: ["ADMIN", "WARDEN"], anyOf: ["MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
+      { to: "/expenses", label: "Expenses", icon: Receipt, color: "text-rose-400", allow: ["ADMIN", "WARDEN"], anyOf: ["MANAGE_EXPENSES", "MANAGE_PAYMENTS", "VIEW_PAYMENTS"] },
     ]
   },
 
@@ -133,8 +136,8 @@ const navGroups: NavGroup[] = [
     allow: ["ADMIN", "WARDEN", "TENANT"],
     children: [
       { to: "/complaints", label: "Complaints", icon: MessageSquareWarning, color: "text-red-400", allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_COMPLAINTS" },
-      { to: "/maintenance", label: "Maintenance", icon: Wrench, color: "text-slate-400", allow: ["ADMIN", "WARDEN"] },
-      { to: "/visitor", label: "Visitor Log", icon: Users, color: "text-teal-400", allow: ["ADMIN", "WARDEN", "TENANT"] },
+      { to: "/maintenance", label: "Maintenance", icon: Wrench, color: "text-slate-400", allow: ["ADMIN", "WARDEN"], anyOf: ["MANAGE_MAINTENANCE", "VIEW_MAINTENANCE"], staffOnly: true },
+      { to: "/visitor", label: "Visitor Log", icon: Users, color: "text-teal-400", allow: ["ADMIN", "WARDEN", "TENANT"], permission: "MANAGE_VISITORS", staffOnly: true },
     ]
   },
 
@@ -148,7 +151,7 @@ const navGroups: NavGroup[] = [
       { to: "/food-timetable", label: "Food Timetable", icon: UtensilsCrossed, color: "text-orange-400", allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_FOOD_TIMETABLE" },
       { to: "/sunday-meal", label: "Sunday Chicken Count", icon: Drumstick, color: "text-amber-500", allow: ["ADMIN", "TENANT", "WARDEN"], permission: "VIEW_SUNDAY_MEAL" },
       { to: "/announcements", label: "Announcements", icon: Megaphone, color: "text-cyan-400", allow: ["ADMIN", "WARDEN", "TENANT"], permission: "MANAGE_ANNOUNCEMENTS" },
-      { to: "/rules-regulations", label: "Rules & Regulations", icon: ScrollText, color: "text-cyan-400", allow: ["ADMIN", "WARDEN", "TENANT"] },
+      { to: "/rules-regulations", label: "Rules & Regulations", icon: ScrollText, color: "text-cyan-400", allow: ["ADMIN", "WARDEN", "TENANT"], permission: "MANAGE_RULES_REGULATIONS", staffOnly: true },
     ]
   },
 
@@ -244,10 +247,11 @@ export default function AppLayout() {
     .slice(0, 2)
     .toUpperCase();
 
-  const checkAccess = (item: { allow?: string[]; permission?: string; anyOf?: string[] }) => {
+  const checkAccess = (item: { allow?: string[]; permission?: string; anyOf?: string[]; staffOnly?: boolean }) => {
     if (item.allow && !item.allow.includes(role?.toUpperCase() ?? "")) return false;
-    if (item.permission && role !== "SUPER_ADMIN" && !userPermissions.includes(item.permission)) return false;
-    if (item.anyOf && role !== "SUPER_ADMIN" && !item.anyOf.some((p) => userPermissions.includes(p))) return false;
+    const enforce = role !== "SUPER_ADMIN" && (!item.staffOnly || role === "ADMIN" || role === "WARDEN");
+    if (item.permission && enforce && !userPermissions.includes(item.permission)) return false;
+    if (item.anyOf && enforce && !item.anyOf.some((p) => userPermissions.includes(p))) return false;
     return true;
   };
 
@@ -337,23 +341,47 @@ export default function AppLayout() {
     return () => window.removeEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
   }, []);
 
+  // Live permission sync. When the Super Admin switches a page OFF (or ON) for
+  // this user we pick it up on tab focus, every 30 s, and right after any 403,
+  // then re-render the sidebar and move the user off a page they no longer have.
   useEffect(() => {
-    const sync = async () => {
-      if (document.visibilityState !== "visible") return;
+    if (role === "SUPER_ADMIN") return;
+    let busy = false;
+    let lastRun = 0;
+
+    const sync = async (throttleMs = 0) => {
+      if (busy || document.visibilityState !== "visible") return;
+      if (throttleMs && Date.now() - lastRun < throttleMs) return;
+      busy = true;
+      lastRun = Date.now();
       try {
-        await getMyProfile();
-        setUserPermissionsState(getUserPermissions());
+        await getMyProfile(true); // bypass the 30 s profile cache
+        const latest = getUserPermissions();
+        setUserPermissionsState(latest);
+        if (!canAccessPath(window.location.pathname, getUserRole(), latest)) {
+          navigate("/unauthorized", { replace: true });
+        }
       } catch {
-        /* ignore - next focus will retry */
+        /* ignore - the next trigger will retry */
+      } finally {
+        busy = false;
       }
     };
-    document.addEventListener("visibilitychange", sync);
-    window.addEventListener("focus", sync);
+
+    const onVisible = () => { void sync(); };
+    const onStale = () => { void sync(5000); };
+    const timer = window.setInterval(() => { void sync(); }, 30_000);
+
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    window.addEventListener("hms:permissions-stale", onStale);
     return () => {
-      document.removeEventListener("visibilitychange", sync);
-      window.removeEventListener("focus", sync);
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+      window.removeEventListener("hms:permissions-stale", onStale);
     };
-  }, []);
+  }, [role, navigate]);
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {

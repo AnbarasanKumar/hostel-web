@@ -13,6 +13,7 @@ import {
 // Rent Billing mode (CALENDAR_MONTH | JOINING_DATE_CYCLE) + its settings block.
 import type { RentBillingMode } from "@/lib/rentCycle";
 import BusinessModelRentBilling, { RENT_CYCLE_OPTIONS } from "@/components/BusinessModelRentBilling";
+import AdminPermissionsDrawer from "@/components/AdminPermissionsDrawer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -761,6 +762,8 @@ const HostelAdminPage = () => {
   const [editOpen, setEditOpen] = useState(false);
   const [form, setForm] = useState<CombinedForm>(EMPTY_FORM);
   const [editHostel, setEditHostel] = useState<EnrichedHostel | null>(null);
+  // Super Admin -> Manage Permissions (per Hostel Admin)
+  const [permHostel, setPermHostel] = useState<EnrichedHostel | null>(null);
   const [editForm, setEditForm] = useState<EditCombinedForm>(EMPTY_EDIT_FORM);
   const [submitting, setSubmitting] = useState(false);
 
@@ -1508,6 +1511,17 @@ const HostelAdminPage = () => {
                             >
                               <Pencil size={15} />
                             </button>
+                            {h.adminId ? (
+                              <button
+                                type="button"
+                                className="h-action-btn"
+                                title="Manage Permissions"
+                                aria-label={`Manage permissions for the admin of ${h.name}`}
+                                onClick={() => setPermHostel(h)}
+                              >
+                                <ShieldCheck size={15} />
+                              </button>
+                            ) : null}
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
                                 <button
@@ -1521,6 +1535,15 @@ const HostelAdminPage = () => {
                                 </button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
+                                {h.adminId ? (
+                                  <>
+                                    <DropdownMenuItem onClick={() => setPermHostel(h)}>
+                                      <ShieldCheck size={14} style={{ marginRight: 8 }} aria-hidden="true" />
+                                      Manage Permissions
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                  </>
+                                ) : null}
                                 {STATUS_ACTIONS.map(action => (
                                   <DropdownMenuItem
                                     key={action.status}
@@ -2040,6 +2063,13 @@ const HostelAdminPage = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AdminPermissionsDrawer
+        open={!!permHostel}
+        onOpenChange={(o) => { if (!o) setPermHostel(null); }}
+        adminId={permHostel?.adminId ?? null}
+        hostelName={permHostel?.name}
+      />
     </>
   );
 };
