@@ -64,6 +64,17 @@ import { previewCycleRent, toISODate, type BranchRentConfig } from "@/lib/rentPr
    exactly as the table shows them, plus a totals row. It needs the
    `xlsx` (SheetJS) package:  npm install xlsx
    The library is loaded lazily on click, so it does not slow down the page.
+
+   PENDING AMT FIX
+   A tenant's check-in pending (Tenant.pendingAmount) used to be loaded
+   ONLY when the selected month was the current month, so for a tenant's
+   check-in month viewed later (e.g. October while it is November) the
+   PENDING AMT column showed "—" and nothing was added to TOTAL.
+   Now:
+     • the pending is loaded for the current month AND for each tenant's
+       own check-in month (when no rent record has been generated yet);
+     • in that check-in month it is shown in PENDING AMT and ADDED to TOTAL
+       (and therefore to PENDING).
    ══════════════════════════════════════════════════════════════════ */
 
 const BIG_PAGE = 500;      // rows per request when loading whole lists
@@ -637,12 +648,34 @@ const RentPage = () => {
       : tenantsByRoomId.get(String(rawRoomId)) ?? [];
   };
 
+  /* Tenant.pendingAmount (check-in pending / carried-over pending).
+     It stays on the tenant until the first rent is generated (the backend then
+     converts it into rent credit). So it must be shown:
+       • in the CURRENT period, and
+       • in any past period from the tenant's check-in month onward, as long as
+         the tenant has NO rent record yet for that period or any earlier one
+         (e.g. joined 16-Sep, nothing generated -> still visible in Oct).
+     Once a rent exists up to the viewed month, old months are left alone. */
   const tenantPendingMap = useMemo(() => {
     const map = new Map<number, number>();
-    if (!isCurrentPeriod) return map;
-    tenants.forEach((t) => map.set(Number(t.id), Number(t.pendingAmount ?? 0)));
+    const viewIdx = year * 12 + month;
+    tenants.forEach((t) => {
+      const raw = Number(t.pendingAmount ?? 0);
+      if (isCurrentPeriod) {
+        map.set(Number(t.id), raw);
+        return;
+      }
+      if (t.tenantStay === "DAILY" || !t.checkInDate) return;
+      const [cy, cm] = String(t.checkInDate).slice(0, 10).split("-").map(Number);
+      if (!cy || !cm) return;
+      if (cy * 12 + cm > viewIdx) return; // joined after the viewed month
+      const hasRentUpToView = (rentsByTenant.get(Number(t.id)) ?? []).some(
+        (r) => Number(r.rentYear) * 12 + Number(r.rentMonth) <= viewIdx
+      );
+      if (!hasRentUpToView) map.set(Number(t.id), raw);
+    });
     return map;
-  }, [tenants, isCurrentPeriod]);
+  }, [tenants, isCurrentPeriod, month, year, rentsByTenant]);
 
   const tenantRentMap = useMemo(() => {
     const map = new Map<number, number>();
@@ -1401,9 +1434,12 @@ const RentPage = () => {
         : (pendingDamageMap.get(Number(b.tenantId)) ?? 0);
 
       const rawTenantPending = tenantPendingMap.get(Number(b.tenantId)) ?? 0;
+
+      // Not generated yet + this is the tenant's own check-in month (current OR
+      // past period): the tenant's check-in pending must be SHOWN in PENDING AMT
+      // and ADDED to TOTAL.
       const showFullCheckInPending =
         !rentRecord &&
-        isCurrentPeriod &&
         !!tenant &&
         !isDailyTenant(tenant) &&
         isCheckInMonth(tenant.checkInDate, month, year);
@@ -1411,16 +1447,17 @@ const RentPage = () => {
       const { extraPending, rentCredit } = rentRecord
         ? { extraPending: rawTenantPending, rentCredit: 0 }
         : showFullCheckInPending
-        ? { extraPending: rawTenantPending, rentCredit: Math.max(0, displayRent - rawTenantPending) }
+        ? { extraPending: rawTenantPending, rentCredit: 0 }
         : splitCheckInPending(Number(b.tenantId), displayRent);
       const tenantPendingAmt = extraPending;
       const checkInRentPending =
         rentRecord || showFullCheckInPending ? 0 : Math.max(0, rawTenantPending - extraPending);
 
+      // Tenant pending is now always added on top of this period's charges.
       const displayTotal  = (rentRecord
         ? (isPaid ? recordTotal : displayRent + displayEB + displayDamage + due.dueAmount)
         : rentPerBed + displayEB + displayDamage + due.dueAmount) +
-        (showFullCheckInPending ? 0 : tenantPendingAmt);
+        tenantPendingAmt;
 
       const currentPaid   = rentRecord ? Number(rentRecord.paidAmount || 0) : rentCredit;
       const currentStatus = normalizeStatus(rentRecord?.paymentStatus);
@@ -1431,8 +1468,6 @@ const RentPage = () => {
           : currentStatus === "PARTIAL"
           ? displayTotal - currentPaid
           : displayTotal
-        : showFullCheckInPending
-        ? displayEB + displayDamage + due.dueAmount + tenantPendingAmt
         : Math.max(0, displayTotal - rentCredit);
 
       const { previousPending, prevUnpaidRents } =
@@ -2589,7 +2624,10 @@ const RentPage = () => {
                             </td>
                             <td>
                               {(row.tenantPending ?? 0) > 0 ? (
-                                <span className="rt-value text-rose-700">
+                                <span
+                                  className="rt-value text-rose-700"
+                                  title="Tenant's pending amount (from check-in). Included in TOTAL."
+                                >
                                   {new Intl.NumberFormat('en-IN').format(Math.round(row.tenantPending ?? 0))}
                                 </span>
                               ) : (row.checkInRentPending ?? 0) > 0 ? (

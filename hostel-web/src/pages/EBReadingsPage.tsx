@@ -11,12 +11,13 @@ import {
   getBranchId,
   getBranches,
   getFlats,
+  getRents,
   deleteEBReadingsByFlat,
   deleteEBReadingsByRoom,
   fetchAllPages,
 } from "@/lib/store";
 
-import { Room, EBReading, Tenant, Branch, Flat } from "@/lib/types";
+import { Room, EBReading, Tenant, Branch, Flat, Rent } from "@/lib/types";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,7 +58,7 @@ const isMonthlyTenant = (t: any) => (t?.tenantStay ?? "MONTHLY") !== "DAILY";
 
 // ── PERFORMANCE ───────────────────────────────────────────────────────
 // Larger pages = far fewer round-trips. Make sure /rooms, /tenants, /flats,
-// /units and /eb-readings accept size=200 (if any caps lower, lower this).
+// /units, /rents and /eb-readings accept size=200 (if any caps lower, lower this).
 const PAGE_ALL = 200;
 // How many tenant-wise bill requests may be in flight at once.
 const BILL_CONCURRENCY = 8;
@@ -556,6 +557,9 @@ const EBReadingsPage = () => {
   const [allReadings,  setAllReadings]  = useState<EBReading[]>([]);
   const [branches,     setBranches]     = useState<Branch[]>([]);
   const [flats,        setFlats]        = useState<Flat[]>([]);
+  // Every rent record: used to know whether last month's EB was already
+  // billed (rent generated) for a tenant.
+  const [allRents,     setAllRents]     = useState<Rent[]>([]);
   const [tenantRows,   setTenantRows]   = useState<any[]>([]);
   const [tenantBills,  setTenantBills]  = useState<any[]>([]);
 
@@ -743,13 +747,17 @@ const EBReadingsPage = () => {
     return 13;
   };
 
-  /* ─── IS AC ─────────────────────────────────────────────── */
+  /* ─── IS AC ───────────────────────────────────────────────
+     ROOM property: an AC room behaves exactly like a non-AC room (only the
+     normal Previous / Current meter reading, no AC Previous / AC Current).
+     FLAT property: unchanged — AC rooms still carry AC readings. */
   const isRoomAc = useCallback(
     (roomId: string | number) => {
+      if (isRoomMode) return false;
       const room = rooms.find(r => String(r.id) === String(roomId));
       return room?.hostelType === "AC";
     },
-    [rooms]
+    [rooms, isRoomMode]
   );
 
   /* ─── FLAT AC ROW CHANGE ─────────────────────────────────── */
@@ -965,6 +973,7 @@ const EBReadingsPage = () => {
     [dialogFlats]
   );
 
+  // ROOM property: no "AC" badge — an AC room is picked exactly like a non-AC room.
   const dialogRoomOptions = useMemo<SearchableOption[]>(
     () =>
       [...dialogFlatFilteredRooms]
@@ -972,9 +981,9 @@ const EBReadingsPage = () => {
         .map(r => ({
           value: String(r.id),
           label: String(r.roomNumber),
-          hint: r.hostelType === "AC" ? "AC" : undefined,
+          hint: !isRoomMode && r.hostelType === "AC" ? "AC" : undefined,
         })),
-    [dialogFlatFilteredRooms]
+    [dialogFlatFilteredRooms, isRoomMode]
   );
 
   const roomMap = useMemo(() => {
@@ -1028,12 +1037,14 @@ const EBReadingsPage = () => {
       tenantsResult,
       branchesResult,
       flatsResult,
+      rentsResult,
     ] = await Promise.allSettled([
       fetchAllPages<Room>(getRooms, PAGE_ALL),
       fetchAllPages<EBReading>(getEBReadings, PAGE_ALL),
       fetchAllPages<Tenant>(getTenants, PAGE_ALL),
       fetchAllPages<Branch>(getBranches, PAGE_ALL),
       fetchAllPages<Flat>(getFlats, PAGE_ALL),
+      fetchAllPages<Rent>(getRents, PAGE_ALL),
     ]);
 
     const roomList: Room[] =
@@ -1046,6 +1057,8 @@ const EBReadingsPage = () => {
       branchesResult.status === "fulfilled" ? branchesResult.value : [];
     const flatList: Flat[] =
       flatsResult.status === "fulfilled" ? flatsResult.value : [];
+    const rentList: Rent[] =
+      rentsResult.status === "fulfilled" ? rentsResult.value : [];
 
     if (roomsResult.status === "rejected") {
       console.error("Failed to load rooms:", roomsResult.reason);
@@ -1067,6 +1080,11 @@ const EBReadingsPage = () => {
       toast.error(
         "Couldn't load flats (permission or server error) — flat-based readings may be hidden until this is fixed."
       );
+    }
+    if (rentsResult.status === "rejected") {
+      // Not fatal: without rents the previous-month carry-over simply
+      // treats every tenant as "not billed yet".
+      console.error("Failed to load rents:", rentsResult.reason);
     }
 
     let filteredRoomsData = roomList;
@@ -1092,6 +1110,7 @@ const EBReadingsPage = () => {
     setAllReadings(readingList);
     setBranches(branchList);
     setFlats(flatList);
+    setAllRents(rentList);
   };
 
   const didLoad = useRef(false);
@@ -1148,7 +1167,12 @@ const EBReadingsPage = () => {
      from the tenant's own room (room numbers are not unique system-wide).
 
      Tenants transferred OUT of a room during the month still appear on that
-     room's bill, so the id sets hold every MONTHLY tenant. */
+     room's bill, so the id sets hold every MONTHLY tenant.
+
+     PREVIOUS-MONTH CARRY-OVER: an ACTIVE tenant whose previous-month EB was
+     never billed (no rent record generated for that month) has that share
+     added on top of the viewed month, e.g. Balaji:
+        Oct 120.5 u (₹1,567) + Nov 80 u (₹1,040) = 201 u (₹2,607). */
   useEffect(() => {
     let cancelled = false;
 
@@ -1199,6 +1223,54 @@ const EBReadingsPage = () => {
       const bills = await getTenantWiseEBBill(params);
       billCacheRef.current.set(key, bills);
       return bills;
+    };
+
+    // ── previous-month carry-over helpers ──
+    const pm = selMonth === 1 ? 12 : selMonth - 1;
+    const py = selMonth === 1 ? selYear - 1 : selYear;
+    const prevLabel = new Date(py, pm - 1, 1).toLocaleString("en-US", {
+      month: "short",
+      year: "numeric",
+    });
+    // Tenants whose previous-month rent (and therefore EB) was already generated.
+    const billedPrev = new Set(
+      allRents
+        .filter(x => Number(x.rentMonth) === pm && Number(x.rentYear) === py)
+        .map(x => Number(x.tenantId))
+    );
+
+    // Adds last month's still-unbilled EB share to an ACTIVE tenant's row.
+    const carryPrevious = async (
+      rows: any[],
+      params: { flatId?: number; roomId?: number }
+    ) => {
+      const candidates = rows.filter(
+        row =>
+          row.tenantId != null &&
+          !row.checkedOut &&
+          !billedPrev.has(Number(row.tenantId))
+      );
+      if (candidates.length === 0) return;
+
+      let prevBills: any[] = [];
+      try {
+        prevBills = await fetchBills({ ...params, month: pm, year: py });
+      } catch {
+        return;
+      }
+
+      for (const row of candidates) {
+        const pb = prevBills.find(b => Number(b.tenantId) === Number(row.tenantId));
+        const amt = Number(pb?.amount ?? 0);
+        if (!pb || !(amt > 0)) continue;
+
+        row.carriedUnits  = Number(pb.totalUnits ?? 0);
+        row.carriedAmount = amt;
+        row.carriedLabel  = prevLabel;
+        row.previousReading = pb.previousReading ?? row.previousReading;
+        row.unitsConsumed = Number(row.unitsConsumed ?? 0) + row.carriedUnits;
+        row.tenantAmount  = Number(row.tenantAmount ?? 0) + amt;
+      }
     };
 
     const loadTenantBills = async () => {
@@ -1310,6 +1382,10 @@ const EBReadingsPage = () => {
               year: r.year,
             });
 
+            // Remember where this flat's rows start so the carry-over only
+            // touches rows pushed by THIS task (other workers push too).
+            const startIdx = collected.length;
+
             bills
               .filter((b: any) => b.tenantId == null || monthlyIds.has(Number(b.tenantId)))
               .forEach((b: any) => {
@@ -1333,6 +1409,8 @@ const EBReadingsPage = () => {
                   tenantAmount: b.amount,
                 });
               });
+
+            await carryPrevious(collected.slice(startIdx), { flatId: r.flatId! });
           } else {
             const room = rooms.find(rm => rm.id === r.roomId);
             if (!room) return;
@@ -1346,6 +1424,8 @@ const EBReadingsPage = () => {
             const matchedBills = bills.filter(
               (b: any) => b.tenantId == null || monthlyIds.has(Number(b.tenantId))
             );
+
+            const startIdx = collected.length;
 
             if (matchedBills.length > 0) {
               matchedBills.forEach((b: any) => {
@@ -1390,6 +1470,8 @@ const EBReadingsPage = () => {
                 tenantAmount: 0,
               });
             }
+
+            await carryPrevious(collected.slice(startIdx), { roomId: r.roomId! });
           }
         } catch { /* skip failed flat/room, same as before */ }
 
@@ -1408,7 +1490,7 @@ const EBReadingsPage = () => {
 
     // A newer run (filters changed while bills were loading) wins.
     return () => { cancelled = true; };
-  }, [filteredReadings, roomMap, rooms, monthlyTenants, tenantById, tenants, calculateInformationalShare]);
+  }, [filteredReadings, roomMap, rooms, monthlyTenants, tenantById, tenants, calculateInformationalShare, allRents, selMonth, selYear]);
 
   /* ─── ADD READING ───────────────────────────────────────── */
   const handleAdd = async () => {
@@ -1475,6 +1557,8 @@ const EBReadingsPage = () => {
         if (!anyAcError) toast.success("Flat readings saved");
       } else {
         // ── STANDALONE ROOM, SHARED METER ──
+        // ROOM property: isRoomAc() is false for every room, so an AC room is
+        // saved exactly like a non-AC room (AC previous/current = 0).
         if (!formRoomId || !formCurrReading) { toast.error("Fill room data"); return; }
         if (!formPrevReading) { toast.error("Previous reading is missing"); return; }
         const prev   = Number(formPrevReading);
@@ -1525,6 +1609,8 @@ const EBReadingsPage = () => {
         const ebRate  = !isNaN(rowRate) && rowRate > 0 ? rowRate : getRateForRoom(room.id);
         if (curr < prev) { toast.error(`Invalid reading for Room ${row.RoomNumber}`); skippedCount++; continue; }
         if (!row.Current && row.Current !== 0) { skippedCount++; continue; }
+        // ROOM property: AC room == non-AC room, so AC readings are never saved.
+        const rowIsAc = !isRoomMode && room.hostelType === "AC";
         // NOTE: for a flat with a shared meter, every row of that flat's
         // rooms must carry the SAME Previous/Current.
         await addEBReading({
@@ -1532,8 +1618,8 @@ const EBReadingsPage = () => {
           branchId: room.unitId != null ? Number(room.unitId) : undefined,
           month: selMonth, year: selYear,
           previousReading: prev, currentReading: curr,
-          acPreviousReading: room.hostelType === "AC" ? acPrev : 0,
-          acCurrentReading:  room.hostelType === "AC" ? acCurr : 0,
+          acPreviousReading: rowIsAc ? acPrev : 0,
+          acCurrentReading:  rowIsAc ? acCurr : 0,
           ebRate, isCheckout: false,
         });
         savedCount++;
@@ -1673,17 +1759,30 @@ const EBReadingsPage = () => {
           }
         }
         const lastRate = lastReading?.ebRate ?? (typeof manualRate === "number" ? manualRate : 13);
-        return {
+
+        const base = {
           RoomNumber: room.roomNumber,
           Previous:   lastReading?.currentReading ?? 0,
           Current:    "",
+        };
+
+        // ROOM property: AC room == non-AC room → no AcPrevious / AcCurrent columns.
+        if (isRoomMode) {
+          return { ...base, EbRate: lastRate };
+        }
+
+        // FLAT property: unchanged.
+        return {
+          ...base,
           AcPrevious: room.hostelType === "AC" ? (lastReading?.acCurrentReading ?? 0) : "-",
           AcCurrent:  room.hostelType === "AC" ? "" : "-",
           EbRate:     lastRate,
         };
       });
       const worksheet = XLSX.utils.json_to_sheet(data);
-      worksheet["!cols"] = [{ wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 10 }];
+      worksheet["!cols"] = isRoomMode
+        ? [{ wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 10 }]
+        : [{ wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 10 }];
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "EB Readings");
       XLSX.writeFile(workbook, `EB_Readings_${selMonth}_${selYear}.xlsx`);
@@ -2211,7 +2310,14 @@ const EBReadingsPage = () => {
                             </td>
                             <td><span className="eb-reading-val">{prev}</span></td>
                             <td><span className="eb-reading-val">{curr || "—"}</span></td>
-                            <td><span className="eb-reading-val">{units || "—"}</span></td>
+                            <td>
+                              <span className="eb-reading-val">{units || "—"}</span>
+                              {row.carriedAmount > 0 && (
+                                <div className="eb-tenant-name" style={{ marginTop: 2 }}>
+                                  incl. {row.carriedLabel}: {Math.round(row.carriedUnits)}u · ₹{new Intl.NumberFormat("en-IN").format(Math.round(row.carriedAmount))}
+                                </div>
+                              )}
+                            </td>
                             <td>
                               <span className="eb-amount">
                                 {informational
@@ -2508,7 +2614,8 @@ const EBReadingsPage = () => {
                           </div>
                         </div>
 
-                        {selectedRoomObj?.hostelType === "AC" && (
+                        {/* ROOM property: AC room == non-AC room → AC Previous / AC Current are hidden. */}
+                        {!isRoomMode && selectedRoomObj?.hostelType === "AC" && (
                           <div className="eb-dlg-grid-2" style={{ marginTop: 14 }}>
                             <div className="space-y-1.5">
                               <Label htmlFor="eb-room-ac-prev" className="text-xs font-medium text-muted-foreground">AC Previous</Label>
@@ -2619,7 +2726,9 @@ const EBReadingsPage = () => {
               <DialogDescription>
                 {isFlatMode
                   ? "Upload an Excel file with RoomNumber, Previous, Current, AcPrevious, AcCurrent, EbRate columns. Every room of the same flat must carry the same Previous/Current (shared flat meter)."
-                  : "Upload an Excel file with RoomNumber, Previous, Current, AcPrevious, AcCurrent, EbRate columns."}
+                  : isRoomMode
+                    ? "Upload an Excel file with RoomNumber, Previous, Current, EbRate columns."
+                    : "Upload an Excel file with RoomNumber, Previous, Current, AcPrevious, AcCurrent, EbRate columns."}
               </DialogDescription>
             </DialogHeader>
             <Input className="rounded-lg" type="file" accept=".xlsx, .xls" aria-label="Upload EB readings Excel file" onChange={handleFileUpload} />

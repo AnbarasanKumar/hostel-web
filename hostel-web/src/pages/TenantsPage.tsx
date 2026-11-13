@@ -31,18 +31,42 @@ import {
 } from "lucide-react";
 import api from "@/lib/api";
 import CheckoutReportButton from "@/components/CheckoutReportButton";
+import { usePropertyType } from "@/lib/propertyType";
 
 /* ── Constants ──────────────────────────────────────────────────── */
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const PAGE_SIZE     = 10;
 
-/* PERFORMANCE: reference data (rooms / beds / branches) used to be pulled
-   10 rows per request, i.e. 25+ round-trips. It is now pulled in big pages so
-   it takes 1 request per resource (fetchAllPages below also copes with a
-   server that caps `size`). */
-const REF_DATA_PAGE_SIZE = 500;
+/* PERFORMANCE: rooms / units are requested 10 rows per request
+   (page=0&size=10, page=1&size=10, ...) as requested by the project owner.
+   fetchAllPages walks every page so the dropdowns and dialogs stay complete.
 
-const REF_DATA_BULK_PAGE_SIZE = 500;
+   BEDS are no longer bulk-loaded. They are fetched per room, on demand
+   (GET /beds?roomId=..), only when a dialog needs the beds of a room
+   (see ensureBeds in the page component). That removes the ~25 bed requests
+   that used to run on every page load. */
+const REF_DATA_PAGE_SIZE = 10;
+
+const REF_DATA_BULK_PAGE_SIZE = 10;
+
+/* At most this many lookup requests are in flight at once, so they can never
+   take all of the browser's 6 connections and make table paging, the bell or
+   the profile refresh wait behind them. */
+const REF_DATA_MAX_PARALLEL = 4;
+let refActive = 0;
+const refWaiters: Array<() => void> = [];
+async function limitRef<T>(fn: () => Promise<T>): Promise<T> {
+  while (refActive >= REF_DATA_MAX_PARALLEL) {
+    await new Promise<void>((resolve) => refWaiters.push(resolve));
+  }
+  refActive++;
+  try {
+    return await fn();
+  } finally {
+    refActive--;
+    refWaiters.shift()?.();
+  }
+}
 
 const REF_DATA_CACHE_MS = 20_000;
 
@@ -81,6 +105,21 @@ const dataUrlToFile = (dataUrl: string, filename: string): File | null => {
 const isBedOccupied = (b: any): boolean => {
   const raw = b?.isOccupied ?? b?.occupied ?? b?.is_occupied;
   return raw === true || raw === 1 || String(raw).toLowerCase() === "true";
+};
+
+/* Free-bed count straight from the room (the rooms API already returns
+   availableBeds / occupiedBeds / totalBeds). Returns null when the room object
+   carries none of those, so callers can fall back to the loaded beds. This lets
+   room dropdowns hide full rooms WITHOUT loading every bed up front. */
+const roomFreeBeds = (r: any): number | null => {
+  const avail = r?.availableBeds;
+  if (avail != null && !isNaN(Number(avail))) return Number(avail);
+  const total = r?.totalBeds;
+  const occ   = r?.occupiedBeds;
+  if (total != null && occ != null && !isNaN(Number(total)) && !isNaN(Number(occ))) {
+    return Math.max(Number(total) - Number(occ), 0);
+  }
+  return null;
 };
 
 const computeDailyTotal = (noOfDays: string, amountPerDay: string, advanceEbAmount: string) => {
@@ -144,10 +183,16 @@ const fetchRoomsFresh = async (pg = 0, size = REF_DATA_BULK_PAGE_SIZE, forceFres
   return { content: res.data?.data?.content ?? [], totalElements: res.data?.data?.totalElements ?? 0 };
 };
 
-const fetchBedsFresh = async (pg = 0, size = REF_DATA_BULK_PAGE_SIZE, forceFresh = false, unitId?: number) => {
+/* GET /beds supports unitId and roomId filters. The page uses roomId so it only
+   ever downloads the beds of the room a dialog is actually working with. */
+const fetchBedsFresh = async (
+  pg = 0, size = REF_DATA_BULK_PAGE_SIZE, forceFresh = false,
+  unitId?: number, roomId?: number
+) => {
   const params: Record<string, any> = { page: pg, size };
   if (forceFresh) params._ = Date.now();
   if (unitId != null) params.unitId = unitId;
+  if (roomId != null) params.roomId = roomId;
   const res = await api.get("/beds", { params });
   return { content: res.data?.data?.content ?? [], totalElements: res.data?.data?.totalElements ?? 0 };
 };
@@ -179,7 +224,7 @@ const fetchUnitsPage = async (
 
 const fetchAndNormalizeBranches = async (): Promise<Branch[]> => {
   try {
-    const rawList = await fetchAllPages<any>(fetchUnitsPage, REF_DATA_PAGE_SIZE);
+    const rawList = await fetchAllPages<any>((pg, size) => limitRef(() => fetchUnitsPage(pg, size)), REF_DATA_PAGE_SIZE);
 
     return rawList.map((b: any) => {
       const resolvedName =
@@ -490,7 +535,7 @@ const ID_PROOF_TYPE_LIST: IdProofType[] = ["AADHAR","PAN","VOTER_ID","DRIVING_LI
 
 const TenantForm = ({
   form, dispatch, rooms, beds, branches, editTenant, existingDoc, existingPhoto, fraudResult, branchLocked,
-  errors, clearError,
+  errors, clearError, bedsLoading, showAc = true,
 }: {
   form: FormState; dispatch: React.Dispatch<FormAction>;
   rooms: Room[]; beds: Bed[]; branches: Branch[]; editTenant?: Tenant | null;
@@ -502,6 +547,12 @@ const TenantForm = ({
      is required" etc. rather than one generic toast. */
   errors?: Partial<Record<keyof FormState, string>>;
   clearError?: (field: keyof FormState) => void;
+  /* True while the beds of the selected room are still being fetched. */
+  bedsLoading?: boolean;
+  /* False for a ROOM property: an AC room then behaves exactly like a non-AC
+     room (only "Current EB Reading", no "Current AC EB Reading").
+     FLAT property keeps showing the AC reading for AC rooms. */
+  showAc?: boolean;
 }) => {
   const [roomSearch, setRoomSearch] = useState("");
   const set = (field: keyof FormState) => (value: any) => {
@@ -559,7 +610,9 @@ const TenantForm = ({
   const errCls = (field: keyof FormState) => (err(field) ? "border-red-500 focus-visible:ring-red-400" : "");
   const FieldError = ({ field }: { field: keyof FormState }) =>
     err(field) ? <p className="text-[11px] text-red-600 mt-0.5">{err(field)}</p> : null;
-  const isAC = rooms.find((r) => r.id === Number(form.roomId))?.hostelType === "AC";
+
+  /* ROOM property → showAc is false → AC room is treated like a non-AC room. */
+  const isAC = showAc && rooms.find((r) => r.id === Number(form.roomId))?.hostelType === "AC";
 
   const alreadyHasLogin = !!(editTenant && ((editTenant as any).userId || (editTenant as any).user));
 
@@ -575,8 +628,13 @@ const TenantForm = ({
     : rooms.filter((r) => getRoomUnitName(r).trim().toLowerCase() === selectedBranchName);
 
 
+  /* A room is offered when it still has a free bed. The free count comes from
+     the room itself (rooms API), so this works without any bed being loaded.
+     Only if the room carries no count do we fall back to the beds loaded so far. */
   const roomHasAvailableBed = (room: Room) => {
     if (editTenant && Number(room.id) === Number(editTenant.roomId)) return true;
+    const free = roomFreeBeds(room);
+    if (free != null) return free > 0;
     const roomBeds = beds.filter((b) => Number(b.roomId) === Number(room.id));
     if (roomBeds.length === 0) return true;
     return roomBeds.some((b) => !isBedOccupied(b));
@@ -758,6 +816,9 @@ const TenantForm = ({
               const roomIdNum = Number(v);
               set("roomId")(roomIdNum);
               setRoomSearch("");
+              /* The beds of this room are fetched on demand by the page. If they are
+                 already cached, pick the first free one now; otherwise the page picks
+                 it as soon as they arrive. */
               const roomBeds = beds.filter((b) => Number(b.roomId) === roomIdNum);
               const firstFreeBed = roomBeds.find((b) =>
                 !isBedOccupied(b) || Number(b.id) === Number(editTenant?.bedId)
@@ -787,11 +848,13 @@ const TenantForm = ({
           <Select value={form.bedId ? String(form.bedId) : ""}
             disabled={!form.roomId}
             onValueChange={(v) => set("bedId")(Number(v))}>
-            <SelectTrigger aria-label="Bed" className={`rounded-lg ${errCls("bedId")}`}><SelectValue placeholder={form.roomId ? "Bed" : "Select a room first"} /></SelectTrigger>
+            <SelectTrigger aria-label="Bed" className={`rounded-lg ${errCls("bedId")}`}><SelectValue placeholder={form.roomId ? (bedsLoading && availableBeds.length === 0 ? "Loading beds…" : "Bed") : "Select a room first"} /></SelectTrigger>
             <SelectContent>
               {availableBeds.map((b) => <SelectItem key={b.id} value={String(b.id)}>Bed {b.bedNumber}</SelectItem>)}
               {form.roomId && availableBeds.length === 0 && (
-                <div className="px-3 py-2 text-sm text-muted-foreground">No available beds in this room</div>
+                <div className="px-3 py-2 text-sm text-muted-foreground">
+                  {bedsLoading ? "Loading beds…" : "No available beds in this room"}
+                </div>
               )}
             </SelectContent>
           </Select>
@@ -815,7 +878,7 @@ const TenantForm = ({
       )}
 
       {/* ── MONTHLY order: Registration Fees, Advance, Rent, Pending Amount,
-          Current EB Reading, Current AC EB Reading, Check-in Date ── */}
+          Current EB Reading, Current AC EB Reading (FLAT + AC room only), Check-in Date ── */}
       {isMonthly && (
         <>
           <div className="grid grid-cols-2 gap-4">
@@ -866,7 +929,7 @@ const TenantForm = ({
                                       This is the term added to the total.
           Total = (No. of Days × Amount/Day) + Advance EB Amount.
           Order: No. of Days, Amount/Day, Pending Amount, Advance EB Amount,
-          Current EB Reading, Current AC EB Reading, Total, Check-in Date. ── */}
+          Current EB Reading, Current AC EB Reading (FLAT + AC room only), Total, Check-in Date. ── */}
       {isDaily && (
         <>
           <div className="grid grid-cols-2 gap-4">
@@ -1100,11 +1163,24 @@ const TenantsPage = () => {
   const branchId = getBranchId();
   const isWarden = role === "WARDEN";
 
+  /* Business Model property type (ROOM / FLAT / null = not configured).
+     ROOM property: an AC room behaves exactly like a non-AC room — only the
+     normal "Current EB Reading" (joinReading) is shown/sent, never an AC join reading.
+     FLAT property: unchanged (AC rooms still show / send the AC join reading). */
+  const { propertyType } = usePropertyType();
+  const showAcReadings = propertyType !== "ROOM";
+
   const [rooms,    setRooms]    = useState<Room[]>([]);
   const allRoomsRef = useRef<Room[]>([]);
 
+  /* Beds are loaded per room, on demand (see ensureBeds). `beds` holds the beds of
+     every room fetched so far; allBedsRef mirrors it for the non-reactive lookups. */
   const [beds,     setBeds]     = useState<Bed[]>([]);
   const allBedsRef = useRef<Bed[]>([]);
+  const loadedBedRooms = useRef<Set<number>>(new Set());
+  const bedsInFlight   = useRef<Map<number, Promise<void>>>(new Map());
+  const [bedsLoadingCount, setBedsLoadingCount] = useState(0);
+  const bedsLoading = bedsLoadingCount > 0;
 
   const [branches, setBranches] = useState<Branch[]>([]);
   const [wardenBranchName, setWardenBranchName] = useState("");
@@ -1257,6 +1333,9 @@ const TenantsPage = () => {
     return () => { if (fraudDebounce.current) clearTimeout(fraudDebounce.current); };
   }, [form.phone, form.idProofNumber, addOpen]);
 
+  /* Pre-select branch (and the filtered room) when the Check-In dialog opens.
+     The bed is NOT picked here any more — the beds of the room are loaded on
+     demand, and the effect further below picks the first free one when they arrive. */
   useEffect(() => {
     if (!addOpen) return;
     if (form.branchId) return; // already set — don't clobber a manual pick on reopen
@@ -1275,21 +1354,15 @@ const TenantsPage = () => {
       const filteredRoom = allRoomsRef.current.find((r) => Number(r.id) === Number(selectedRoom));
       if (filteredRoom && Number(getRoomUnitId(filteredRoom)) === targetBranchId) {
         dispatch({ type: "set", field: "roomId", value: Number(selectedRoom) });
-
-        const roomBeds = allBedsRef.current.filter((b) => Number(b.roomId) === Number(selectedRoom));
-        const firstFreeBed = roomBeds.find((b) => !isBedOccupied(b));
-        if (firstFreeBed) {
-          dispatch({ type: "set", field: "bedId", value: firstFreeBed.id });
-        }
       }
     }
   }, [addOpen, isWarden, branchId, selectedBranch, selectedRoom]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ── Refresh reference data (rooms + beds + branches) ──
-     PERFORMANCE: the three resources are fetched in parallel, each in big
-     pages (see REF_DATA_PAGE_SIZE), and concurrent non-forced calls share one
-     in-flight request. A forced call (after add / edit / transfer) always
-     starts a fresh fetch so it never returns stale data. */
+  /* ── Refresh reference data (rooms + branches) ──
+     PERFORMANCE: rooms and branches are fetched in parallel and concurrent
+     non-forced calls share one in-flight request. A forced call (after add /
+     edit / transfer) always starts a fresh fetch so it never returns stale data.
+     Beds are NOT fetched here — see ensureBeds. */
   const refreshReferenceData = useCallback((force = false): Promise<void> => {
     if (!force && Date.now() - refDataFetchedAt.current < REF_DATA_CACHE_MS) return Promise.resolve();
     if (!force && refInFlight.current) return refInFlight.current;
@@ -1300,22 +1373,18 @@ const TenantsPage = () => {
           ? Number(branchId)
           : (selectedBranchRef.current !== "all" ? Number(selectedBranchRef.current) : undefined);
 
-        const [allRooms, allBeds, allBranches] = await Promise.all([
-          fetchAllPages<Room>((pg, size) => fetchRoomsFresh(pg, size, force, scopeUnitId)),
-          fetchAllPages<Bed>((pg, size) => fetchBedsFresh(pg, size, force, scopeUnitId)),
+        const [allRooms, allBranches] = await Promise.all([
+          fetchAllPages<Room>((pg, size) => limitRef(() => fetchRoomsFresh(pg, size, force, scopeUnitId))),
           fetchAndNormalizeBranches(),
         ]);
 
         allRoomsRef.current = allRooms;
-        allBedsRef.current  = allBeds;
 
         const filteredRooms = isWarden
           ? allRooms.filter((r) => Number(getRoomUnitId(r)) === Number(branchId))
           : allRooms;
 
-        const roomIds = new Set(filteredRooms.map((r) => r.id));
         setRooms(filteredRooms);
-        setBeds(isWarden ? allBeds.filter((b) => roomIds.has(b.roomId)) : allBeds);
         setBranches(allBranches);
 
         if (isWarden) {
@@ -1340,7 +1409,43 @@ const TenantsPage = () => {
     return run;
   }, [isWarden, branchId]);
 
-  const reloadBeds = useCallback(() => refreshReferenceData(true), [refreshReferenceData]);
+  /* ── Beds of ONE room, fetched on demand ──
+     GET /beds?roomId=.. returns only that room's beds, so opening a dialog costs
+     a request or two instead of ~25. Results are cached per room; `force`
+     re-fetches. Concurrent non-forced calls for a room share one request. */
+  const ensureBeds = useCallback((roomId: number | "" | null | undefined, force = false): Promise<void> => {
+    const id = Number(roomId);
+    if (!id || isNaN(id)) return Promise.resolve();
+    if (!force && loadedBedRooms.current.has(id)) return Promise.resolve();
+    const existing = bedsInFlight.current.get(id);
+    if (!force && existing) return existing;
+
+    setBedsLoadingCount((c) => c + 1);
+    const run: Promise<void> = (async () => {
+      try {
+        const list = await fetchAllPages<Bed>((pg, size) =>
+          limitRef(() => fetchBedsFresh(pg, size, force, undefined, id))
+        );
+        allBedsRef.current = [...allBedsRef.current.filter((b) => Number(b.roomId) !== id), ...list];
+        setBeds((prev) => [...prev.filter((b) => Number(b.roomId) !== id), ...list]);
+        loadedBedRooms.current.add(id);
+      } catch { /* non-critical */ }
+      finally {
+        setBedsLoadingCount((c) => Math.max(c - 1, 0));
+        if (bedsInFlight.current.get(id) === run) bedsInFlight.current.delete(id);
+      }
+    })();
+    bedsInFlight.current.set(id, run);
+    return run;
+  }, []);
+
+  /* After add / edit / transfer / delete: refresh rooms (their free-bed counts)
+     and re-fetch the beds of every room already loaded, so nothing is stale. */
+  const reloadBeds = useCallback(async () => {
+    await refreshReferenceData(true);
+    const ids = [...loadedBedRooms.current];
+    await Promise.all(ids.map((id) => ensureBeds(id, true)));
+  }, [refreshReferenceData, ensureBeds]);
 
   const loadTenants = useCallback(async (
     branch?: string,
@@ -1377,27 +1482,55 @@ const TenantsPage = () => {
   useEffect(() => { loadNoticeTenantsRef.current = loadNoticeTenants; }, [loadNoticeTenants]);
 
   /* ── Initial load ──
-     PERFORMANCE: everything starts at the same time. The tenant table no longer
-     waits for rooms / beds / branches (the table already gets room number, bed
-     number and branch name straight from the tenants API), so it paints as soon
-     as /tenants answers. Reference data fills in the background for the
-     dropdowns and dialogs. */
+     PERFORMANCE: the tenants table is the only request needed to paint the page,
+     so it goes out first, on its own. Pending approvals, the notice-period list
+     and the rooms/branches lookups start as soon as it has answered, so they no
+     longer compete with it for the browser's 6 connections and the backend's
+     database connections. Beds are not loaded at all until a dialog needs them. */
   const refLoaded = useRef(false);
   useEffect(() => {
     if (refLoaded.current) return;
     refLoaded.current = true;
-    loadTenants(isWarden ? String(branchId) : "all", 0);
-    loadPendingTenants();
-    loadNoticeTenants();
-    refreshReferenceData(true);
+    loadTenants(isWarden ? String(branchId) : "all", 0).finally(() => {
+      loadPendingTenants();
+      loadNoticeTenants();
+      refreshReferenceData(true);
+    });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Rooms/beds are re-fetched whenever a dialog that picks a room opens.
-  // transferOpen was missing here, so the Transfer dialog could show a stale
-  // (or branch-filtered) room list.
+  // Rooms are re-fetched whenever a dialog that picks a room opens, and the
+  // per-room bed cache is dropped so occupancy is fresh when the dialog opens.
   useEffect(() => {
-    if (addOpen || editOpen || approveOpen || transferOpen) refreshReferenceData(transferOpen);
+    if (addOpen || editOpen || approveOpen || transferOpen) {
+      loadedBedRooms.current.clear();
+      refreshReferenceData(transferOpen);
+    }
   }, [addOpen, editOpen, approveOpen, transferOpen, refreshReferenceData]);
+
+  /* Load the beds of whichever room the open dialog is working with. */
+  useEffect(() => {
+    if ((addOpen || editOpen) && form.roomId) ensureBeds(form.roomId);
+  }, [addOpen, editOpen, form.roomId, ensureBeds]);
+
+  useEffect(() => {
+    if (approveOpen && approveForm.roomId) ensureBeds(approveForm.roomId);
+  }, [approveOpen, approveForm.roomId, ensureBeds]);
+
+  useEffect(() => {
+    if (!transferOpen) return;
+    if (transferTarget?.roomId) ensureBeds(transferTarget.roomId); // for "Current Bed"
+    if (transferForm.roomId)    ensureBeds(transferForm.roomId);
+  }, [transferOpen, transferTarget?.roomId, transferForm.roomId, ensureBeds]);
+
+  /* Check-In dialog: once the beds of the chosen room are in, pick the first free
+     one if the user hasn't chosen a bed yet. */
+  useEffect(() => {
+    if (!addOpen || !form.roomId || form.bedId) return;
+    const free = beds.find(
+      (b) => Number(b.roomId) === Number(form.roomId) && !isBedOccupied(b)
+    );
+    if (free) dispatch({ type: "set", field: "bedId", value: free.id });
+  }, [addOpen, form.roomId, form.bedId, beds]);
 
   const prevSelectedBranch = useRef(selectedBranch);
   useEffect(() => {
@@ -1504,9 +1637,20 @@ const TenantsPage = () => {
     );
   }, [rooms, selectedBranch]);
 
+  /* Does this room still have a free bed? Uses the room's own free count first
+     (no beds needed), then falls back to whatever beds are loaded. */
+  const roomHasFreeBed = useCallback((room: Room): boolean => {
+    const free = roomFreeBeds(room);
+    if (free != null) return free > 0;
+    const roomBeds = beds.filter((b) => Number(b.roomId) === Number(room.id));
+    if (roomBeds.length === 0) return true;
+    return roomBeds.some((b) => !isBedOccupied(b));
+  }, [beds]);
+
   /* ── Rooms offered in the Transfer dialog's "New Room" dropdown ──
      • same branch as the tenant's current room (a transfer moves within a hostel)
-     • only rooms that still have a free bed (or the tenant's own bed)
+     • only rooms that still have a free bed (the tenant's own room is always kept,
+       so they can still move to another bed in it)
      • sorted 101, 102 … A1, A2 (natural order)
      • filtered by the search box typed in the dropdown                     */
   const transferRoomOptions = useMemo(() => {
@@ -1522,18 +1666,12 @@ const TenantsPage = () => {
     const term = transferRoomSearch.trim().toLowerCase();
 
     return inBranch
-      .filter((r) =>
-        beds.some(
-          (b) =>
-            Number(b.roomId) === Number(r.id) &&
-            (!isBedOccupied(b) || Number(b.id) === Number(transferTarget.bedId))
-        )
-      )
+      .filter((r) => Number(r.id) === Number(transferTarget.roomId) || roomHasFreeBed(r))
       .filter((r) => !term || String(r.roomNumber ?? "").toLowerCase().includes(term))
       .sort((a, b) =>
         String(a.roomNumber ?? "").localeCompare(String(b.roomNumber ?? ""), undefined, { numeric: true })
       );
-  }, [rooms, beds, transferTarget, transferRoomSearch]);
+  }, [rooms, roomHasFreeBed, transferTarget, transferRoomSearch]);
 
   const extractError = (e: any, fallback: string) => {
     const data = e?.response?.data;
@@ -1576,13 +1714,15 @@ const TenantsPage = () => {
       fd.append("ebAmount",     form.ebAmount     || "0");
       // Current EB Reading (meter) — stored on the tenant as joinReading.
       fd.append("joinReading",  form.currentReading || "0");
-      if (form.acJoinReading) fd.append("acJoinReading", form.acJoinReading);
+      // ROOM property: AC room == non-AC room, so no AC join reading is sent.
+      if (form.acJoinReading && showAcReadings) fd.append("acJoinReading", form.acJoinReading);
     } else {
       fd.append("advance", form.advance || "0");
       fd.append("monthlyRent",      form.monthlyRent      || "0");
       fd.append("registrationFees", form.registrationFees || "0");
       fd.append("joinReading",      form.currentReading   || "0");
-      if (form.acJoinReading) fd.append("acJoinReading", form.acJoinReading);
+      // ROOM property: AC room == non-AC room, so no AC join reading is sent.
+      if (form.acJoinReading && showAcReadings) fd.append("acJoinReading", form.acJoinReading);
     }
 
     // Pending Amount (₹) applies to both stay types; blank is stored as 0.
@@ -1732,7 +1872,8 @@ const handleAdd = async () => {
         registrationFees: approveForm.registrationFees ? Number(approveForm.registrationFees) : 0,
         monthlyRent: approveForm.monthlyRent ? Number(approveForm.monthlyRent) : 0,
         joinReading: approveForm.joinReading ? Number(approveForm.joinReading) : 0,
-        acJoinReading: approveForm.acJoinReading ? Number(approveForm.acJoinReading) : undefined,
+        // ROOM property: AC room == non-AC room, so no AC join reading is sent.
+        acJoinReading: showAcReadings && approveForm.acJoinReading ? Number(approveForm.acJoinReading) : undefined,
       });
       toast.success(`${approveTarget.name} approved and checked in`);
       setApproveOpen(false);
@@ -1754,7 +1895,10 @@ const handleAdd = async () => {
     setApproveOpen(true);
   };
 
-  const approveRoomHostelType = rooms.find((r) => r.id === Number(approveForm.roomId))?.hostelType;
+  /* ROOM property → undefined → the AC Join Reading field is never shown. */
+  const approveRoomHostelType = showAcReadings
+    ? rooms.find((r) => r.id === Number(approveForm.roomId))?.hostelType
+    : undefined;
 
   /* ── Room / Bed Transfer ─────────────────────────────────────── */
   const openTransferDialog = (t: Tenant) => {
@@ -1765,7 +1909,10 @@ const handleAdd = async () => {
     setTransferOpen(true);
   };
 
-  const transferRoomHostelType = rooms.find((r) => r.id === Number(transferForm.roomId))?.hostelType;
+  /* ROOM property → undefined → the AC reading fields are never shown or required. */
+  const transferRoomHostelType = showAcReadings
+    ? rooms.find((r) => r.id === Number(transferForm.roomId))?.hostelType
+    : undefined;
 
   const validateTransferForm = (): boolean => {
     const errs: Record<string, string> = {};
@@ -1816,9 +1963,10 @@ const handleAdd = async () => {
       effectiveDate: transferForm.effectiveDate,
       reason: transferForm.reason || undefined,
       oldRoomFinalReading: transferForm.oldRoomFinalReading ? Number(transferForm.oldRoomFinalReading) : undefined,
-      oldRoomAcFinalReading: transferForm.oldRoomAcFinalReading ? Number(transferForm.oldRoomAcFinalReading) : undefined,
+      // ROOM property: AC room == non-AC room, so no AC readings are sent.
+      oldRoomAcFinalReading: showAcReadings && transferForm.oldRoomAcFinalReading ? Number(transferForm.oldRoomAcFinalReading) : undefined,
       newRoomJoinReading: transferForm.newRoomJoinReading ? Number(transferForm.newRoomJoinReading) : undefined,
-      newRoomAcJoinReading: transferForm.newRoomAcJoinReading ? Number(transferForm.newRoomAcJoinReading) : undefined,
+      newRoomAcJoinReading: showAcReadings && transferForm.newRoomAcJoinReading ? Number(transferForm.newRoomAcJoinReading) : undefined,
     };
 
     setTransferSubmitting(true);
@@ -2250,7 +2398,8 @@ const handleAdd = async () => {
                     <TenantForm
                       form={form} dispatch={dispatch} rooms={rooms} beds={beds}
                       branches={formBranches} branchLocked={isWarden} fraudResult={liveFraud}
-                      errors={formErrors} clearError={clearFormError}
+                      errors={formErrors} clearError={clearFormError} bedsLoading={bedsLoading}
+                      showAc={showAcReadings}
                     />
                   )}
                   <DialogFooter className="mt-6">
@@ -2712,7 +2861,8 @@ const handleAdd = async () => {
               editTenant={editTenant}
               existingDoc={editTenant?.idProofDocument}
               existingPhoto={editTenant?.tenantPhoto}
-              errors={formErrors} clearError={clearFormError}
+              errors={formErrors} clearError={clearFormError} bedsLoading={bedsLoading}
+              showAc={showAcReadings}
             />
             <DialogFooter className="mt-6">
               <Button variant="outline" className="rounded-lg" onClick={() => setEditOpen(false)}>Cancel</Button>
@@ -2774,7 +2924,7 @@ const handleAdd = async () => {
                         ["No. of Days",        String(viewTenant.noOfDays ?? 0)],
                         ["Amount / Day",       `₹${viewTenant.amountPerDay ?? 0}`],
                         ["Current EB Reading", String(viewTenant.joinReading ?? 0)],
-                        ...(allRoomsRef.current.find((r) => r.id === viewTenant.roomId)?.hostelType === "AC"
+                        ...(showAcReadings && allRoomsRef.current.find((r) => r.id === viewTenant.roomId)?.hostelType === "AC"
                           ? ([["Current AC EB Reading", String(viewTenant.acJoinReading ?? 0)]] as [string, string][])
                           : ([] as [string, string][])),
                         ["Advance EB Amount",  `₹${viewTenant.ebAmount ?? 0}`],
@@ -2956,7 +3106,7 @@ const handleAdd = async () => {
                     <SelectContent>
                       {rooms
                         .filter((r) => Number(getRoomUnitId(r)) === Number(approveForm.branchId))
-                        .filter((r) => beds.filter((b) => Number(b.roomId) === Number(r.id) && !isBedOccupied(b)).length > 0)
+                        .filter(roomHasFreeBed)
                         .map((r) => <SelectItem key={r.id} value={String(r.id)}>{r.roomNumber}</SelectItem>)}
                     </SelectContent>
                   </Select>
@@ -2978,7 +3128,9 @@ const handleAdd = async () => {
                         .map((b) => <SelectItem key={b.id} value={String(b.id)}>Bed {b.bedNumber}</SelectItem>)}
                       {approveForm.roomId &&
                         beds.filter((b) => Number(b.roomId) === Number(approveForm.roomId) && !isBedOccupied(b)).length === 0 && (
-                          <div className="px-3 py-2 text-sm text-muted-foreground">No available beds in this room</div>
+                          <div className="px-3 py-2 text-sm text-muted-foreground">
+                            {bedsLoading ? "Loading beds…" : "No available beds in this room"}
+                          </div>
                         )}
                     </SelectContent>
                   </Select>
@@ -3071,15 +3223,17 @@ const handleAdd = async () => {
                 <div>
                   <div className="text-xs font-medium text-muted-foreground">Current Room</div>
                   <div className="font-medium">
-                    {allRoomsRef.current.find((r) => r.id === transferTarget?.roomId)?.roomNumber ?? "-"}
+                    {transferTarget?.roomNumber ??
+                      allRoomsRef.current.find((r) => r.id === transferTarget?.roomId)?.roomNumber ?? "-"}
                   </div>
                 </div>
                 <div>
                   <div className="text-xs font-medium text-muted-foreground">Current Bed</div>
                   <div className="font-medium">
                     {(() => {
-                      const b = beds.find((bd) => bd.id === transferTarget?.bedId);
-                      return b ? `Bed ${b.bedNumber}` : "-";
+                      const bedLabel = transferTarget?.bedNumber ??
+                        beds.find((bd) => bd.id === transferTarget?.bedId)?.bedNumber;
+                      return bedLabel != null ? `Bed ${bedLabel}` : "-";
                     })()}
                   </div>
                 </div>
@@ -3134,7 +3288,7 @@ const handleAdd = async () => {
                     disabled={!transferForm.roomId}
                     onValueChange={(v) => setTransferForm(f => ({ ...f, bedId: Number(v) }))}
                   >
-                    <SelectTrigger aria-label="New bed" className="rounded-lg"><SelectValue placeholder={transferForm.roomId ? "Select bed" : "Select room first"} /></SelectTrigger>
+                    <SelectTrigger aria-label="New bed" className="rounded-lg"><SelectValue placeholder={transferForm.roomId ? (bedsLoading ? "Loading beds…" : "Select bed") : "Select room first"} /></SelectTrigger>
                     <SelectContent>
                       {beds
                         .filter((b) => Number(b.roomId) === Number(transferForm.roomId) &&
