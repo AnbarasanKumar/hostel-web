@@ -15,6 +15,12 @@ import {
   deleteEBReadingsByFlat,
   deleteEBReadingsByRoom,
   fetchAllPages,
+  getAllRooms,
+  getAllEBReadings,
+  getAllTenants,
+  getAllBranches,
+  getAllFlats,
+  getAllRents,
 } from "@/lib/store";
 
 import { Room, EBReading, Tenant, Branch, Flat, Rent } from "@/lib/types";
@@ -57,11 +63,13 @@ import { usePropertyType } from "@/lib/propertyType";
 const isMonthlyTenant = (t: any) => (t?.tenantStay ?? "MONTHLY") !== "DAILY";
 
 // ── PERFORMANCE ───────────────────────────────────────────────────────
-// Larger pages = far fewer round-trips. Make sure /rooms, /tenants, /flats,
-// /units, /rents and /eb-readings accept size=200 (if any caps lower, lower this).
-const PAGE_ALL = 200;
+// List pages of 10 rows (as required).
+const PAGE_ALL = 10;
 // How many tenant-wise bill requests may be in flight at once.
-const BILL_CONCURRENCY = 8;
+const BILL_CONCURRENCY = 6;
+// Rooms (or flats) shown per page. Bill requests are made ONLY for the
+// units on the current page (G1..G10, then G11..G20, ...).
+const UNITS_PER_PAGE = 10;
 
 // Runs `worker` over `items` with at most `limit` running at the same time.
 const runPool = async <T,>(
@@ -90,10 +98,6 @@ const naturalCompare = (a: any, b: any) =>
 // An "informational" row is a DAILY-stay tenant's checkout record: it is
 // shown as-is (settled units/amount vs advance) and never goes through the
 // bill endpoint.
-//
-// A MONTHLY tenant's checkout row is a normal billing row; his bill comes
-// from the flat/room bill like everybody else's. The tenant record is the
-// authority for the stay type, the reading's own tenantStay is the fallback.
 const isInformationalReading = (reading: any, tenant?: any) => {
   if (reading?.tenantId == null || reading?.isCheckout !== true) return false;
   const stay = tenant?.tenantStay ?? reading?.tenantStay ?? "MONTHLY";
@@ -103,8 +107,6 @@ const isInformationalReading = (reading: any, tenant?: any) => {
 // VACANCY FIX: if nobody was living on this meter at the last saved
 // reading (the room was vacant), the next billing "Previous" is the
 // earliest join reading above it.
-// Example: last reading 200, room empty, tenant joins at 210 -> Previous = 210.
-// The 200 -> 210 units were used while vacant and belong to the owner.
 const bumpPastVacancy = (base: number, meterTenants: any[]): number => {
   const activeAtBase = meterTenants.some(t => {
     const join = Number(t.joinReading ?? 0);
@@ -124,13 +126,17 @@ const bumpPastVacancy = (base: number, meterTenants: any[]): number => {
   return laterJoins.length > 0 ? Math.min(...laterJoins) : base;
 };
 
+// One page-unit: a standalone room, a flat (shared meter), or a DAILY
+// tenant's checkout record. Pagination works on these, sorted naturally.
+type BillUnit = {
+  key: string;
+  kind: "info" | "flat" | "room";
+  sortKey: string;
+  r: EBReading;
+};
+
 /* ══════════════════════════════════════════════════════════════════
-   SEARCHABLE SELECT (used for Room / Flat inside the Add EB Reading dialog)
-   - compact panel, exactly as wide as its trigger
-   - search box pinned at the top, list scrolls (max 224px)
-   - keyboard: ↑ / ↓ move, Enter picks, Esc closes ONLY the menu
-   - menu is position:absolute (NOT fixed) because Radix Dialog content
-     uses a CSS transform
+   SEARCHABLE SELECT (Room / Flat inside the Add EB Reading dialog)
    ══════════════════════════════════════════════════════════════════ */
 type SearchableOption = { value: string; label: string; hint?: string };
 
@@ -199,7 +205,6 @@ const SearchableSelect = ({
     triggerRef.current?.focus();
   };
 
-  // Close on outside click / tap
   useEffect(() => {
     if (!open) return;
     const handle = (e: PointerEvent) => {
@@ -209,7 +214,6 @@ const SearchableSelect = ({
     return () => document.removeEventListener("pointerdown", handle);
   }, [open, closeMenu]);
 
-  // Esc should close only this menu, not the surrounding Dialog.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -224,19 +228,16 @@ const SearchableSelect = ({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [open, closeMenu]);
 
-  // Focus the search box when the menu opens
   useEffect(() => {
     if (open) inputRef.current?.focus();
   }, [open]);
 
-  // Keep the highlighted row inside the visible scroll area
   useEffect(() => {
     if (!open || !listRef.current) return;
     const el = listRef.current.querySelector<HTMLElement>(`[data-idx="${activeIdx}"]`);
     el?.scrollIntoView({ block: "nearest" });
   }, [activeIdx, open]);
 
-  // Keep the highlight valid when the filtered list shrinks
   useEffect(() => {
     setActiveIdx(i => Math.min(i, Math.max(filtered.length - 1, 0)));
   }, [filtered.length]);
@@ -367,7 +368,6 @@ const RoomFilterDropdown = ({
     [sortedOptions, trimmed]
   );
 
-  // "All Rooms" is only offered while nothing is typed in the search box.
   const items = useMemo(
     () => [
       ...(trimmed ? [] : [{ id: "all", label: "All Rooms" }]),
@@ -402,7 +402,6 @@ const RoomFilterDropdown = ({
     closeMenu();
   };
 
-  // Close on outside click
   useEffect(() => {
     if (!open) return;
     const handle = (e: MouseEvent) => {
@@ -412,8 +411,6 @@ const RoomFilterDropdown = ({
     return () => document.removeEventListener("mousedown", handle);
   }, [open, closeMenu]);
 
-  // The menu is fixed-position, so close it if the page scrolls or resizes
-  // (scrolling inside the room list itself is fine).
   useEffect(() => {
     if (!open) return;
     const onScroll = (e: Event) => {
@@ -428,12 +425,10 @@ const RoomFilterDropdown = ({
     };
   }, [open, closeMenu]);
 
-  // Focus the search box when the menu opens
   useEffect(() => {
     if (open) inputRef.current?.focus();
   }, [open]);
 
-  // Keep the highlighted row inside the visible scroll area
   useEffect(() => {
     if (!open || !listRef.current) return;
     const el = listRef.current.querySelector<HTMLElement>(`[data-idx="${activeIdx}"]`);
@@ -527,11 +522,9 @@ const RoomFilterDropdown = ({
 };
 
 const EBReadingsPage = () => {
-  // ── role is uppercased for all comparisons ────────────────────────────
   const role     = getUserRole()?.toUpperCase();
   const branchId = getBranchId(); // number | null
 
-  // Business Model property type (ROOM / FLAT / null = not configured).
   const { propertyType, loading: propertyTypeLoading } = usePropertyType();
   const isFlatMode = propertyType === "FLAT";
   const isRoomMode = propertyType === "ROOM";
@@ -540,13 +533,11 @@ const EBReadingsPage = () => {
   const hasAccess = isAdmin;
   const canPickBranch = role === "ADMIN" || role === "SUPER_ADMIN";
 
-  // ── WARDEN always scoped to their branch; ADMIN/SUPER_ADMIN see "all" ─
   const defaultBranch =
     role === "ADMIN" || role === "SUPER_ADMIN"
       ? "all"
       : branchId != null ? String(branchId) : "all";
 
-  // ── PAGE-LEVEL CASCADING FILTERS: Branch → Flat → Room ────────────────
   const [selectedBranch, setSelectedBranch] = useState<string>(defaultBranch);
   const [selectedFlatId, setSelectedFlatId] = useState<string>("all");
   const [selectedRoomId, setSelectedRoomId] = useState<string>("all");
@@ -557,17 +548,18 @@ const EBReadingsPage = () => {
   const [allReadings,  setAllReadings]  = useState<EBReading[]>([]);
   const [branches,     setBranches]     = useState<Branch[]>([]);
   const [flats,        setFlats]        = useState<Flat[]>([]);
-  // Every rent record: used to know whether last month's EB was already
-  // billed (rent generated) for a tenant.
   const [allRents,     setAllRents]     = useState<Rent[]>([]);
   const [tenantRows,   setTenantRows]   = useState<any[]>([]);
   const [tenantBills,  setTenantBills]  = useState<any[]>([]);
 
-  // PERF: true while tenant-wise bills are still arriving (rows stream in).
   const [billsLoading, setBillsLoading] = useState(false);
-  // PERF: per-page-visit cache of bill responses. Cleared on every reload()
-  // and gone on unmount, so it can never show data older than this visit.
-  const billCacheRef = useRef<Map<string, any[]>>(new Map());
+  // PERF: caches hold PROMISES, so two callers asking for the same bill share ONE request.
+  const billCacheRef = useRef<Map<string, Promise<any[]>>>(new Map());
+
+  const [currentPage, setCurrentPage] = useState(0);
+
+  const rowsCacheRef = useRef<Map<string, Promise<any[]>>>(new Map());
+  const cacheGenRef = useRef(0);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [addOpen,    setAddOpen]    = useState(false);
@@ -578,8 +570,6 @@ const EBReadingsPage = () => {
   const [manualMode,      setManualMode]      = useState(false);
   const [roomManualRates, setRoomManualRates] = useState<Record<string, number>>({});
 
-  // Flat selected INSIDE the Add EB Reading dialog (separate from the
-  // page-level `selectedFlatId` filter above).
   const [formFlatId,      setFormFlatId]      = useState("all");
   const [formRoomId,      setFormRoomId]      = useState("");
   const [formPrevReading, setFormPrevReading] = useState("");
@@ -615,7 +605,6 @@ const EBReadingsPage = () => {
     setConfirmState({ title, onConfirm, ...options });
   };
 
-  // Last 24 months, newest first, for the Month/Year picker.
   const monthYearOptions = useMemo(() => {
     const opts: { month: number; year: number; label: string; value: string }[] = [];
     const base = new Date();
@@ -633,8 +622,6 @@ const EBReadingsPage = () => {
     return opts;
   }, []);
 
-  /* ─── MONTHLY-ONLY TENANTS ───────────────────────────────────────────
-     Single source of truth for "tenants whose meter readings count". */
   const monthlyTenants = useMemo(
     () => tenants.filter(isMonthlyTenant),
     [tenants]
@@ -645,7 +632,6 @@ const EBReadingsPage = () => {
     tenants.forEach(t => map.set(Number(t.id), t));
     return map;
   }, [tenants]);
-
 
   const calculateInformationalShare = useCallback(
     (
@@ -739,7 +725,6 @@ const EBReadingsPage = () => {
     [allReadings]
   );
 
-  /* ─── RATE ─────────────────────────────────────────────── */
   const getRateForRoom = (roomId: string | number) => {
     const roomRate = roomManualRates[String(roomId)];
     if (manualMode && roomRate !== undefined) return roomRate;
@@ -747,10 +732,6 @@ const EBReadingsPage = () => {
     return 13;
   };
 
-  /* ─── IS AC ───────────────────────────────────────────────
-     ROOM property: an AC room behaves exactly like a non-AC room (only the
-     normal Previous / Current meter reading, no AC Previous / AC Current).
-     FLAT property: unchanged — AC rooms still carry AC readings. */
   const isRoomAc = useCallback(
     (roomId: string | number) => {
       if (isRoomMode) return false;
@@ -760,28 +741,12 @@ const EBReadingsPage = () => {
     [rooms, isRoomMode]
   );
 
-  /* ─── FLAT AC ROW CHANGE ─────────────────────────────────── */
   const handleFlatAcRowChange = (roomId: number, value: string) => {
     setFlatAcRows(prev =>
       prev.map(row => (row.roomId === roomId ? { ...row, acCurrentReading: value } : row))
     );
   };
 
-  /* ─── STARTING READINGS ─────────────────────────────────── */
-  // Rules:
-  //   1. Previous comes from the latest GENUINE EB Reading Page entry
-  //      (isCheckout === false), "latest" = highest id.
-  //   2. Checkout/check-in rows never move the Previous/Current sequence
-  //      directly, but a real meter value can never go backward, so every
-  //      reading's currentReading is used as a floor.
-  //   3. With no genuine entry, fall back to the earliest joinReading of
-  //      MONTHLY tenants (active or checked out).
-  //   4. DAILY-stay tenants are excluded from that fallback.
-  //   5. VACANCY: see bumpPastVacancy.
-
-  // AC "Previous" for ONE room. A CHECKOUT row only moves this room's AC
-  // floor when a tenant of THIS room owns it (flat checkouts write a copy
-  // onto every room of the flat).
   const getRoomStartingACReading = useCallback(
     (roomId: string | number) => {
       const rid = String(roomId);
@@ -831,7 +796,6 @@ const EBReadingsPage = () => {
     [allReadings, monthlyTenants]
   );
 
-  // A room's main EB meter "Previous" (checkout floor + vacancy bump).
   const getRoomStartingReading = useCallback(
     (roomId: string | number) => {
       const room = rooms.find(r => String(r.id) === String(roomId));
@@ -880,7 +844,6 @@ const EBReadingsPage = () => {
     [allReadings, monthlyTenants, rooms]
   );
 
-  // The flat's own shared-meter "Previous" value.
   const getFlatStartingReading = useCallback(
     (flatId: string | number) => {
       const genuineFlatReadings = allReadings.filter(
@@ -916,13 +879,11 @@ const EBReadingsPage = () => {
     [allReadings, rooms, monthlyTenants]
   );
 
-  /* ─── FILTERED ROOMS (page-level view filter, driven by selectedBranch) ── */
   const filteredRooms = useMemo(() => {
     if (selectedBranch === "all") return rooms;
     return rooms.filter(r => Number(r.unitId) === Number(selectedBranch));
   }, [rooms, selectedBranch]);
 
-  /* ─── PAGE-LEVEL FLAT FILTER OPTIONS (scoped by branch) ───────────── */
   const filterFlats = useMemo(() => {
     if (selectedBranch === "all") return flats;
     const flatIdsInBranch = new Set(
@@ -934,7 +895,6 @@ const EBReadingsPage = () => {
     return flats.filter(f => flatIdsInBranch.has(Number(f.id)));
   }, [flats, filteredRooms, selectedBranch]);
 
-  /* ─── PAGE-LEVEL ROOM FILTER OPTIONS (scoped by branch + flat) ───── */
   const filterRooms = useMemo(() => {
     if (selectedFlatId === "all") return filteredRooms;
     return filteredRooms.filter(r => String(r.flatId) === String(selectedFlatId));
@@ -963,8 +923,6 @@ const EBReadingsPage = () => {
     return flats.filter(f => flatIdsInBranch.has(Number(f.id)));
   }, [flats, formBranchId, dialogRooms]);
 
-  // Options for the searchable pickers in the Add EB Reading dialog.
-  // Sorted naturally (G1, G2, G10 — not G1, G10, G2).
   const dialogFlatOptions = useMemo<SearchableOption[]>(
     () =>
       [...dialogFlats]
@@ -973,7 +931,6 @@ const EBReadingsPage = () => {
     [dialogFlats]
   );
 
-  // ROOM property: no "AC" badge — an AC room is picked exactly like a non-AC room.
   const dialogRoomOptions = useMemo<SearchableOption[]>(
     () =>
       [...dialogFlatFilteredRooms]
@@ -992,7 +949,6 @@ const EBReadingsPage = () => {
     return map;
   }, [rooms]);
 
-  // Rooms belonging to the flat currently selected in the Add dialog.
   const roomsInFormFlat = useMemo(() => {
     if (!formFlatId || formFlatId === "all") return [];
     return dialogRooms
@@ -1000,7 +956,6 @@ const EBReadingsPage = () => {
       .sort((a, b) => naturalCompare(a.roomNumber, b.roomNumber));
   }, [dialogRooms, formFlatId]);
 
-  /* ─── FILTERED READINGS ─────────────────────────────────── */
   const filteredReadings = useMemo(() => {
     let data = readings.filter(r => r.month === selMonth && r.year === selYear);
     if (selectedBranch !== "all") {
@@ -1012,7 +967,6 @@ const EBReadingsPage = () => {
         (r.flatId != null && branchFlatIds.has(r.flatId))
       );
     }
-    // Flat filter: only load bills for the chosen flat (saves bill API calls).
     if (selectedFlatId !== "all") {
       const flatRoomIds = new Set(
         rooms.filter(r => String(r.flatId) === String(selectedFlatId)).map(r => r.id)
@@ -1025,12 +979,84 @@ const EBReadingsPage = () => {
     return data;
   }, [readings, rooms, selectedBranch, selectedFlatId, selMonth, selYear]);
 
-  /* ─── RELOAD ─────────────────────────────────────────────── */
-  const reload = async () => {
-    // Data may have changed: drop every cached bill response.
-    billCacheRef.current.clear();
+  /* ─── BILL UNITS (one per standalone room / flat / DAILY checkout record) ── */
+  const billUnits = useMemo<BillUnit[]>(() => {
+    const roomById = new Map<number, Room>();
+    rooms.forEach(rm => roomById.set(Number(rm.id), rm));
+    const flatById = new Map<number, Flat>();
+    flats.forEach(f => flatById.set(Number(f.id), f));
 
-    // PERF: PAGE_ALL rows per request -> a handful of calls instead of dozens.
+    const isInfo = (r: any) =>
+      isInformationalReading(
+        r,
+        r.tenantId != null ? tenantById.get(Number(r.tenantId)) : undefined
+      );
+
+    const selectedRoom =
+      selectedRoomId !== "all" ? roomById.get(Number(selectedRoomId)) : undefined;
+
+    const units: BillUnit[] = [];
+    const billing = filteredReadings.filter(r => !isInfo(r));
+
+    for (const r of filteredReadings.filter(isInfo)) {
+      if (selectedRoomId !== "all" && String(r.roomId) !== String(selectedRoomId)) continue;
+      const room = r.roomId != null ? roomById.get(Number(r.roomId)) : undefined;
+      units.push({ key: `i:${r.id}`, kind: "info", sortKey: room?.roomNumber ?? "", r });
+    }
+
+    const flatBest = new Map<number, EBReading>();
+    for (const r of billing) {
+      if (r.flatId == null) continue;
+      const ex = flatBest.get(r.flatId);
+      if (!ex || Number(r.currentReading ?? 0) > Number(ex.currentReading ?? 0)) {
+        flatBest.set(r.flatId, r);
+      }
+    }
+    flatBest.forEach((r, flatId) => {
+      if (selectedRoom && String(selectedRoom.flatId) !== String(flatId)) return;
+      units.push({
+        key: `f:${flatId}`,
+        kind: "flat",
+        sortKey: String(flatById.get(flatId)?.flatNumber ?? ""),
+        r,
+      });
+    });
+
+    const roomFirst = new Map<number, EBReading>();
+    for (const r of billing) {
+      if (r.roomId == null) continue;
+      const room = roomById.get(Number(r.roomId));
+      if (!room || room.flatId) continue;
+      if (!roomFirst.has(r.roomId)) roomFirst.set(r.roomId, r);
+    }
+    roomFirst.forEach((r, roomId) => {
+      if (selectedRoom && Number(selectedRoom.id) !== Number(roomId)) return;
+      units.push({
+        key: `r:${roomId}`,
+        kind: "room",
+        sortKey: String(roomById.get(roomId)?.roomNumber ?? ""),
+        r,
+      });
+    });
+
+    return units.sort(
+      (a, b) => naturalCompare(a.sortKey, b.sortKey) || naturalCompare(a.key, b.key)
+    );
+  }, [filteredReadings, rooms, flats, tenantById, selectedRoomId]);
+
+  const totalPages = Math.max(1, Math.ceil(billUnits.length / UNITS_PER_PAGE));
+
+  const pageUnits = useMemo(
+    () => billUnits.slice(currentPage * UNITS_PER_PAGE, (currentPage + 1) * UNITS_PER_PAGE),
+    [billUnits, currentPage]
+  );
+
+  /* ─── RELOAD (cached list helpers; page size stays 10 via fetchAllPages) ── */
+  const reload = async () => {
+    billCacheRef.current.clear();
+    rowsCacheRef.current.clear();
+    cacheGenRef.current += 1;
+
     const [
       roomsResult,
       readingsResult,
@@ -1039,12 +1065,12 @@ const EBReadingsPage = () => {
       flatsResult,
       rentsResult,
     ] = await Promise.allSettled([
-      fetchAllPages<Room>(getRooms, PAGE_ALL),
-      fetchAllPages<EBReading>(getEBReadings, PAGE_ALL),
-      fetchAllPages<Tenant>(getTenants, PAGE_ALL),
-      fetchAllPages<Branch>(getBranches, PAGE_ALL),
-      fetchAllPages<Flat>(getFlats, PAGE_ALL),
-      fetchAllPages<Rent>(getRents, PAGE_ALL),
+      getAllRooms(),
+      getAllEBReadings(),
+      getAllTenants(),
+      getAllBranches(),
+      getAllFlats(),
+      getAllRents(),
     ]);
 
     const roomList: Room[] =
@@ -1081,11 +1107,6 @@ const EBReadingsPage = () => {
         "Couldn't load flats (permission or server error) — flat-based readings may be hidden until this is fixed."
       );
     }
-    if (rentsResult.status === "rejected") {
-      // Not fatal: without rents the previous-month carry-over simply
-      // treats every tenant as "not billed yet".
-      console.error("Failed to load rents:", rentsResult.reason);
-    }
 
     let filteredRoomsData = roomList;
     let filteredTenants   = tenantList;
@@ -1120,7 +1141,6 @@ const EBReadingsPage = () => {
     reload();
   }, []);
 
-  /* ─── FLAT SHARED METER (uses dialog-scoped rooms) ────────────────── */
   useEffect(() => {
     if (!formFlatId || formFlatId === "all") {
       setFlatSharedPrev("");
@@ -1146,35 +1166,20 @@ const EBReadingsPage = () => {
     );
   }, [formFlatId, roomsInFormFlat, allReadings, getFlatStartingReading, getRoomStartingACReading]);
 
-  /* ─── SYNC FORM READINGS ON ROOM CHANGE (standalone rooms only) ───── */
   useEffect(() => {
     if (!formRoomId) return;
     setFormPrevReading(String(getRoomStartingReading(formRoomId)));
     setFormAcPrev(String(getRoomStartingACReading(formRoomId)));
   }, [formRoomId, allReadings, getRoomStartingReading, getRoomStartingACReading]);
 
-  /* ─── BUILD TENANT BILL ROWS ───────────────────────────────
-     PERF: bills are fetched in PARALLEL (BILL_CONCURRENCY at a time) instead
-     of one-by-one, each flat/room+month response is cached for this visit, and
-     rows stream into the table as each bill arrives.
-
-     The backend already excludes DAILY-stay tenants from every bill it
-     returns. The id sets below are built from monthlyTenants as a second
-     guard. A room whose only occupant is a daily tenant comes back as an
-     "Unassigned" row carrying the room's units.
-
-     A bill line's room is resolved inside the bill's own flat first, then
-     from the tenant's own room (room numbers are not unique system-wide).
-
-     Tenants transferred OUT of a room during the month still appear on that
-     room's bill, so the id sets hold every MONTHLY tenant.
-
-     PREVIOUS-MONTH CARRY-OVER: an ACTIVE tenant whose previous-month EB was
-     never billed (no rent record generated for that month) has that share
-     added on top of the viewed month, e.g. Balaji:
-        Oct 120.5 u (₹1,567) + Nov 80 u (₹1,040) = 201 u (₹2,607). */
+  /* ─── BUILD TENANT BILL ROWS (CURRENT PAGE ONLY) ───────────
+     Only the 10 rooms/flats on the current page are fetched (parallel,
+     BILL_CONCURRENCY at a time). Promises are cached so duplicate callers
+     share one request; the previous-month bill is started in parallel;
+     the NEXT page is warmed quietly in the background. */
   useEffect(() => {
     let cancelled = false;
+    const gen = cacheGenRef.current;
 
     const resolveBillRoomId = (
       b: any,
@@ -1192,16 +1197,6 @@ const EBReadingsPage = () => {
       return sameNumber[0]?.id;
     };
 
-    // Informational rows are DAILY tenants' checkout records only. They
-    // never go through getTenantWiseEBBill.
-    const isInfo = (r: any) =>
-      isInformationalReading(
-        r,
-        r.tenantId != null ? tenantById.get(Number(r.tenantId)) : undefined
-      );
-
-    // A tenant whose CURRENT room differs from the room this line was billed
-    // in was transferred out of it: tag the line "moved to <room>".
     const tagMoved = (rows: any[]) =>
       rows.map(row => {
         const t = row.tenantId != null ? tenantById.get(Number(row.tenantId)) : undefined;
@@ -1210,8 +1205,7 @@ const EBReadingsPage = () => {
           : row;
       });
 
-    // Cached fetch: the same flat/room + month is never requested twice per visit.
-    const fetchBills = async (params: {
+    const fetchBills = (params: {
       flatId?: number;
       roomId?: number;
       month: number;
@@ -1220,29 +1214,109 @@ const EBReadingsPage = () => {
       const key = `${params.flatId != null ? "f" + params.flatId : "r" + params.roomId}:${params.month}:${params.year}`;
       const hit = billCacheRef.current.get(key);
       if (hit) return hit;
-      const bills = await getTenantWiseEBBill(params);
-      billCacheRef.current.set(key, bills);
-      return bills;
+      const p = getTenantWiseEBBill(params);
+      if (gen === cacheGenRef.current) {
+        billCacheRef.current.set(key, p);
+        p.catch(() => {
+          if (billCacheRef.current.get(key) === p) billCacheRef.current.delete(key);
+        });
+      }
+      return p;
     };
 
-    // ── previous-month carry-over helpers ──
     const pm = selMonth === 1 ? 12 : selMonth - 1;
     const py = selMonth === 1 ? selYear - 1 : selYear;
+    const nm = selMonth === 12 ? 1 : selMonth + 1;
+    const ny = selMonth === 12 ? selYear + 1 : selYear;
     const prevLabel = new Date(py, pm - 1, 1).toLocaleString("en-US", {
       month: "short",
       year: "numeric",
     });
-    // Tenants whose previous-month rent (and therefore EB) was already generated.
     const billedPrev = new Set(
       allRents
         .filter(x => Number(x.rentMonth) === pm && Number(x.rentYear) === py)
         .map(x => Number(x.tenantId))
     );
+    const billedCurrent = new Set(
+      allRents
+        .filter(x => Number(x.rentMonth) === selMonth && Number(x.rentYear) === selYear)
+        .map(x => Number(x.tenantId))
+    );
 
-    // Adds last month's still-unbilled EB share to an ACTIVE tenant's row.
+    const nextMonthHasReading = (flatId: number | null | undefined, roomId: number | null | undefined) =>
+      allReadings.some(
+        x =>
+          Number(x.month) === nm &&
+          Number(x.year) === ny &&
+          x.isCheckout !== true &&
+          (flatId != null ? Number(x.flatId) === Number(flatId) : Number(x.roomId) === Number(roomId))
+      );
+
+    // True when this room/flat has a normal (non-checkout) reading in the
+    // SELECTED month. A month that holds only a checkout reading has not
+    // been fully read yet, so its still-living tenants are not billed here.
+    const hasGenuineReadingThisMonth = (
+      flatId: number | null | undefined,
+      roomId: number | null | undefined
+    ) => {
+      const flatRoomIds = flatId != null
+        ? new Set(rooms.filter(rm => Number(rm.flatId) === Number(flatId)).map(rm => Number(rm.id)))
+        : null;
+      return allReadings.some(
+        x =>
+          Number(x.month) === selMonth &&
+          Number(x.year) === selYear &&
+          x.isCheckout !== true &&
+          (flatId != null
+            ? Number(x.flatId) === Number(flatId) ||
+              (x.roomId != null && flatRoomIds!.has(Number(x.roomId)))
+            : Number(x.roomId) === Number(roomId))
+      );
+    };
+
+    const prevMonthHasReading = (flatId: number | null | undefined, roomId: number | null | undefined) => {
+      const flatRoomIds = flatId != null
+        ? new Set(rooms.filter(rm => Number(rm.flatId) === Number(flatId)).map(rm => Number(rm.id)))
+        : null;
+      return allReadings.some(
+        x =>
+          Number(x.month) === pm &&
+          Number(x.year) === py &&
+          (flatId != null
+            ? Number(x.flatId) === Number(flatId) ||
+              (x.roomId != null && flatRoomIds!.has(Number(x.roomId)))
+            : Number(x.roomId) === Number(roomId))
+      );
+    };
+
+    const deferredToNextMonth = (
+      tenantId: any,
+      flatId: number | null | undefined,
+      roomId: number | null | undefined
+    ) => {
+      if (tenantId == null) return false;
+      const t = tenantById.get(Number(tenantId));
+      if (!t || t.status === "Checked_Out") return false;
+      if (billedCurrent.has(Number(tenantId))) return false;
+
+      // The month holds ONLY a checkout reading -> the active tenant is not
+      // billed yet. Hide them now; their share is carried into the next
+      // month's bill.
+      if (!hasGenuineReadingThisMonth(flatId, roomId)) return true;
+
+      return nextMonthHasReading(flatId, roomId);
+    };
+
+    // Starts the previous-month request EARLY, in parallel with this month's.
+    const startPrev = (params: { flatId?: number; roomId?: number }): Promise<any[] | null> | undefined =>
+      prevMonthHasReading(params.flatId ?? null, params.roomId ?? null)
+        ? fetchBills({ ...params, month: pm, year: py }).catch(() => null)
+        : undefined;
+
     const carryPrevious = async (
       rows: any[],
-      params: { flatId?: number; roomId?: number }
+      params: { flatId?: number; roomId?: number },
+      prefetched?: Promise<any[] | null>
     ) => {
       const candidates = rows.filter(
         row =>
@@ -1251,10 +1325,12 @@ const EBReadingsPage = () => {
           !billedPrev.has(Number(row.tenantId))
       );
       if (candidates.length === 0) return;
+      if (!prevMonthHasReading(params.flatId ?? null, params.roomId ?? null)) return;
 
       let prevBills: any[] = [];
       try {
-        prevBills = await fetchBills({ ...params, month: pm, year: py });
+        const early = prefetched ? await prefetched : null;
+        prevBills = early ?? (await fetchBills({ ...params, month: pm, year: py }));
       } catch {
         return;
       }
@@ -1273,224 +1349,228 @@ const EBReadingsPage = () => {
       }
     };
 
-    const loadTenantBills = async () => {
-      setBillsLoading(true);
+    const monthlyIds = new Set(monthlyTenants.map(t => Number(t.id)));
 
-      const informationalReadings = filteredReadings.filter(r => isInfo(r));
-      const billingReadings = filteredReadings.filter(r => !isInfo(r));
+    const buildInfoRows = (r: EBReading): any[] => {
+      const room = rooms.find(rm => rm.id === r.roomId);
+      const tenantIdRaw = (r as any).tenantId;
+      const tenantId = tenantIdRaw != null ? Number(tenantIdRaw) : null;
+      const tenant = tenantId != null ? tenantById.get(tenantId) : undefined;
 
-      // ── 1. Informational (DAILY checkout) rows: pure client math, instant ──
-      const infoRows: any[] = [];
-      for (const r of informationalReadings) {
-        const room = rooms.find(rm => rm.id === r.roomId);
-        const tenantIdRaw = (r as any).tenantId;
-        const tenantId = tenantIdRaw != null ? Number(tenantIdRaw) : null;
-        const tenant = tenantId != null ? tenantById.get(tenantId) : undefined;
+      const prevReading = Number(r.previousReading ?? 0);
+      const currReading = Number(r.currentReading ?? 0);
+      const rate = Number((r as any).ebRate ?? 0) || 13;
 
-        const prevReading = Number(r.previousReading ?? 0);
-        const currReading = Number(r.currentReading ?? 0);
-        const rate = Number((r as any).ebRate ?? 0) || 13;
+      const flatId = room?.flatId ?? null;
+      const occupants = flatId != null
+        ? tenants.filter(t => {
+            const tRoom = rooms.find(rm => rm.id === t.roomId);
+            return tRoom?.flatId != null && String(tRoom.flatId) === String(flatId);
+          })
+        : tenants.filter(t => String(t.roomId) === String(r.roomId));
 
-        const flatId = room?.flatId ?? null;
-        const occupants = flatId != null
-          ? tenants.filter(t => {
-              const tRoom = rooms.find(rm => rm.id === t.roomId);
-              return tRoom?.flatId != null && String(tRoom.flatId) === String(flatId);
-            })
-          : tenants.filter(t => String(t.roomId) === String(r.roomId));
+      const storedUnits  = Number((r as any).unitsConsumed ?? 0);
+      const storedAmount = Number((r as any).ebAmount ?? 0);
 
-        // Prefer a real value the backend already persisted on this row;
-        // only recompute client-side when both are missing/zero.
-        const storedUnits  = Number((r as any).unitsConsumed ?? 0);
-        const storedAmount = Number((r as any).ebAmount ?? 0);
+      let grossUnits  = storedUnits;
+      let grossAmount = storedAmount;
 
-        let grossUnits  = storedUnits;
-        let grossAmount = storedAmount;
+      if (!grossUnits && !grossAmount && tenantId != null) {
+        const computed = calculateInformationalShare(
+          tenantId, prevReading, currReading, rate, occupants,
+          flatId, r.roomId ?? null
+        );
+        grossUnits  = computed.units;
+        grossAmount = computed.amount;
+      }
 
-        if (!grossUnits && !grossAmount && tenantId != null) {
-          const computed = calculateInformationalShare(
-            tenantId, prevReading, currReading, rate, occupants,
-            flatId, r.roomId ?? null
-          );
-          grossUnits  = computed.units;
-          grossAmount = computed.amount;
-        }
+      const advancePaid = Number(tenant?.ebAmount ?? 0);
+      const netAmount   = grossAmount - advancePaid;
 
-        const advancePaid = Number(tenant?.ebAmount ?? 0);
-        const netAmount   = grossAmount - advancePaid; // > 0 due, <= 0 paid/refund
+      return [{
+        id: r.id,
+        roomId: r.roomId,
+        flatId: room?.flatId ?? null,
+        roomNumber: room?.roomNumber ?? "-",
+        flatNumber: "-",
+        branchId: (r as any).branchId ?? null,
+        branchName: (r as any).branchName ?? null,
+        tenantName: (r as any).tenantName ?? tenant?.name ?? "Daily tenant",
+        previousReading: r.previousReading,
+        currentReading: r.currentReading,
+        acPreviousReading: r.acPreviousReading,
+        acCurrentReading: r.acCurrentReading,
+        unitsConsumed: grossUnits,
+        tenantAmount: grossAmount,
+        advancePaid,
+        netAmount,
+        informational: true,
+      }];
+    };
 
-        infoRows.push({
+    const buildFlatRows = async (r: EBReading): Promise<any[]> => {
+      const prevP = startPrev({ flatId: r.flatId! });
+      const bills = await fetchBills({
+        flatId: r.flatId!,
+        month: r.month,
+        year: r.year,
+      });
+      const rows: any[] = [];
+
+      bills
+        .filter((b: any) => b.tenantId == null || monthlyIds.has(Number(b.tenantId)))
+        .filter((b: any) => !deferredToNextMonth(b.tenantId, r.flatId, null))
+        .forEach((b: any) => {
+          const billTenant = b.tenantId != null ? tenantById.get(Number(b.tenantId)) : undefined;
+          rows.push({
+            id: r.id,
+            roomId: resolveBillRoomId(b, r.flatId),
+            flatId: r.flatId,
+            roomNumber: b.roomNumber,
+            flatNumber: b.flatNumber,
+            branchId: (r as any).branchId ?? null,
+            branchName: (r as any).branchName ?? null,
+            tenantId: b.tenantId ?? null,
+            tenantName: b.tenantName,
+            checkedOut: billTenant?.status === "Checked_Out",
+            previousReading: b.previousReading,
+            currentReading: b.currentReading,
+            acPreviousReading: b.acPreviousReading,
+            acCurrentReading: b.acCurrentReading,
+            unitsConsumed: b.totalUnits,
+            tenantAmount: b.amount,
+          });
+        });
+
+      await carryPrevious(rows, { flatId: r.flatId! }, prevP);
+      return rows;
+    };
+
+    const buildRoomRows = async (r: EBReading): Promise<any[]> => {
+      const room = rooms.find(rm => rm.id === r.roomId);
+      if (!room) return [];
+
+      const prevP = startPrev({ roomId: r.roomId! });
+      const bills = await fetchBills({
+        roomId: r.roomId!,
+        month: r.month,
+        year: r.year,
+      });
+
+      const allMatched = bills.filter(
+        (b: any) => b.tenantId == null || monthlyIds.has(Number(b.tenantId))
+      );
+      const matchedBills = allMatched.filter(
+        (b: any) => !deferredToNextMonth(b.tenantId, null, r.roomId)
+      );
+
+      const rows: any[] = [];
+
+      if (matchedBills.length > 0) {
+        matchedBills.forEach((b: any) => {
+          const billTenant = b.tenantId != null ? tenantById.get(Number(b.tenantId)) : undefined;
+          rows.push({
+            id: r.id,
+            roomId: room.id,
+            flatId: room.flatId,
+            roomNumber: room.roomNumber,
+            flatNumber: b.flatNumber,
+            branchId: (r as any).branchId ?? null,
+            branchName: (r as any).branchName ?? null,
+            tenantId: b.tenantId ?? null,
+            tenantName: b.tenantName,
+            checkedOut: billTenant?.status === "Checked_Out",
+            previousReading: b.previousReading ?? r.previousReading,
+            currentReading: b.currentReading ?? r.currentReading,
+            acPreviousReading: b.acPreviousReading,
+            acCurrentReading: b.acCurrentReading,
+            unitsConsumed: Number(b.totalUnits ?? 0),
+            tenantAmount: b.amount,
+          });
+        });
+      } else if (allMatched.length === 0) {
+        rows.push({
           id: r.id,
-          roomId: r.roomId,
-          flatId: room?.flatId ?? null,
-          roomNumber: room?.roomNumber ?? "-",
+          roomId: room.id,
+          flatId: room.flatId,
+          roomNumber: room.roomNumber,
           flatNumber: "-",
           branchId: (r as any).branchId ?? null,
           branchName: (r as any).branchName ?? null,
-          tenantName: (r as any).tenantName ?? tenant?.name ?? "Daily tenant",
+          tenantName: "-",
           previousReading: r.previousReading,
           currentReading: r.currentReading,
           acPreviousReading: r.acPreviousReading,
           acCurrentReading: r.acCurrentReading,
-          unitsConsumed: grossUnits,
-          tenantAmount: grossAmount,
-          advancePaid,
-          netAmount,
-          informational: true,
+          unitsConsumed:
+            r.currentReading != null && r.previousReading != null
+              ? Number(r.currentReading) - Number(r.previousReading)
+              : 0,
+          tenantAmount: 0,
         });
       }
 
-      // ── 2. Work out ONE bill request per flat and per standalone room ──
-      const flatReadingMap = new Map<number, EBReading>();
-      for (const r of billingReadings.filter(r => r.flatId != null)) {
-        const existing = flatReadingMap.get(r.flatId!);
-        if (!existing || Number(r.currentReading ?? 0) > Number(existing.currentReading ?? 0)) {
-          flatReadingMap.set(r.flatId!, r);
-        }
-      }
-
-      const roomReadingMap = new Map<number, EBReading>();
-      for (const r of billingReadings) {
-        if (r.roomId == null) continue;
-        const room = rooms.find(rm => rm.id === r.roomId);
-        if (!room || room.flatId) continue;          // flat rooms are covered by the flat bill
-        if (!roomReadingMap.has(r.roomId)) roomReadingMap.set(r.roomId, r);
-      }
-
-      type Task = { kind: "flat"; r: EBReading } | { kind: "room"; r: EBReading };
-      const tasks: Task[] = [
-        ...Array.from(flatReadingMap.values()).map(r => ({ kind: "flat" as const, r })),
-        ...Array.from(roomReadingMap.values()).map(r => ({ kind: "room" as const, r })),
-      ];
-
-      const monthlyIds = new Set(monthlyTenants.map(t => Number(t.id)));
-      const collected: any[] = [];
-      const publish = () => {
-        if (!cancelled) setTenantRows(tagMoved([...infoRows, ...collected]));
-      };
-
-      publish(); // informational rows show immediately
-
-      // ── 3. Fetch bills in parallel; rows appear as each one finishes ──
-      await runPool(tasks, BILL_CONCURRENCY, async ({ kind, r }) => {
-        if (cancelled) return;
-        try {
-          if (kind === "flat") {
-            const bills = await fetchBills({
-              flatId: r.flatId!,
-              month: r.month,
-              year: r.year,
-            });
-
-            // Remember where this flat's rows start so the carry-over only
-            // touches rows pushed by THIS task (other workers push too).
-            const startIdx = collected.length;
-
-            bills
-              .filter((b: any) => b.tenantId == null || monthlyIds.has(Number(b.tenantId)))
-              .forEach((b: any) => {
-                const billTenant = b.tenantId != null ? tenantById.get(Number(b.tenantId)) : undefined;
-                collected.push({
-                  id: r.id,
-                  roomId: resolveBillRoomId(b, r.flatId),
-                  flatId: r.flatId,
-                  roomNumber: b.roomNumber,
-                  flatNumber: b.flatNumber,
-                  branchId: (r as any).branchId ?? null,
-                  branchName: (r as any).branchName ?? null,
-                  tenantId: b.tenantId ?? null,
-                  tenantName: b.tenantName,
-                  checkedOut: billTenant?.status === "Checked_Out",
-                  previousReading: b.previousReading,
-                  currentReading: b.currentReading,
-                  acPreviousReading: b.acPreviousReading,
-                  acCurrentReading: b.acCurrentReading,
-                  unitsConsumed: b.totalUnits,
-                  tenantAmount: b.amount,
-                });
-              });
-
-            await carryPrevious(collected.slice(startIdx), { flatId: r.flatId! });
-          } else {
-            const room = rooms.find(rm => rm.id === r.roomId);
-            if (!room) return;
-
-            const bills = await fetchBills({
-              roomId: r.roomId!,
-              month: r.month,
-              year: r.year,
-            });
-
-            const matchedBills = bills.filter(
-              (b: any) => b.tenantId == null || monthlyIds.has(Number(b.tenantId))
-            );
-
-            const startIdx = collected.length;
-
-            if (matchedBills.length > 0) {
-              matchedBills.forEach((b: any) => {
-                const billTenant = b.tenantId != null ? tenantById.get(Number(b.tenantId)) : undefined;
-                collected.push({
-                  id: r.id,
-                  roomId: room.id,
-                  flatId: room.flatId,
-                  roomNumber: room.roomNumber,
-                  flatNumber: b.flatNumber,
-                  branchId: (r as any).branchId ?? null,
-                  branchName: (r as any).branchName ?? null,
-                  tenantId: b.tenantId ?? null,
-                  tenantName: b.tenantName,
-                  checkedOut: billTenant?.status === "Checked_Out",
-                  previousReading: b.previousReading ?? r.previousReading,
-                  currentReading: b.currentReading ?? r.currentReading,
-                  acPreviousReading: b.acPreviousReading,
-                  acCurrentReading: b.acCurrentReading,
-                  unitsConsumed: Number(b.totalUnits ?? 0),
-                  tenantAmount: b.amount,
-                });
-              });
-            } else {
-              collected.push({
-                id: r.id,
-                roomId: room.id,
-                flatId: room.flatId,
-                roomNumber: room.roomNumber,
-                flatNumber: "-",
-                branchId: (r as any).branchId ?? null,
-                branchName: (r as any).branchName ?? null,
-                tenantName: "-",
-                previousReading: r.previousReading,
-                currentReading: r.currentReading,
-                acPreviousReading: r.acPreviousReading,
-                acCurrentReading: r.acCurrentReading,
-                unitsConsumed:
-                  r.currentReading != null && r.previousReading != null
-                    ? Number(r.currentReading) - Number(r.previousReading)
-                    : 0,
-                tenantAmount: 0,
-              });
-            }
-
-            await carryPrevious(collected.slice(startIdx), { roomId: r.roomId! });
-          }
-        } catch { /* skip failed flat/room, same as before */ }
-
-        publish(); // show this bill's rows right away
-      });
-
-      if (!cancelled) setBillsLoading(false);
+      await carryPrevious(rows, { roomId: r.roomId! }, prevP);
+      return rows;
     };
 
-    if (filteredReadings.length > 0) {
-      loadTenantBills();
-    } else {
-      setTenantRows([]);
-      setBillsLoading(false);
-    }
+    const buildUnitRows = (u: BillUnit): Promise<any[]> => {
+      const ck = `${selMonth}-${selYear}:${u.key}`;
+      const hit = rowsCacheRef.current.get(ck);
+      if (hit) return hit;
 
-    // A newer run (filters changed while bills were loading) wins.
+      const p: Promise<any[]> = Promise.resolve().then(async () => {
+        try {
+          return u.kind === "info" ? buildInfoRows(u.r)
+            : u.kind === "flat" ? await buildFlatRows(u.r)
+            : await buildRoomRows(u.r);
+        } catch {
+          if (rowsCacheRef.current.get(ck) === p) rowsCacheRef.current.delete(ck);
+          return [];
+        }
+      });
+      if (gen === cacheGenRef.current) rowsCacheRef.current.set(ck, p);
+      return p;
+    };
+
+    const run = async () => {
+      if (pageUnits.length === 0) {
+        setTenantRows([]);
+        setBillsLoading(false);
+        return;
+      }
+
+      setBillsLoading(true);
+
+      const byKey = new Map<string, any[]>();
+      const publish = () => {
+        if (cancelled) return;
+        setTenantRows(tagMoved(pageUnits.flatMap(u => byKey.get(u.key) ?? [])));
+      };
+
+      await runPool(pageUnits, BILL_CONCURRENCY, async u => {
+        if (cancelled) return;
+        byKey.set(u.key, await buildUnitRows(u));
+        publish();
+      });
+
+      if (cancelled) return;
+      setBillsLoading(false);
+
+      const nextUnits = billUnits.slice(
+        (currentPage + 1) * UNITS_PER_PAGE,
+        (currentPage + 2) * UNITS_PER_PAGE
+      );
+      await runPool(nextUnits, 1, async u => {
+        if (cancelled) return;
+        await buildUnitRows(u);
+      });
+    };
+
+    run();
+
     return () => { cancelled = true; };
-  }, [filteredReadings, roomMap, rooms, monthlyTenants, tenantById, tenants, calculateInformationalShare, allRents, selMonth, selYear]);
+  }, [pageUnits, billUnits, currentPage, roomMap, rooms, monthlyTenants, tenantById, tenants, calculateInformationalShare, allRents, allReadings, selMonth, selYear]);
 
   /* ─── ADD READING ───────────────────────────────────────── */
   const handleAdd = async () => {
@@ -1505,14 +1585,12 @@ const EBReadingsPage = () => {
     try {
       const branchIdNum = formBranchId ? Number(formBranchId) : undefined;
 
-      // Flat-based hostel: a reading is always entered against a flat.
       if (isFlatMode && (!formFlatId || formFlatId === "all")) {
         toast.error("Select a flat first");
         return;
       }
 
       if (formFlatId && formFlatId !== "all") {
-        // ── SHARED FLAT METER ──
         if (roomsInFormFlat.length === 0) {
           toast.error("No rooms found in this flat");
           return;
@@ -1556,9 +1634,6 @@ const EBReadingsPage = () => {
         }
         if (!anyAcError) toast.success("Flat readings saved");
       } else {
-        // ── STANDALONE ROOM, SHARED METER ──
-        // ROOM property: isRoomAc() is false for every room, so an AC room is
-        // saved exactly like a non-AC room (AC previous/current = 0).
         if (!formRoomId || !formCurrReading) { toast.error("Fill room data"); return; }
         if (!formPrevReading) { toast.error("Previous reading is missing"); return; }
         const prev   = Number(formPrevReading);
@@ -1609,10 +1684,7 @@ const EBReadingsPage = () => {
         const ebRate  = !isNaN(rowRate) && rowRate > 0 ? rowRate : getRateForRoom(room.id);
         if (curr < prev) { toast.error(`Invalid reading for Room ${row.RoomNumber}`); skippedCount++; continue; }
         if (!row.Current && row.Current !== 0) { skippedCount++; continue; }
-        // ROOM property: AC room == non-AC room, so AC readings are never saved.
         const rowIsAc = !isRoomMode && room.hostelType === "AC";
-        // NOTE: for a flat with a shared meter, every row of that flat's
-        // rooms must carry the SAME Previous/Current.
         await addEBReading({
           roomId: room.id, flatId: (formFlatId && formFlatId !== "all") ? Number(formFlatId) : undefined,
           branchId: room.unitId != null ? Number(room.unitId) : undefined,
@@ -1676,7 +1748,6 @@ const EBReadingsPage = () => {
   };
 
   const handleDeleteReadingClick = (row: any) => {
-    // An informational row is deleted BY ID ONLY.
     if (row.informational) {
       askConfirm(
         "Remove this checkout record?",
@@ -1736,8 +1807,6 @@ const EBReadingsPage = () => {
   const handleDownloadExcel = async () => {
     try {
       const latestReadings = await fetchAllPages<EBReading>(getEBReadings, PAGE_ALL);
-      // Export follows the page filters (Branch → Flat → Room), in
-      // natural ascending room-name order (G1, G2, G3 ...).
       const exportRooms = filterRooms
         .filter(r => selectedRoomId === "all" ? true : String(r.id) === String(selectedRoomId))
         .sort((a, b) => naturalCompare(a.roomNumber, b.roomNumber));
@@ -1766,12 +1835,10 @@ const EBReadingsPage = () => {
           Current:    "",
         };
 
-        // ROOM property: AC room == non-AC room → no AcPrevious / AcCurrent columns.
         if (isRoomMode) {
           return { ...base, EbRate: lastRate };
         }
 
-        // FLAT property: unchanged.
         return {
           ...base,
           AcPrevious: room.hostelType === "AC" ? (lastReading?.acCurrentReading ?? 0) : "-",
@@ -1792,14 +1859,12 @@ const EBReadingsPage = () => {
     }
   };
 
-  /* ─── FILTERED TENANT ROWS (sorted room-wise, ascending) ───────────── */
+  /* ─── FILTERED TENANT ROWS (rows of the CURRENT PAGE, room-wise ascending) ── */
   const filteredTenantRows = useMemo(() => {
     let data = tenantRows;
     if (selectedBranch !== "all") {
       data = data.filter(row => {
         const room = rooms.find(r => Number(r.id) === Number(row.roomId));
-        // Fall back to the row's own branch when its room could not be
-        // resolved, rather than silently dropping the tenant.
         const unit = room?.unitId ?? row.branchId;
         return unit != null ? Number(unit) === Number(selectedBranch) : true;
       });
@@ -1815,9 +1880,6 @@ const EBReadingsPage = () => {
       data = data.filter(row => String(row.roomId) === String(selectedRoomId));
     }
 
-    // ROOM-WISE ORDER: sort by room name ascending with natural numeric
-    // comparison (G1, G2, G3, G4 ... G10), then by tenant name so rows of
-    // the same room stay grouped and in a stable order.
     const roomLabelOf = (row: any) =>
       String(roomMap[String(row.roomId)] || row.roomNumber || "");
 
@@ -1828,13 +1890,11 @@ const EBReadingsPage = () => {
     });
   }, [tenantRows, selectedBranch, selectedFlatId, rooms, selectedRoomId, roomMap]);
 
-  /* ─── SELECTED ROOM OBJ ─────────────────────────────────── */
   const selectedRoomObj = useMemo(
     () => rooms.find(r => String(r.id) === String(formRoomId)),
     [rooms, formRoomId]
   );
 
-  /* ─── RESET DIALOG ──────────────────────────────────────── */
   const resetAddDialog = () => {
     setFormFlatId("all"); setFormRoomId("");
     setFormBranchId("");
@@ -1851,12 +1911,10 @@ const EBReadingsPage = () => {
         ? String(branchId)
         : selectedBranch !== "all" ? selectedBranch : ""
     );
-    // Pre-fill the dialog's flat from the page-level Flat filter.
     if (selectedFlatId !== "all") setFormFlatId(selectedFlatId);
     setAddOpen(true);
   };
 
-  /* ─── PAGE-LEVEL FILTER HANDLERS (cascading) ──────────────────────── */
   const handleBranchFilterChange = (val: string) => {
     setSelectedBranch(val);
     setSelectedFlatId("all");
@@ -1868,15 +1926,6 @@ const EBReadingsPage = () => {
     setSelectedRoomId("all");
   };
 
-  /* ─── Pagination ─── */
-  const [currentPage, setCurrentPage] = useState(0);
-  const pageSize = 10;
-  const paginatedRows = filteredTenantRows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
-
-  const totalPages = Math.max(1, Math.ceil(filteredTenantRows.length / pageSize));
-
-  // Go back to page 1 whenever the filters change, and never sit on a
-  // page that no longer exists.
   useEffect(() => {
     setCurrentPage(0);
   }, [selectedBranch, selectedFlatId, selectedRoomId, selMonth, selYear]);
@@ -1884,6 +1933,12 @@ const EBReadingsPage = () => {
   useEffect(() => {
     if (currentPage > totalPages - 1) setCurrentPage(totalPages - 1);
   }, [currentPage, totalPages]);
+
+  const pageStart = billUnits.length === 0 ? 0 : currentPage * UNITS_PER_PAGE + 1;
+  const pageEnd   = Math.min((currentPage + 1) * UNITS_PER_PAGE, billUnits.length);
+  const unitLabel = isFlatMode ? "flats" : "rooms";
+  const rangeFrom = pageUnits[0]?.sortKey;
+  const rangeTo   = pageUnits[pageUnits.length - 1]?.sortKey;
 
   const getPageNumbers = (current: number, total: number): (number | "...")[] => {
     if (total <= 7) {
@@ -1939,7 +1994,6 @@ const EBReadingsPage = () => {
         .eb-amount { font-size: 13px; font-weight: 600; color: #0f172a; }
         .eb-empty { color: #475569; }
 
-        /* ── Searchable room filter dropdown (position:fixed menu) ── */
         .eb-room-dd { position: relative; }
         .eb-room-trigger {
           display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -1977,7 +2031,6 @@ const EBReadingsPage = () => {
         .eb-room-check { width: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
         .eb-room-empty { padding: 12px 10px; font-size: 12.5px; color: #64748b; text-align: center; }
 
-        /* ── Searchable select (Room / Flat inside the Add EB Reading dialog) ── */
         .eb-ss { position: relative; width: 100%; }
         .eb-ss-trigger {
           display: flex; align-items: center; gap: 8px;
@@ -2088,8 +2141,6 @@ const EBReadingsPage = () => {
         .eb-dlg-seg button[aria-pressed="true"] { background: #fff; color: #5200FF; box-shadow: 0 1px 2px rgba(15,23,42,.12); }
         @media (max-width: 520px) { .eb-dlg-grid-2 { grid-template-columns: 1fr; } }
 
-        /* MOBILE SCROLL FIX (Add EB Reading dialog): the dialog body is the
-           ONLY scroll container; dvh tracks the real visible height. */
         .eb-add-mobile-dialog {
           max-height: 90vh;
           max-height: 90dvh;
@@ -2187,7 +2238,6 @@ const EBReadingsPage = () => {
                   </Select>
                 </div>
 
-                {/* Flat filter — hidden only for Room-based hostels. */}
                 <div className={`${isRoomMode ? "hidden" : "flex"} bg-white border border-[#e2e8f0] rounded-md overflow-hidden h-9 w-[160px]`}>
                   <Select value={selectedFlatId} onValueChange={handleFlatFilterChange}>
                     <SelectTrigger aria-label="Filter by flat" className="border-0 shadow-none focus:ring-0 text-sm h-full w-full">
@@ -2204,7 +2254,6 @@ const EBReadingsPage = () => {
                   </Select>
                 </div>
 
-                {/* Room filter (with search) */}
                 <RoomFilterDropdown
                   value={selectedRoomId}
                   onChange={setSelectedRoomId}
@@ -2261,16 +2310,14 @@ const EBReadingsPage = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {paginatedRows.length === 0 ? (
+                    {filteredTenantRows.length === 0 ? (
                       <tr>
                         <td colSpan={7} className="text-center py-12 eb-empty">
                           {billsLoading ? "Loading EB bills…" : "No EB readings found."}
                         </td>
                       </tr>
                     ) : (
-                      paginatedRows.map((row, i) => {
-                        // Prefer the room the row resolved to; fall back to
-                        // the bill's own room number instead of "Unknown".
+                      filteredTenantRows.map((row, i) => {
                         const rName = roomMap[row.roomId] || row.roomNumber || "Unknown";
                         const tenantName = row.tenantName || "Unassigned";
                         const prev = Number(row.previousReading ?? 0);
@@ -2285,8 +2332,6 @@ const EBReadingsPage = () => {
 
                         const amount = Math.round(Number(row.tenantAmount ?? 0));
 
-                        // netAmount = grossAmount (units * rate) - advancePaid
-                        //   > 0  → "Pay"   < 0 → "Refund"   = 0 → "Settled"
                         const netAmount = Number(row.netAmount ?? 0);
                         const status = informational
                           ? (netAmount > 0 ? "Pay" : netAmount < 0 ? "Refund" : "Settled")
@@ -2321,18 +2366,11 @@ const EBReadingsPage = () => {
                             <td>
                               <span className="eb-amount">
                                 {informational
-                                  ? (netAmount !== 0
-                                      ? `₹${new Intl.NumberFormat('en-IN').format(Math.abs(Math.round(netAmount)))}`
-                                      : "₹0")
+                                  ? `₹${new Intl.NumberFormat('en-IN').format(Math.round(Number(row.tenantAmount ?? 0)))}`
                                   : amount
                                     ? `₹${new Intl.NumberFormat('en-IN').format(amount)}`
                                     : "—"}
                               </span>
-                              {informational && (
-                                <div className="eb-tenant-name" style={{ marginTop: 2 }}>
-                                  {units}u @ ₹{Math.round(Number(row.tenantAmount ?? 0) / (units || 1))} · Advance ₹{row.advancePaid}
-                                </div>
-                              )}
                             </td>
                             <td>
                               <div className={`eb-status ${status.toLowerCase().replace(/\s+/g, "-")}`}>
@@ -2343,7 +2381,6 @@ const EBReadingsPage = () => {
                             </td>
                             <td>
                               <div className="flex gap-2">
-                                {/* No bill to send for a settled daily stay. */}
                                 {!informational && (
                                   <button
                                     type="button"
@@ -2382,7 +2419,8 @@ const EBReadingsPage = () => {
 
               <div className="eb-mobile-pagination flex items-center justify-between px-5 py-4 border-t border-[#f1f5f9]">
                 <div className="text-[13px] text-[#475569]" aria-live="polite">
-                  Showing {paginatedRows.length === 0 ? 0 : currentPage * pageSize + 1} to {Math.min((currentPage + 1) * pageSize, filteredTenantRows.length)} of {filteredTenantRows.length} readings
+                  Showing {unitLabel} {pageStart}–{pageEnd} of {billUnits.length}
+                  {rangeFrom && rangeTo && ` (${rangeFrom} – ${rangeTo})`}
                   {billsLoading && " · loading…"}
                 </div>
                 <nav aria-label="Pagination" className="flex gap-2 eb-pagination-row">
@@ -2432,7 +2470,6 @@ const EBReadingsPage = () => {
 
         {hasAccess && (
           <>
-
             <Dialog open={addOpen} onOpenChange={open => { setAddOpen(open); if (!open) resetAddDialog(); }}>
               <DialogContent onOpenAutoFocus={e => e.preventDefault()} className="eb-add-mobile-dialog sm:max-w-[760px] rounded-2xl p-0 [&>button]:hidden">
                 <div className="eb-add-mobile-scroll relative p-6">
@@ -2463,7 +2500,6 @@ const EBReadingsPage = () => {
                   </DialogHeader>
 
                   <div>
-                    {/* Section 1 — Branch + Flat side by side (Room-based hostel: Branch only) */}
                     <div className="eb-dlg-section">
                       <div className="eb-dlg-section-title"><span className="eb-dlg-step">1</span>{isRoomMode ? "Branch" : "Branch & Flat"}</div>
                     <div className={isRoomMode ? "grid grid-cols-1 gap-4" : "eb-dlg-grid-2"}>
@@ -2515,7 +2551,6 @@ const EBReadingsPage = () => {
                       <div className="eb-dlg-section-title"><span className="eb-dlg-step">2</span>Meter reading</div>
                     {(formFlatId && formFlatId !== "all") ? (
                       <div className="eb-dlg-meter-stack">
-                        {/* ── SHARED FLAT METER ── */}
                         <div className="eb-dlg-meter">
                           <div className="eb-flat-room-title">
                             Shared Flat Meter
@@ -2547,7 +2582,6 @@ const EBReadingsPage = () => {
                           </p>
                         </div>
 
-                        {/* AC units stay per-room even inside a shared-meter flat. */}
                         {[...flatAcRows]
                           .sort((a, b) => naturalCompare(a.roomNumber, b.roomNumber))
                           .map(row => (
@@ -2614,7 +2648,6 @@ const EBReadingsPage = () => {
                           </div>
                         </div>
 
-                        {/* ROOM property: AC room == non-AC room → AC Previous / AC Current are hidden. */}
                         {!isRoomMode && selectedRoomObj?.hostelType === "AC" && (
                           <div className="eb-dlg-grid-2" style={{ marginTop: 14 }}>
                             <div className="space-y-1.5">
@@ -2647,7 +2680,6 @@ const EBReadingsPage = () => {
                             onChange={e => setRoomManualRates(prev => ({ ...prev, [formRoomId]: Number(e.target.value) }))}
                             placeholder="Enter rate for this room" />
                         ) : (
-                          // One meter, one rate — applies to the whole flat.
                           <Input id="eb-unit-rate" className="rounded-lg" type="number" value={manualRate}
                             onChange={e => setManualRate(Number(e.target.value))}
                             placeholder="Enter unit rate for this flat's shared meter" />

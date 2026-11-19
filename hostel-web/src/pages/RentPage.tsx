@@ -58,6 +58,13 @@ import { previewCycleRent, toISODate, type BranchRentConfig } from "@/lib/rentPr
    5. Lookups use Maps (O(1)) instead of Array.find / filter per row.
    6. Search typing is deferred so it never blocks the UI.
 
+   GENERATE (updated)
+   Every row without a rent record now has an ACTIVE "Generate" button,
+   and "ALL Generation" includes every row — even when the tenant's
+   rent cycle starts after today (e.g. 16 Nov / 17 Nov viewed on 13 Nov).
+   The page no longer blocks or skips these. If the backend refuses a
+   request, its message is shown in the error toast.
+
    EXCEL REPORT
    "Download Report" exports EVERY row that matches the current filters
    (branch / room / month / year / search) — not just the visible page —
@@ -75,9 +82,17 @@ import { previewCycleRent, toISODate, type BranchRentConfig } from "@/lib/rentPr
        own check-in month (when no rent record has been generated yet);
      • in that check-in month it is shown in PENDING AMT and ADDED to TOTAL
        (and therefore to PENDING).
+
+   EB CARRY-OVER (matches the EB Readings page)
+   An ACTIVE tenant whose month was never billed (no rent generated) moves
+   into the NEXT month's row once that month has an EB reading:
+     October  -> Mani only    (121u, ₹1,567)
+     November -> Balaji only  (EB ₹2,607 = Oct ₹1,567 + Nov ₹1,040)
+   The previous month's bills are fetched too so the carried amount can be
+   added to the current month's EB.
    ══════════════════════════════════════════════════════════════════ */
 
-const BIG_PAGE = 500;      // rows per request when loading whole lists
+const BIG_PAGE = 10;      // rows per request when loading whole lists
 const EB_CONCURRENCY = 6;  // parallel EB-bill requests (browser limit is ~6/host)
 const CACHE_FRESH_MS = 15_000;
 
@@ -116,6 +131,7 @@ type RentRow = {
   roomNumber: string;
   flatNumber: string;
   displayEB: number;
+  ebCarryNote?: string;
   rentPerBed: number;
   damageAmount: number;
   dueAmount?: number;
@@ -133,7 +149,6 @@ type RentRow = {
   unitId: number | undefined;
   amount: number;
   paymentStatus?: string;
-  generateBlockedReason?: string;
   isDaily?: boolean;
   advanceEB?: number;
   ebBalance?: number;
@@ -420,9 +435,7 @@ const ActionCell = ({
           size="sm"
           variant="outline"
           aria-label={`Generate rent for ${bill.tenantName}`}
-          className="h-7 px-2 text-xs bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border-0 disabled:opacity-60 disabled:cursor-not-allowed"
-          disabled={!!bill.generateBlockedReason}
-          title={bill.generateBlockedReason}
+          className="h-7 px-2 text-xs bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border-0"
           onClick={() => onGenerate(bill)}
         >
           Generate
@@ -562,14 +575,29 @@ const RentPage = () => {
 
   const ebKey = `${month}-${year}`;
 
-  const ebBills: EBBillRow[] = useMemo(() => {
+  // Previous / next month of the selected period (EB carry-over).
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const prevYear  = month === 1 ? year - 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const nextYear  = month === 12 ? year + 1 : year;
+  const prevKey   = `${prevMonth}-${prevYear}`;
+  const prevLabel = new Date(prevYear, prevMonth - 1, 1).toLocaleString("en-US", {
+    month: "short",
+    year: "numeric",
+  });
+
+  // Raw EB bills of the selected month exactly as the backend returned them.
+  const rawEbBills: EBBillRow[] = useMemo(() => {
     if (isFuturePeriod) return [];
     return ebBillsMap.get(ebKey) ?? [];
   }, [ebBillsMap, ebKey, isFuturePeriod]);
 
-  // EB for the selected period is still being fetched.
+  // EB for the selected period (and the previous month, used for the
+  // carry-over) is still being fetched.
   const ebLoading =
-    !isFuturePeriod && rooms.length > 0 && !ebBillsMap.has(ebKey);
+    !isFuturePeriod &&
+    rooms.length > 0 &&
+    (!ebBillsMap.has(ebKey) || !ebBillsMap.has(prevKey));
 
   /* ── O(1) lookup indexes (replace Array.find / filter inside row loops) ── */
   const roomById = useMemo(() => {
@@ -647,6 +675,97 @@ const RentPage = () => {
       ? tenantsByFlatId.get(String(flatId)) ?? []
       : tenantsByRoomId.get(String(rawRoomId)) ?? [];
   };
+
+  /* ── EB BILLS USED BY THE PAGE (after carry-over) ──
+     • DEFER: an ACTIVE monthly tenant whose selected-month rent is not
+       generated AND whose next month already has an EB reading is hidden
+       here; his share moves into the next month (e.g. Balaji in October).
+     • CARRY: an ACTIVE monthly tenant whose previous-month rent was never
+       generated gets last month's EB added on top of this month's EB
+       (e.g. Balaji in November: ₹1,567 + ₹1,040 = ₹2,607).
+     Checked-out tenants are never moved (Mani stays in October). */
+  const ebBills: EBBillRow[] = useMemo(() => {
+    if (isFuturePeriod) return rawEbBills;
+
+    const prevBills = ebBillsMap.get(prevKey) ?? [];
+
+    const billedThis = new Set(
+      rents
+        .filter((x) => Number(x.rentMonth) === month && Number(x.rentYear) === year)
+        .map((x) => Number(x.tenantId))
+    );
+    const billedPrev = new Set(
+      rents
+        .filter((x) => Number(x.rentMonth) === prevMonth && Number(x.rentYear) === prevYear)
+        .map((x) => Number(x.tenantId))
+    );
+
+    // Does this tenant's flat / room have a reading saved for the NEXT month?
+    const nextMonthHasReading = (tenant: Tenant): boolean => {
+      const room = roomById.get(String(tenant.roomId));
+      return allEBReadings.some(
+        (x: any) =>
+          Number(x.month) === nextMonth &&
+          Number(x.year) === nextYear &&
+          x.isCheckout !== true &&
+          (room?.flatId != null
+            ? Number(x.flatId) === Number(room.flatId)
+            : Number(x.roomId) === Number(tenant.roomId))
+      );
+    };
+
+    const out: EBBillRow[] = [];
+    for (const b of rawEbBills) {
+      const bAny = b as any;
+      if (bAny.tenantId == null) {
+        out.push(b);
+        continue;
+      }
+
+      const tid = Number(bAny.tenantId);
+      const tenant = tenantMap.get(tid);
+      const movable =
+        !!tenant && tenant.status !== "Checked_Out" && tenant.tenantStay !== "DAILY";
+
+      if (movable && !billedThis.has(tid) && nextMonthHasReading(tenant!)) {
+        continue; // this month's share is billed in the next month
+      }
+
+      if (movable && !billedPrev.has(tid)) {
+        const pb = prevBills.find((p: any) => Number(p.tenantId) === tid) as any;
+        const amt = Number(pb?.amount ?? 0);
+        if (pb && amt > 0) {
+          out.push({
+            ...b,
+            amount: Number(bAny.amount ?? 0) + amt,
+            carriedAmount: amt,
+            carriedLabel: prevLabel,
+          } as any);
+          continue;
+        }
+      }
+
+      out.push(b);
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    rawEbBills,
+    ebBillsMap,
+    prevKey,
+    rents,
+    month,
+    year,
+    prevMonth,
+    prevYear,
+    nextMonth,
+    nextYear,
+    prevLabel,
+    tenantMap,
+    roomById,
+    allEBReadings,
+    isFuturePeriod,
+  ]);
 
   /* Tenant.pendingAmount (check-in pending / carried-over pending).
      It stays on the tenant until the first rent is generated (the backend then
@@ -1044,187 +1163,193 @@ const RentPage = () => {
     };
   }, [rooms]);
 
-  // EB bills for the selected month.
+  // EB bills for the selected month AND the previous month (the previous
+  // month is needed to carry an unbilled share into the selected month).
   useEffect(() => {
     if (rooms.length === 0) return;
     if (isFuturePeriod) return;
 
-    const key = `${month}-${year}`;
-    if (fetchedEBKeys.current.has(key)) return;
-    fetchedEBKeys.current.add(key);
+    const ensureEB = (month: number, year: number) => {
+      const key = `${month}-${year}`;
+      if (fetchedEBKeys.current.has(key)) return;
+      fetchedEBKeys.current.add(key);
 
-    const myRun = (ebRunIds.current.get(key) ?? 0) + 1;
-    ebRunIds.current.set(key, myRun);
-    const stillCurrent = () => ebRunIds.current.get(key) === myRun;
+      const myRun = (ebRunIds.current.get(key) ?? 0) + 1;
+      ebRunIds.current.set(key, myRun);
+      const stillCurrent = () => ebRunIds.current.get(key) === myRun;
 
-    // Only rooms that have (or had) a tenant who was already checked in by
-    // the end of this month need an EB request. Empty rooms are skipped.
-    const activeRoomIds = new Set<string>();
-    tenants.forEach((t) => {
-      if (t.roomId == null) return;
-      if (checkedInAfterMonth(t.checkInDate, month, year)) return;
-      activeRoomIds.add(String(t.roomId));
-    });
-
-    const flatIds = [
-      ...new Set(
-        rooms
-          .filter((r) => r.flatId && activeRoomIds.has(String(r.id)))
-          .map((r) => r.flatId as number)
-      ),
-    ];
-    const standaloneRooms = rooms.filter(
-      (r) => !r.flatId && activeRoomIds.has(String(r.id))
-    );
-
-    const tenantRoomLookup = new Map<number, Room>();
-    tenants.forEach((t) => {
-      const room = roomById.get(String(t.roomId));
-      if (room) tenantRoomLookup.set(Number(t.id), room);
-    });
-
-    const roomByNumberLocal = roomByNumber;
-
-    const flatJob = (flatId: number) => async (): Promise<EBBillRow[]> => {
-      try {
-        const bills = await getTenantWiseEBBill({ flatId, roomId: null, month, year });
-        if (!bills || bills.length === 0) return [];
-
-        return bills
-          .filter((b: any) => {
-            if (b.tenantId != null) {
-              const room = tenantRoomLookup.get(Number(b.tenantId));
-              if (room) return String(room.flatId) === String(flatId);
-            }
-            const echoedRoomNumber = extractRoomNumber(b);
-            if (echoedRoomNumber) {
-              const room = roomByNumberLocal.get(echoedRoomNumber);
-              if (room) return String(room.flatId) === String(flatId);
-            }
-            return false;
-          })
-          .map((b): EBBillRow => {
-            const bAny = b as any;
-            let roomNumber = extractRoomNumber(bAny);
-            let flatNumber = extractFlatNumber(bAny);
-
-            if (!roomNumber && bAny.tenantId) {
-              const room = tenantRoomLookup.get(Number(bAny.tenantId));
-              if (room) roomNumber = room.roomNumber;
-            }
-            if (!flatNumber) flatNumber = String(flatId);
-
-            return { ...b, roomNumber, flatNumber, month, year };
-          });
-      } catch {
-        return [];
-      }
-    };
-
-    const roomJob = (room: Room) => async (): Promise<EBBillRow[]> => {
-      try {
-        const bills = await getTenantWiseEBBill({ roomId: room.id, flatId: null, month, year });
-        if (!bills || bills.length === 0) return [];
-
-        const roomTenantIds = new Set(
-          (tenantsByRoomId.get(String(room.id)) ?? []).map((t) => Number(t.id))
-        );
-
-        return bills
-          .filter((b: any) => {
-            if (b.tenantId != null) return roomTenantIds.has(Number(b.tenantId));
-            const echoedRoomNumber = extractRoomNumber(b);
-            if (echoedRoomNumber) return echoedRoomNumber === room.roomNumber;
-            return false;
-          })
-          .map((b): EBBillRow => {
-            const bAny = b as any;
-            const flatNumber =
-              extractFlatNumber(bAny) ||
-              (room as any).flatNumber ||
-              (room as any).flatName ||
-              "";
-            return { ...b, roomNumber: room.roomNumber, flatNumber, month, year };
-          });
-      } catch {
-        return [];
-      }
-    };
-
-    const jobs: (() => Promise<EBBillRow[]>)[] = [
-      ...flatIds.map(flatJob),
-      ...standaloneRooms.map(roomJob),
-    ];
-
-    // Merge job results in job order and drop duplicate tenants.
-    const merge = (results: (EBBillRow[] | undefined)[]): EBBillRow[] => {
-      const seen = new Set<number>();
-      const out: EBBillRow[] = [];
-      for (const list of results) {
-        if (!list) continue;
-        for (const b of list as any[]) {
-          if (b.tenantId != null) {
-            const tid = Number(b.tenantId);
-            if (seen.has(tid)) continue;
-            seen.add(tid);
-          }
-          out.push(b);
-        }
-      }
-      return out;
-    };
-
-    const publish = (bills: EBBillRow[]) => {
-      setEbBillsMap((prev) => {
-        const next = new Map(prev);
-        next.set(key, bills);
-        return next;
+      // Only rooms that have (or had) a tenant who was already checked in by
+      // the end of this month need an EB request. Empty rooms are skipped.
+      const activeRoomIds = new Set<string>();
+      tenants.forEach((t) => {
+        if (t.roomId == null) return;
+        if (checkedInAfterMonth(t.checkInDate, month, year)) return;
+        activeRoomIds.add(String(t.roomId));
       });
-    };
 
-    // If this month is already on screen (cached), only swap at the very end
-    // to avoid flicker. First-time loads show rows progressively.
-    const hadExisting = ebBillsMapRef.current.has(key);
+      const flatIds = [
+        ...new Set(
+          rooms
+            .filter((r) => r.flatId && activeRoomIds.has(String(r.id)))
+            .map((r) => r.flatId as number)
+        ),
+      ];
+      const standaloneRooms = rooms.filter(
+        (r) => !r.flatId && activeRoomIds.has(String(r.id))
+      );
 
-    const run = async () => {
-      if (jobs.length === 0) {
-        if (stillCurrent()) publish([]);
-        return;
-      }
+      const tenantRoomLookup = new Map<number, Room>();
+      tenants.forEach((t) => {
+        const room = roomById.get(String(t.roomId));
+        if (room) tenantRoomLookup.set(Number(t.id), room);
+      });
 
-      const results: (EBBillRow[] | undefined)[] = new Array(jobs.length);
-      let next = 0;
-      let sinceFlush = 0;
+      const roomByNumberLocal = roomByNumber;
 
-      const worker = async () => {
-        while (true) {
-          const i = next++;
-          if (i >= jobs.length) return;
-          results[i] = await jobs[i]();
-          sinceFlush++;
-          if (!hadExisting && sinceFlush >= EB_CONCURRENCY && stillCurrent()) {
-            sinceFlush = 0;
-            publish(merge(results));
-          }
+      const flatJob = (flatId: number) => async (): Promise<EBBillRow[]> => {
+        try {
+          const bills = await getTenantWiseEBBill({ flatId, roomId: null, month, year });
+          if (!bills || bills.length === 0) return [];
+
+          return bills
+            .filter((b: any) => {
+              if (b.tenantId != null) {
+                const room = tenantRoomLookup.get(Number(b.tenantId));
+                if (room) return String(room.flatId) === String(flatId);
+              }
+              const echoedRoomNumber = extractRoomNumber(b);
+              if (echoedRoomNumber) {
+                const room = roomByNumberLocal.get(echoedRoomNumber);
+                if (room) return String(room.flatId) === String(flatId);
+              }
+              return false;
+            })
+            .map((b): EBBillRow => {
+              const bAny = b as any;
+              let roomNumber = extractRoomNumber(bAny);
+              let flatNumber = extractFlatNumber(bAny);
+
+              if (!roomNumber && bAny.tenantId) {
+                const room = tenantRoomLookup.get(Number(bAny.tenantId));
+                if (room) roomNumber = room.roomNumber;
+              }
+              if (!flatNumber) flatNumber = String(flatId);
+
+              return { ...b, roomNumber, flatNumber, month, year };
+            });
+        } catch {
+          return [];
         }
       };
 
-      await Promise.all(
-        Array.from({ length: Math.min(EB_CONCURRENCY, jobs.length) }, worker)
-      );
+      const roomJob = (room: Room) => async (): Promise<EBBillRow[]> => {
+        try {
+          const bills = await getTenantWiseEBBill({ roomId: room.id, flatId: null, month, year });
+          if (!bills || bills.length === 0) return [];
 
-      if (!stillCurrent()) return;
-      const finalBills = merge(results);
-      publish(finalBills);
+          const roomTenantIds = new Set(
+            (tenantsByRoomId.get(String(room.id)) ?? []).map((t) => Number(t.id))
+          );
 
-      const cache = getValidCache();
-      if (cache) cache.ebBills = new Map(cache.ebBills).set(key, finalBills);
+          return bills
+            .filter((b: any) => {
+              if (b.tenantId != null) return roomTenantIds.has(Number(b.tenantId));
+              const echoedRoomNumber = extractRoomNumber(b);
+              if (echoedRoomNumber) return echoedRoomNumber === room.roomNumber;
+              return false;
+            })
+            .map((b): EBBillRow => {
+              const bAny = b as any;
+              const flatNumber =
+                extractFlatNumber(bAny) ||
+                (room as any).flatNumber ||
+                (room as any).flatName ||
+                "";
+              return { ...b, roomNumber: room.roomNumber, flatNumber, month, year };
+            });
+        } catch {
+          return [];
+        }
+      };
+
+      const jobs: (() => Promise<EBBillRow[]>)[] = [
+        ...flatIds.map(flatJob),
+        ...standaloneRooms.map(roomJob),
+      ];
+
+      // Merge job results in job order and drop duplicate tenants.
+      const merge = (results: (EBBillRow[] | undefined)[]): EBBillRow[] => {
+        const seen = new Set<number>();
+        const out: EBBillRow[] = [];
+        for (const list of results) {
+          if (!list) continue;
+          for (const b of list as any[]) {
+            if (b.tenantId != null) {
+              const tid = Number(b.tenantId);
+              if (seen.has(tid)) continue;
+              seen.add(tid);
+            }
+            out.push(b);
+          }
+        }
+        return out;
+      };
+
+      const publish = (bills: EBBillRow[]) => {
+        setEbBillsMap((prev) => {
+          const next = new Map(prev);
+          next.set(key, bills);
+          return next;
+        });
+      };
+
+      // If this month is already on screen (cached), only swap at the very end
+      // to avoid flicker. First-time loads show rows progressively.
+      const hadExisting = ebBillsMapRef.current.has(key);
+
+      const run = async () => {
+        if (jobs.length === 0) {
+          if (stillCurrent()) publish([]);
+          return;
+        }
+
+        const results: (EBBillRow[] | undefined)[] = new Array(jobs.length);
+        let next = 0;
+        let sinceFlush = 0;
+
+        const worker = async () => {
+          while (true) {
+            const i = next++;
+            if (i >= jobs.length) return;
+            results[i] = await jobs[i]();
+            sinceFlush++;
+            if (!hadExisting && sinceFlush >= EB_CONCURRENCY && stillCurrent()) {
+              sinceFlush = 0;
+              publish(merge(results));
+            }
+          }
+        };
+
+        await Promise.all(
+          Array.from({ length: Math.min(EB_CONCURRENCY, jobs.length) }, worker)
+        );
+
+        if (!stillCurrent()) return;
+        const finalBills = merge(results);
+        publish(finalBills);
+
+        const cache = getValidCache();
+        if (cache) cache.ebBills = new Map(cache.ebBills).set(key, finalBills);
+      };
+
+      run().catch(() => {
+        toast.error("Failed to load EB data");
+        if (stillCurrent()) publish([]);
+      });
     };
 
-    run().catch(() => {
-      toast.error("Failed to load EB data");
-      if (stillCurrent()) publish([]);
-    });
+    ensureEB(month, year);
+    ensureEB(prevMonth, prevYear);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rooms, tenants, month, year, isFuturePeriod]);
 
@@ -1483,9 +1608,10 @@ const RentPage = () => {
           return flatBill?.flatNumber ?? String(room.flatId);
         })();
 
-      const cyclePreview = !rentRecord ? getCyclePreview(Number(b.tenantId), room) : null;
-      const generateBlockedReason =
-        cyclePreview && !cyclePreview.billable ? cyclePreview.reason : undefined;
+      const ebCarryNote =
+        !rentRecord && Number(b.carriedAmount ?? 0) > 0
+          ? `incl. ${b.carriedLabel}: ₹${new Intl.NumberFormat("en-IN").format(Math.round(Number(b.carriedAmount)))}`
+          : undefined;
 
       return {
         tenantId:      b.tenantId,
@@ -1495,6 +1621,7 @@ const RentPage = () => {
         flatNumber,
         rentPerBed:    displayRent,
         displayEB,
+        ebCarryNote,
         damageAmount:  displayDamage,
         dueAmount:     due.dueAmount,
         dueDays:       due.dueDays,
@@ -1511,7 +1638,6 @@ const RentPage = () => {
         unitId:        room?.unitId,
         amount:        displayEB,
         paymentStatus: rentRecord?.paymentStatus,
-        generateBlockedReason,
       };
       })
       .filter((r): r is RentRow => r !== null);
@@ -1791,6 +1917,7 @@ const RentPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     filteredBills,
+    ebBills,
     rooms,
     roomById,
     roomByNumber,
@@ -1982,9 +2109,6 @@ const RentPage = () => {
     if (isFuturePeriod) {
       return toast.error(`Rent can't be generated for ${MONTHS[month - 1]} ${year} — that month hasn't started yet`);
     }
-    if (bill.generateBlockedReason) {
-      return toast.error(bill.generateBlockedReason);
-    }
     let room = getRoomObj(bill.roomNumber);
     if (!room) {
       const tenant = tenantMap.get(bill.tenantId);
@@ -2020,8 +2144,6 @@ const RentPage = () => {
     }
     if (!confirm("Generate rent for all tenants?")) return;
 
-    let skippedCycle = 0;
-
     const billsToGenerate = ebBills.filter((bill) => {
       const bAny = bill as any;
       let room = getRoomObj(bill.roomNumber);
@@ -2032,14 +2154,6 @@ const RentPage = () => {
       const billTenant = bAny.tenantId != null ? tenantMap.get(Number(bAny.tenantId)) : undefined;
       if (checkedInAfterMonth(billTenant?.checkInDate, month, year)) return false;
       if (getRentStatus(bAny.tenantId, bill.roomNumber, room?.id)) return false;
-
-      if (bAny.tenantId != null) {
-        const cyc = getCyclePreview(Number(bAny.tenantId), room);
-        if (cyc && !cyc.billable) {
-          skippedCycle++;
-          return false;
-        }
-      }
       return true;
     });
 
@@ -2127,7 +2241,6 @@ const RentPage = () => {
       );
 
       const notes: string[] = [];
-      if (skippedCycle > 0) notes.push(`${skippedCycle} skipped (cycle not started)`);
       if (failed > 0) notes.push(`${failed} failed`);
       if (notes.length > 0) {
         toast.warning(`Rents generated — ${notes.join(", ")}`);
@@ -2591,6 +2704,9 @@ const RentPage = () => {
                             </td>
                             <td>
                               <span className="rt-value">{new Intl.NumberFormat('en-IN').format(Math.round(row.displayEB))}</span>
+                              {row.ebCarryNote && (
+                                <div className="text-[10px] text-indigo-700 mt-0.5">{row.ebCarryNote}</div>
+                              )}
                               {row.isDaily && row.ebBalance !== undefined && row.ebBalance !== 0 && (
                                 <div className="mt-1">
                                   {row.ebBalance > 0 ? (
