@@ -90,6 +90,23 @@ import { previewCycleRent, toISODate, type BranchRentConfig } from "@/lib/rentPr
      November -> Balaji only  (EB ₹2,607 = Oct ₹1,567 + Nov ₹1,040)
    The previous month's bills are fetched too so the carried amount can be
    added to the current month's EB.
+
+   DUE COLUMN (Business Model)
+   The DUE column follows the branch's Business Model "Rent Due" mode:
+     • FIXED_DUE → DUE column shown; due (days × per-day) is added to TOTAL.
+     • NO_DUE    → DUE column hidden; no due is added to TOTAL; the Excel
+                   report leaves the Due columns out as well.
+   If a NO_DUE branch still has an OLD generated record that carries a due
+   amount, the column stays visible so TOTAL always adds up.
+
+   WHOLE RUPEES (payment fix)
+   Every amount on this page (rent, EB, damage, due, total, paid, pending)
+   is rounded to whole rupees, and a payment must be a whole number of
+   rupees that does not exceed the (rounded) outstanding. This matches the
+   backend, which rejects paise ("Previous pending dues must be paid in
+   whole rupees"). Previously a decimal EB (e.g. ₹409.6) made the table show
+   ₹12,410 while the real outstanding was ₹12,409.6, so paying the shown
+   amount was blocked.
    ══════════════════════════════════════════════════════════════════ */
 
 const BIG_PAGE = 10;      // rows per request when loading whole lists
@@ -187,6 +204,10 @@ const isCheckInMonth = (
   const [cy, cm] = String(checkInDate).slice(0, 10).split("-").map(Number);
   return cy === year && cm === month;
 };
+
+// True only when the Business Model's Rent Due mode is FIXED_DUE.
+const isFixedDue = (cfg?: RentDueConfig | null): boolean =>
+  String((cfg as any)?.rentDueMode ?? "").toUpperCase() === "FIXED_DUE";
 
 /* ══════════════════════════════════════════════════════════════════
    SEARCHABLE ROOM FILTER (toolbar "All Rooms" dropdown)
@@ -398,13 +419,21 @@ const ActionCell = ({
   const [localTxnId,  setLocalTxnId]  = useState("");
 
   const handlePay = () => {
-    const inputAmount = Number(localAmount);
+    const rawAmount = Number(localAmount);
     if (!localMode) return toast.error("Select payment mode");
-    if (!localAmount || isNaN(inputAmount) || inputAmount <= 0)
+    if (!localAmount || isNaN(rawAmount) || rawAmount <= 0)
       return toast.error("Enter valid amount");
 
-    if (inputAmount > bill.pending + 0.001) {
-      toast.error(`Amount exceeds outstanding ₹${Math.round(bill.pending)}.`);
+    // Payments are collected in whole rupees only (the backend rejects paise).
+    if (!Number.isInteger(rawAmount)) {
+      return toast.error("Enter the amount in whole rupees (no paise)");
+    }
+    const inputAmount = rawAmount;
+
+    // Compare against the same whole-rupee outstanding the table shows.
+    const outstanding = Math.round(bill.pending);
+    if (inputAmount > outstanding) {
+      toast.error(`Amount exceeds outstanding ₹${outstanding}.`);
       return;
     }
 
@@ -443,32 +472,35 @@ const ActionCell = ({
       )}
 
       {isUnpaid && (
-        <div className="grid grid-cols-2 items-center gap-1 p-1 bg-slate-50 border border-slate-100 rounded-md w-full">
+        <div className="grid grid-cols-2 items-center gap-2 p-2 bg-slate-50 border border-slate-100 rounded-md w-full">
           <Select
             value={localMode}
             onValueChange={(v: PaymentMode) => setLocalMode(v)}
           >
             <SelectTrigger
               aria-label={`Payment mode for ${bill.tenantName}`}
-              className="w-full min-w-0 h-6 text-[10px] border-slate-200 focus:ring-0 shadow-none px-1.5"
+              className="w-full min-w-0 h-9 text-sm border-slate-200 focus:ring-0 shadow-none px-2 bg-white"
             >
               <SelectValue placeholder="Mode" />
             </SelectTrigger>
             <SelectContent>
               {PAYMENT_MODES.map((mode) => (
-                <SelectItem key={mode} value={mode} className="text-[10px]">{mode}</SelectItem>
+                <SelectItem key={mode} value={mode} className="text-sm">{mode}</SelectItem>
               ))}
             </SelectContent>
           </Select>
 
           <input
             type="number"
+            step="1"
+            min="1"
+            inputMode="numeric"
             placeholder="Amt"
             aria-label={`Payment amount for ${bill.tenantName}`}
             value={localAmount}
             onChange={(e) => setLocalAmount(e.target.value)}
             onKeyDown={(e) => e.stopPropagation()}
-            className="border border-slate-200 rounded px-1.5 h-6 w-full min-w-0 text-[10px] outline-none focus:border-indigo-400"
+            className="border border-slate-200 rounded-md px-2 h-9 w-full min-w-0 text-sm bg-white outline-none focus:border-indigo-400"
           />
 
           {showTxnId && (
@@ -479,14 +511,14 @@ const ActionCell = ({
               value={localTxnId}
               onChange={(e) => setLocalTxnId(e.target.value)}
               onKeyDown={(e) => e.stopPropagation()}
-              className="col-span-2 border border-slate-200 rounded px-1.5 h-6 w-full min-w-0 text-[10px] outline-none focus:border-indigo-400"
+              className="col-span-2 border border-slate-200 rounded-md px-2 h-9 w-full min-w-0 text-sm bg-white outline-none focus:border-indigo-400"
             />
           )}
 
           <Button
             size="sm"
             aria-label={`Record payment for ${bill.tenantName}`}
-            className="col-span-2 w-full h-6 px-2 text-[10px] bg-green-700 hover:bg-green-800"
+            className="col-span-2 w-full h-9 px-3 text-sm font-semibold bg-green-700 hover:bg-green-800"
             onClick={handlePay}
           >
             Pay
@@ -829,15 +861,16 @@ const RentPage = () => {
     });
   };
 
+  // Whole rupees: the rent shown / billed never carries paise.
   const resolveTenantRent = (tenantId: number, room?: Room, forMonth = month, forYear = year): number => {
     const cyc = getCyclePreview(tenantId, room, forMonth, forYear);
-    if (cyc) return cyc.rentAmount;
+    if (cyc) return Math.round(cyc.rentAmount);
 
     const tenantRent = tenantRentMap.get(Number(tenantId));
     const flatRent = tenantRent != null ? tenantRent : (room?.rentPerBed ?? 0);
     const tenant = tenantMap.get(Number(tenantId));
-    if (!tenant?.checkInDate) return flatRent;
-    return computeRentBreakdown(flatRent, tenant.checkInDate, forMonth, forYear).rentAmount;
+    if (!tenant?.checkInDate) return Math.round(flatRent);
+    return Math.round(computeRentBreakdown(flatRent, tenant.checkInDate, forMonth, forYear).rentAmount);
   };
 
   const resolveTenantRentBreakdown = (
@@ -857,29 +890,34 @@ const RentPage = () => {
     room: Room | undefined,
     rentRecord: Rent | undefined
   ): RentDueResult => {
+    // A generated record keeps what was billed.
     if (rentRecord) {
       return {
         dueDate: rentRecord.dueDate ?? null,
         dueDays: Number(rentRecord.dueDays ?? 0),
-        dueAmount: Number(rentRecord.dueAmount ?? 0),
+        dueAmount: Math.round(Number(rentRecord.dueAmount ?? 0)),
         perDay: Number(rentRecord.duePerDay ?? 0),
       };
     }
     const tenant = tenantMap.get(Number(tenantId));
     if (!tenant || isDailyTenant(tenant)) return NO_DUE_RESULT;
 
+    // NO_DUE (or config not loaded yet) => no due at all.
+    const cfg = dueConfigByBranch.get(String(room?.unitId)) ?? NO_DUE_CONFIG;
+    if (!isFixedDue(cfg)) return NO_DUE_RESULT;
+
     const cyc = getCyclePreview(tenantId, room);
     if (cyc) {
       return {
         dueDate: cyc.dueDate ? toISODate(cyc.dueDate) : null,
         dueDays: cyc.dueDays,
-        dueAmount: cyc.dueAmount,
+        dueAmount: Math.round(cyc.dueAmount),
         perDay: cyc.duePerDay,
       } as RentDueResult;
     }
 
-    const cfg = dueConfigByBranch.get(String(room?.unitId)) ?? NO_DUE_CONFIG;
-    return computeRentDue(cfg, tenant.checkInDate, month, year);
+    const computed = computeRentDue(cfg, tenant.checkInDate, month, year);
+    return { ...computed, dueAmount: Math.round(computed.dueAmount) } as RentDueResult;
   };
 
   const isDailyTenant = (tenant?: Tenant): boolean => tenant?.tenantStay === "DAILY";
@@ -1420,9 +1458,10 @@ const RentPage = () => {
       (r) => normalizeStatus(r.paymentStatus) !== "PAID"
     );
 
+    // Whole rupees, same as the backend: round total and paid before subtracting.
     const previousPending = prevUnpaidRents.reduce((sum, r) => {
-      const rTotal = Number(r.totalAmount || 0);
-      const rPaid  = Number(r.paidAmount  || 0);
+      const rTotal = Math.round(Number(r.totalAmount || 0));
+      const rPaid  = Math.round(Number(r.paidAmount  || 0));
       return sum + Math.max(0, rTotal - rPaid);
     }, 0);
 
@@ -1490,14 +1529,15 @@ const RentPage = () => {
         return null;
       }
 
-      const liveEB = b.amount ?? 0;
+      // Whole rupees: EB (units × rate) can carry paise, the page never does.
+      const liveEB = Math.round(b.amount ?? 0);
 
       if (tenant && isDailyTenant(tenant) && !rentRecord) {
         const { advanceRent, advanceEB } = computeDailyAdvance(tenant);
-        const ebBalance = advanceEB - liveEB;
+        const ebBalance = Math.round(advanceEB - liveEB);
         const additionalEBDue = ebBalance < 0 ? -ebBalance : 0;
-        const displayDamage = pendingDamageMap.get(Number(b.tenantId)) ?? 0;
-        const totalPaidAtCheckIn = tenant.totalAmount ?? advanceRent + advanceEB;
+        const displayDamage = Math.round(pendingDamageMap.get(Number(b.tenantId)) ?? 0);
+        const totalPaidAtCheckIn = Math.round(tenant.totalAmount ?? advanceRent + advanceEB);
 
         const flatNumber =
           bill.flatNumber ||
@@ -1518,7 +1558,7 @@ const RentPage = () => {
           rentPerBed:    totalPaidAtCheckIn,
           displayEB:     liveEB,
           damageAmount:  displayDamage,
-          total:         advanceRent + liveEB + displayDamage + (tenantPendingMap.get(Number(b.tenantId)) ?? 0),
+          total:         Math.round(advanceRent) + liveEB + displayDamage + (tenantPendingMap.get(Number(b.tenantId)) ?? 0),
           paid:          totalPaidAtCheckIn,
           previousPending: 0,
           currentPending:  additionalEBDue + displayDamage + (tenantPendingMap.get(Number(b.tenantId)) ?? 0),
@@ -1536,10 +1576,10 @@ const RentPage = () => {
 
       const rentPerBed = resolveTenantRent(Number(b.tenantId), room);
 
-      const recordTotal  = rentRecord ? Number(rentRecord.totalAmount  || 0) : 0;
-      const recordRent   = rentRecord ? Number(rentRecord.rentAmount   || 0) : rentPerBed;
-      const recordEB     = rentRecord ? Number(rentRecord.ebAmount     || 0) : b.amount ?? 0;
-      const recordDamage = rentRecord ? Number((rentRecord as any).damageAmount || 0) : 0;
+      const recordTotal  = rentRecord ? Math.round(Number(rentRecord.totalAmount  || 0)) : 0;
+      const recordRent   = rentRecord ? Math.round(Number(rentRecord.rentAmount   || 0)) : rentPerBed;
+      const recordEB     = rentRecord ? Math.round(Number(rentRecord.ebAmount     || 0)) : liveEB;
+      const recordDamage = rentRecord ? Math.round(Number((rentRecord as any).damageAmount || 0)) : 0;
 
       const isPaid = normalizeStatus(rentRecord?.paymentStatus) === "PAID";
 
@@ -1551,12 +1591,14 @@ const RentPage = () => {
         displayEB = resolved.eb;
         if (resolved.usedInfo) mergedInformationalTenantIds.add(Number(b.tenantId));
       }
+      displayEB = Math.round(displayEB);
 
       const displayRent   = rentRecord ? recordRent   : rentPerBed;
       const due = resolveTenantDue(Number(b.tenantId), room, rentRecord);
+      const dueAmt = Math.round(due.dueAmount);
       const displayDamage = rentRecord
         ? recordDamage
-        : (pendingDamageMap.get(Number(b.tenantId)) ?? 0);
+        : Math.round(pendingDamageMap.get(Number(b.tenantId)) ?? 0);
 
       const rawTenantPending = tenantPendingMap.get(Number(b.tenantId)) ?? 0;
 
@@ -1574,17 +1616,17 @@ const RentPage = () => {
         : showFullCheckInPending
         ? { extraPending: rawTenantPending, rentCredit: 0 }
         : splitCheckInPending(Number(b.tenantId), displayRent);
-      const tenantPendingAmt = extraPending;
+      const tenantPendingAmt = Math.round(extraPending);
       const checkInRentPending =
-        rentRecord || showFullCheckInPending ? 0 : Math.max(0, rawTenantPending - extraPending);
+        rentRecord || showFullCheckInPending ? 0 : Math.max(0, Math.round(rawTenantPending - extraPending));
 
       // Tenant pending is now always added on top of this period's charges.
       const displayTotal  = (rentRecord
-        ? (isPaid ? recordTotal : displayRent + displayEB + displayDamage + due.dueAmount)
-        : rentPerBed + displayEB + displayDamage + due.dueAmount) +
+        ? (isPaid ? recordTotal : displayRent + displayEB + displayDamage + dueAmt)
+        : rentPerBed + displayEB + displayDamage + dueAmt) +
         tenantPendingAmt;
 
-      const currentPaid   = rentRecord ? Number(rentRecord.paidAmount || 0) : rentCredit;
+      const currentPaid   = rentRecord ? Math.round(Number(rentRecord.paidAmount || 0)) : Math.round(rentCredit);
       const currentStatus = normalizeStatus(rentRecord?.paymentStatus);
 
       const currentPending = rentRecord
@@ -1593,7 +1635,7 @@ const RentPage = () => {
           : currentStatus === "PARTIAL"
           ? displayTotal - currentPaid
           : displayTotal
-        : Math.max(0, displayTotal - rentCredit);
+        : Math.max(0, displayTotal - Math.round(rentCredit));
 
       const { previousPending, prevUnpaidRents } =
         computePreviousPending(Number(b.tenantId), month, year);
@@ -1623,7 +1665,7 @@ const RentPage = () => {
         displayEB,
         ebCarryNote,
         damageAmount:  displayDamage,
-        dueAmount:     due.dueAmount,
+        dueAmount:     dueAmt,
         dueDays:       due.dueDays,
         duePerDay:     due.perDay,
         total:         displayTotal,
@@ -1699,11 +1741,11 @@ const RentPage = () => {
       })
       .map((r) => {
         const room        = getRoomById(r.roomId);
-        const recordTotal  = Number(r.totalAmount || 0);
-        const recordRent   = Number(r.rentAmount  || 0);
-        const recordEB     = Number(r.ebAmount    || 0);
-        const recordDamage = Number((r as any).damageAmount || 0);
-        const currentPaid  = Number(r.paidAmount  || 0);
+        const recordTotal  = Math.round(Number(r.totalAmount || 0));
+        const recordRent   = Math.round(Number(r.rentAmount  || 0));
+        const recordEB     = Math.round(Number(r.ebAmount    || 0));
+        const recordDamage = Math.round(Number((r as any).damageAmount || 0));
+        const currentPaid  = Math.round(Number(r.paidAmount  || 0));
         const status       = normalizeStatus(r.paymentStatus);
 
         const orphanTenantPending = tenantPendingMap.get(Number(r.tenantId)) ?? 0;
@@ -1729,7 +1771,7 @@ const RentPage = () => {
           displayEB:       recordEB,
           rentPerBed:      recordRent,
           damageAmount:    recordDamage,
-          dueAmount:       Number(r.dueAmount ?? 0),
+          dueAmount:       Math.round(Number(r.dueAmount ?? 0)),
           dueDays:         Number(r.dueDays ?? 0),
           duePerDay:       Number(r.duePerDay ?? 0),
           total:           recordTotal + orphanTenantPending,
@@ -1785,12 +1827,13 @@ const RentPage = () => {
           );
           grossAmount = computed.amount;
         }
+        grossAmount = Math.round(grossAmount);
 
         const { advanceRent, advanceEB } = computeDailyAdvance(tenant);
-        const ebBalance = advanceEB - grossAmount;
+        const ebBalance = Math.round(advanceEB - grossAmount);
         const additionalEBDue = ebBalance < 0 ? -ebBalance : 0;
-        const displayDamage = pendingDamageMap.get(tenantId) ?? 0;
-        const totalPaidAtCheckIn = tenant.totalAmount ?? advanceRent + advanceEB;
+        const displayDamage = Math.round(pendingDamageMap.get(tenantId) ?? 0);
+        const totalPaidAtCheckIn = Math.round(tenant.totalAmount ?? advanceRent + advanceEB);
 
         const flatNumber =
           (room as any)?.flatNumber ??
@@ -1805,7 +1848,7 @@ const RentPage = () => {
           rentPerBed:    totalPaidAtCheckIn,
           displayEB:     grossAmount,
           damageAmount:  displayDamage,
-          total:         advanceRent + grossAmount + displayDamage + (tenantPendingMap.get(tenantId) ?? 0),
+          total:         Math.round(advanceRent) + grossAmount + displayDamage + (tenantPendingMap.get(tenantId) ?? 0),
           paid:          totalPaidAtCheckIn,
           previousPending: 0,
           currentPending:  additionalEBDue + displayDamage + (tenantPendingMap.get(tenantId) ?? 0),
@@ -1852,17 +1895,17 @@ const RentPage = () => {
         }`.toLowerCase();
         if (!searchStr.includes(q)) return null;
 
-        const damageAmount = pendingDamageMap.get(Number(tenantId)) ?? 0;
+        const damageAmount = Math.round(pendingDamageMap.get(Number(tenantId)) ?? 0);
         const rentPerBed = tenant && isDailyTenant(tenant)
-          ? (tenant.totalAmount ?? (() => {
+          ? Math.round(tenant.totalAmount ?? (() => {
               const { advanceRent, advanceEB } = computeDailyAdvance(tenant);
               return advanceRent + advanceEB;
             })())
           : resolveTenantRent(Number(tenantId), room);
 
         const { extraPending, rentCredit } = splitCheckInPending(Number(tenantId), rentPerBed);
-        const damageOnlyTotal   = rentPerBed + damageAmount + extraPending;
-        const damageOnlyPending = Math.max(0, damageOnlyTotal - rentCredit);
+        const damageOnlyTotal   = rentPerBed + damageAmount + Math.round(extraPending);
+        const damageOnlyPending = Math.max(0, damageOnlyTotal - Math.round(rentCredit));
 
         return {
           tenantId:      Number(tenantId),
@@ -1874,11 +1917,11 @@ const RentPage = () => {
           rentPerBed,
           damageAmount,
           total:         damageOnlyTotal,
-          paid:          rentCredit,
+          paid:          Math.round(rentCredit),
           previousPending: 0,
           currentPending:  damageOnlyPending,
           pending:         damageOnlyPending,
-          tenantPending:   extraPending,
+          tenantPending:   Math.round(extraPending),
           rentRecord:      undefined,
           unitId:          room?.unitId,
           amount:          0,
@@ -1968,6 +2011,24 @@ const RentPage = () => {
     return Array.from(unique.values());
   }, [rooms]);
 
+  /* DUE column is shown only when a branch in view uses FIXED_DUE.
+     (If an old generated record still carries a due amount, the column is kept
+     so TOTAL always adds up.) */
+  const showDueColumn = useMemo(() => {
+    if (rowData.length === 0) {
+      const ids =
+        selectedBranch !== "all"
+          ? [selectedBranch]
+          : Array.from(dueConfigByBranch.keys());
+      return ids.some((id) => isFixedDue(dueConfigByBranch.get(id)));
+    }
+    return rowData.some(
+      (r) =>
+        isFixedDue(dueConfigByBranch.get(String(r.unitId))) ||
+        (r.dueAmount ?? 0) > 0
+    );
+  }, [rowData, dueConfigByBranch, selectedBranch]);
+
   /* ── Row status (single source of truth for the table AND the Excel report) ── */
   const getRowStatus = (row: RentRow): { sStatus: string; statusClass: string; displayStatus: string } => {
     if (row.isDaily && !row.rentRecord) {
@@ -1998,7 +2059,8 @@ const RentPage = () => {
 
   /* ── EXCEL REPORT ──
      Exports every row matching the current filters (not only the visible page),
-     using the same numbers the table shows, plus a totals row. */
+     using the same numbers the table shows, plus a totals row.
+     The Due columns are left out when the DUE column is hidden (NO_DUE). */
   const handleDownloadReport = async () => {
     if (exporting) return;
     if (isFuturePeriod) {
@@ -2064,25 +2126,31 @@ const RentPage = () => {
       ];
 
       const title = `Rent Report - ${MONTHS[month - 1]} ${year}`;
+
+      // Columns 11 (Due Days) and 12 (Due ₹) are removed when the DUE column is hidden.
+      const dropCols = showDueColumn ? [] : [11, 12];
+      const strip = <T,>(r: T[]): T[] => r.filter((_, i) => !dropCols.includes(i));
+
+      const finalHeader = strip(header);
       const aoa: (string | number)[][] = [
         [title],
         [`Generated on ${new Date().toLocaleString("en-IN")}  |  ${rowData.length} record(s)`],
         [],
-        header,
-        ...body,
-        totalsRow,
+        finalHeader,
+        ...body.map((r) => strip(r)),
+        strip(totalsRow),
       ];
 
       const ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws["!cols"] = [
+      ws["!cols"] = strip([
         { wch: 6 }, { wch: 22 }, { wch: 14 }, { wch: 18 }, { wch: 8 }, { wch: 8 },
         { wch: 10 }, { wch: 10 }, { wch: 11 }, { wch: 10 }, { wch: 11 }, { wch: 9 },
         { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
         { wch: 12 }, { wch: 14 },
-      ];
+      ]);
       ws["!merges"] = [
-        { s: { r: 0, c: 0 }, e: { r: 0, c: header.length - 1 } },
-        { s: { r: 1, c: 0 }, e: { r: 1, c: header.length - 1 } },
+        { s: { r: 0, c: 0 }, e: { r: 0, c: finalHeader.length - 1 } },
+        { s: { r: 1, c: 0 }, e: { r: 1, c: finalHeader.length - 1 } },
       ];
       // Freeze the title + header rows so the header stays visible while scrolling.
       (ws as any)["!freeze"] = { xSplit: 0, ySplit: 4 };
@@ -2120,7 +2188,7 @@ const RentPage = () => {
     const tenant = tenantMap.get(bill.tenantId);
     const isDaily = tenant && isDailyTenant(tenant);
     const rentAmount = isDaily ? 0 : resolveTenantRent(bill.tenantId, room);
-    const ebAmount = isDaily ? Math.max(0, -(bill.ebBalance ?? 0)) : bill.amount;
+    const ebAmount = Math.round(isDaily ? Math.max(0, -(bill.ebBalance ?? 0)) : bill.amount);
 
     try {
       await generateRent({
@@ -2173,7 +2241,7 @@ const RentPage = () => {
           const tenant = tenantMap.get(Number(b.tenantId));
           if (tenant && isDailyTenant(tenant)) {
             const { advanceEB } = computeDailyAdvance(tenant);
-            const ebBalance = advanceEB - (b.amount ?? 0);
+            const ebBalance = Math.round(advanceEB - (b.amount ?? 0));
             if (ebBalance >= 0) return;
             await generateRent({
               tenantId:   String(b.tenantId),
@@ -2188,7 +2256,7 @@ const RentPage = () => {
 
           const infoReading = informationalByTenant.get(Number(b.tenantId));
           const resolved = resolveTenantEB(tenant, room, b.amount ?? 0, infoReading, Number(b.tenantId));
-          const ebAmount = resolved.eb;
+          const ebAmount = Math.round(resolved.eb);
           if (resolved.usedInfo) mergedInformationalTenantIds.add(Number(b.tenantId));
 
           await generateRent({
@@ -2223,10 +2291,10 @@ const RentPage = () => {
           );
           if (alreadyHasRent) return;
 
-          const grossAmount = resolveInformationalAmount(tenantId, r);
+          const grossAmount = Math.round(resolveInformationalAmount(tenantId, r));
 
           const { advanceEB } = computeDailyAdvance(tenant);
-          const ebBalance = advanceEB - grossAmount;
+          const ebBalance = Math.round(advanceEB - grossAmount);
           if (ebBalance >= 0) return;
 
           await generateRent({
@@ -2263,7 +2331,7 @@ const RentPage = () => {
     try {
       await api.put(`/rents/${rent.id}/combined-payment`, {
         paymentMode: mode,
-        amount,
+        amount: Math.round(amount),   // whole rupees only
         transactionId: txnId,
       });
       toast.success("Payment recorded");
@@ -2308,6 +2376,9 @@ const RentPage = () => {
 
   // True while nothing can be shown yet (first load, or EB bills still arriving).
   const isLoadingData = !loaded || (ebLoading && rowData.length === 0);
+
+  // Number of visible table columns (DUE is optional).
+  const colCount = showDueColumn ? 12 : 11;
 
   return (
     <div className="min-h-full w-full min-w-0 bg-[#fcfcfc] text-slate-900 font-sans pb-10">
@@ -2608,18 +2679,18 @@ const RentPage = () => {
                 <table className="rt-table">
                   <caption className="sr-only">Rent collection for {MONTHS[month - 1]} {year}</caption>
                   <colgroup>
-                    <col style={{ width: "14%" }} />  {/* TENANT */}
-                    <col style={{ width: "7%" }} />   {/* ROOM */}
-                    <col style={{ width: "8%" }} />   {/* RENT */}
-                    <col style={{ width: "6%" }} />   {/* EB */}
-                    <col style={{ width: "7%" }} />   {/* DAMAGE */}
-                    <col style={{ width: "7%" }} />   {/* DUE */}
-                    <col style={{ width: "7%" }} />   {/* PENDING AMT */}
-                    <col style={{ width: "7%" }} />   {/* PREVIOUS DUE */}
-                    <col style={{ width: "6%" }} />   {/* TOTAL */}
-                    <col style={{ width: "10%" }} />  {/* STATUS */}
-                    <col style={{ width: "8%" }} />   {/* PENDING */}
-                    <col style={{ width: "13%" }} />  {/* ACTIONS */}
+                    <col style={{ width: showDueColumn ? "12%" : "14%" }} />  {/* TENANT */}
+                    <col style={{ width: showDueColumn ? "6%" : "7%" }} />    {/* ROOM */}
+                    <col style={{ width: showDueColumn ? "8%" : "9%" }} />    {/* RENT */}
+                    <col style={{ width: showDueColumn ? "6%" : "7%" }} />    {/* EB */}
+                    <col style={{ width: showDueColumn ? "6%" : "7%" }} />    {/* DAMAGE */}
+                    {showDueColumn && <col style={{ width: "6%" }} />}        {/* DUE */}
+                    <col style={{ width: showDueColumn ? "7%" : "8%" }} />    {/* PENDING AMT */}
+                    <col style={{ width: showDueColumn ? "7%" : "8%" }} />    {/* PREVIOUS DUE */}
+                    <col style={{ width: showDueColumn ? "6%" : "7%" }} />    {/* TOTAL */}
+                    <col style={{ width: showDueColumn ? "9%" : "9%" }} />    {/* STATUS */}
+                    <col style={{ width: showDueColumn ? "7%" : "8%" }} />    {/* PENDING */}
+                    <col style={{ width: showDueColumn ? "20%" : "16%" }} />  {/* ACTIONS */}
                   </colgroup>
                   <thead>
                     <tr>
@@ -2628,7 +2699,7 @@ const RentPage = () => {
                       <th scope="col">RENT (₹)</th>
                       <th scope="col">EB (₹)</th>
                       <th scope="col">DAMAGE (₹)</th>
-                      <th scope="col">DUE (₹)</th>
+                      {showDueColumn && <th scope="col">DUE (₹)</th>}
                       <th scope="col">PENDING AMT (₹)</th>
                       <th scope="col">PREVIOUS DUE (₹)</th>
                       <th scope="col">TOTAL (₹)</th>
@@ -2641,13 +2712,13 @@ const RentPage = () => {
                     {paginatedRows.length === 0 ? (
                       isLoadingData ? (
                         <tr>
-                          <td colSpan={12} className="rt-loading-cell" role="status">
+                          <td colSpan={colCount} className="rt-loading-cell" role="status">
                             <span className="rt-spinner" aria-hidden="true" />
                             Loading rent data for {MONTHS[month - 1]} {year}…
                           </td>
                         </tr>
                       ) : (
-                        <tr><td colSpan={12} className="text-center py-12 rt-empty">No rent records found for {MONTHS[month - 1]} {year}.</td></tr>
+                        <tr><td colSpan={colCount} className="text-center py-12 rt-empty">No rent records found for {MONTHS[month - 1]} {year}.</td></tr>
                       )
                     ) : (
                       paginatedRows.map((row, i) => {
@@ -2724,20 +2795,22 @@ const RentPage = () => {
                                   : '—'}
                               </span>
                             </td>
-                            <td>
-                              {(row.dueAmount ?? 0) > 0 ? (
-                                <>
-                                  <span className="rt-value text-rose-700">
-                                    {new Intl.NumberFormat('en-IN').format(Math.round(row.dueAmount ?? 0))}
-                                  </span>
-                                  <div className="text-[10px] text-rose-700 mt-0.5 whitespace-nowrap">
-                                    {row.dueDays} day{row.dueDays === 1 ? "" : "s"} × ₹{new Intl.NumberFormat('en-IN').format(row.duePerDay ?? 0)}
-                                  </div>
-                                </>
-                              ) : (
-                                <span className="rt-value muted">—</span>
-                              )}
-                            </td>
+                            {showDueColumn && (
+                              <td>
+                                {(row.dueAmount ?? 0) > 0 ? (
+                                  <>
+                                    <span className="rt-value text-rose-700">
+                                      {new Intl.NumberFormat('en-IN').format(Math.round(row.dueAmount ?? 0))}
+                                    </span>
+                                    <div className="text-[10px] text-rose-700 mt-0.5 whitespace-nowrap">
+                                      {row.dueDays} day{row.dueDays === 1 ? "" : "s"} × ₹{new Intl.NumberFormat('en-IN').format(row.duePerDay ?? 0)}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <span className="rt-value muted">—</span>
+                                )}
+                              </td>
+                            )}
                             <td>
                               {(row.tenantPending ?? 0) > 0 ? (
                                 <span

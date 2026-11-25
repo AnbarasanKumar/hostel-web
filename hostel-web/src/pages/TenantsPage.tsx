@@ -9,6 +9,7 @@ import {
   transferTenantRoomBed, getTenantTransferHistory, extractTenantDocument,
   exportTenantsExcel,
 } from "@/lib/store";
+import AbscondedListButton from "@/components/AbscondedListButton";
 import { Room, Bed, Tenant, IdProofType, Branch, FraudCheckResponse, TenantStay, TenantTransferRequest, TenantTransferResponse } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -2426,12 +2427,12 @@ const handleAdd = async () => {
         .tn-notice-count { color: #4338ca; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 20px; padding: 1px 10px; font-size: 12px; font-weight: 700; }
       `}</style>
 
-      <div className="tn-wrap">
+      <div className="tn-wrap">   
 
         {/* Main Content Header */}
         <div className="tn-main-header">
           <div className="tn-main-title">All Tenants</div>
-
+ 
           <div className="tn-controls">
             <Input ref={excelInputRef} type="file" accept=".xlsx,.xls" className="hidden"
               aria-label="Import tenants Excel file"
@@ -2444,6 +2445,9 @@ const handleAdd = async () => {
                 setExcelFile(file);
                 if (wantsAutoImport) startExcelImport(file);
               }} />
+
+            
+            <AbscondedListButton />
 
             {/* Export the (filtered) tenant list as an .xlsx download */}
             <button className="tn-btn-outline" onClick={handleExportExcel} disabled={exporting}>
