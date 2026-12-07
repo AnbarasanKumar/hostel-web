@@ -4,6 +4,8 @@ import { createBrowserRouter, Navigate } from "react-router-dom";
 
 import AppLayout from "@/components/AppLayout";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import CustomerRouteGuard from "@/components/CustomerRouteGuard";
+import AbscondedPage from "@/pages/AbscondedPage";
 import PermissionRoute from "@/components/PermissionRoute";
 
 import Login           from "@/pages/Login";
@@ -21,6 +23,7 @@ const HostelAdminPage = lazy(() => import("@/pages/HostelAdminPage"));
 // import BusinessModelPage from "@/pages/BusinessModelPage";
 const UserRegisterPage = lazy(() => import("@/pages/UserRegisterPage"));
 const ComplaintsPage = lazy(() => import("@/pages/ComplaintPage"));
+
 // import FlatPage        from "@/pages/FlatPage";
 const FoodTimetablePage = lazy(() => import("@/pages/FoodTimetablePage"));
 const SundayMealPage = lazy(() => import("@/pages/Sundaymealpage"));
@@ -35,9 +38,15 @@ const ExpensePage = lazy(() => import("./pages/ExpenseTracker"));
 const VisitorPage = lazy(() => import("./pages/Visitor"));
 const MaintenancePage = lazy(() => import("@/pages/MaintenancePage"));
 const SubscriptionPage = lazy(() => import("@/pages/SubscriptionPage"));
+const PlansPage = lazy(() => import("@/pages/PlansPage"));
+const MyHostelPage = lazy(() => import("@/pages/MyHostelPage"));
 const TenantNoticePeriodPage = lazy(() => import("@/pages/TenantNoticePeriodPage"));
 
 import HomePage from "./pages/Home";
+import FindHostelsPage from "@/pages/FindHostelsPage";
+import ForHostelOwnersPage from "@/pages/ForHostelOwnersPage";
+import VerificationNetworkPage from "@/pages/VerificationNetworkPage";
+import ContactPage from "@/pages/ContactPage";
 const PropertyDetailPage = lazy(() => import("@/pages/PropertyDetailPage"));
 const DamagePage = lazy(() => import("@/pages/DamagePage"));
 
@@ -49,8 +58,13 @@ export const router = createBrowserRouter([
 
   // ── Public ──────────────────────────────────────────────────────────────
   { path: "/",             element: <HomePage /> },
+  { path: "/find-hostels",        element: <FindHostelsPage /> },
+  { path: "/for-hostel-owners",   element: <ForHostelOwnersPage /> },
+  { path: "/verification-network", element: <VerificationNetworkPage /> },
+  { path: "/contact",             element: <ContactPage /> },
   { path: "/property/:id",  element: <Suspense fallback={null}><PropertyDetailPage /></Suspense> },
   { path: "/login",        element: <Login /> },
+  { path: "/register",     element: <Login initialMode="register" /> },
   { path: "/admin",        element: <Navigate to="/dashboard" replace /> },
   { path: "/unauthorized", element: <Unauthorized /> },
   { path: "/forgot-password", element: <Suspense fallback={null}><ForgotPasswordPage /></Suspense> },
@@ -58,11 +72,26 @@ export const router = createBrowserRouter([
 
   {
     element: (
-      <ProtectedRoute allow={["SUPER_ADMIN", "ADMIN", "WARDEN", "TENANT"]}>
-        <AppLayout />
+      <ProtectedRoute allow={["SUPER_ADMIN", "ADMIN", "WARDEN", "TENANT", "CUSTOMER"]}>
+        {/* Route-level plan gate for self-registered customers; a no-op for every other role. */}
+        <CustomerRouteGuard>
+          <AppLayout />
+        </CustomerRouteGuard>
       </ProtectedRoute>
     ),
     children: [
+
+      // ── Absconded List (the one module unlocked on the Free plan) ───────
+      {
+        path: "/absconded",
+        element: (
+          <ProtectedRoute allow={["CUSTOMER", "SUPER_ADMIN", "ADMIN", "WARDEN"]}>
+            <PermissionRoute require="MANAGE_TENANTS" staffOnly>
+              <AbscondedPage />
+            </PermissionRoute>
+          </ProtectedRoute>
+        ),
+      },
 
       // ── SUPER_ADMIN ────────────────────────────────────────────────────
       {
@@ -176,6 +205,25 @@ export const router = createBrowserRouter([
       },
 
       {
+        path: "/plans",
+        element: (
+          <ProtectedRoute allow={["CUSTOMER"]}>
+            <Suspense fallback={null}><PlansPage /></Suspense>
+          </ProtectedRoute>
+        ),
+      },
+
+      // Customer: hostel details + buy the Admin account (own sidebar item)
+      {
+        path: "/my-hostel",
+        element: (
+          <ProtectedRoute allow={["CUSTOMER", "ADMIN"]}>
+            <Suspense fallback={null}><MyHostelPage /></Suspense>
+          </ProtectedRoute>
+        ),
+      },
+
+      {
         path: "/subscription",
         element: (
           <ProtectedRoute allow={["ADMIN"]}>
@@ -246,6 +294,10 @@ export const router = createBrowserRouter([
       },
 
       {
+        path: "/super-admin/upgrade-requests",
+        element: <Navigate to="/super-admin/hostels" replace />,
+      },
+      {
         path: "/rules-regulations",
         element: (
           <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
@@ -268,7 +320,7 @@ export const router = createBrowserRouter([
       {
         path: "/profile",
         element: (
-          <ProtectedRoute allow={["SUPER_ADMIN", "ADMIN", "WARDEN", "TENANT"]}>
+          <ProtectedRoute allow={["SUPER_ADMIN", "ADMIN", "WARDEN", "TENANT", "CUSTOMER"]}>
             <Suspense fallback={null}><ProfilePage /></Suspense>
           </ProtectedRoute>
         ),
