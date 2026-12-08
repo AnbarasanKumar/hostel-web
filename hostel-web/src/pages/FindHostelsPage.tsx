@@ -22,12 +22,14 @@ import {
 import Navbar from "@/components/Navbar";
 import MaintenancePageNotice from "@/components/MaintenancePageNotice";
 import BrandLogo from "@/components/BrandLogo";
-import PublicHostelCard from "@/components/public/PublicHostelCard";
-import HostelBookingModal from "@/components/public/HostelBookingModal";
-import { getPublicRoomTypesForHostel } from "@/lib/store";
+import HostelCardImage from "@/components/HostelCardImage";
+import PublicRegisterForm from "@/components/PublicRegistrationForm";
+import { getPublicRoomTypesForHostel, publicRegisterTenant } from "@/lib/store";
+import { FraudCheckResponse } from "@/lib/types";
 import {
   DEFAULT_HOSTEL_IMAGE,
   fetchPublicHostels,
+  HOSTEL_TYPE_BADGE_CLASSES,
   HOSTEL_TYPE_LABELS,
   PublicHostel,
 } from "@/lib/publicHostels";
@@ -116,6 +118,11 @@ export default function FindHostelsPage() {
   const [sortMode, setSortMode] = useState<SortMode>("FEATURED");
 
   const [selectedHostel, setSelectedHostel] = useState<PublicHostel | null>(null);
+  const [activeTab, setActiveTab] = useState<"VISIT" | "REGISTER">("VISIT");
+  const [visitDate, setVisitDate] = useState("");
+  const [visitTime, setVisitTime] = useState("10:00 AM");
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
 
   const loadAllHostels = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -183,6 +190,7 @@ export default function FindHostelsPage() {
 
   const handleOpenDetail = async (hostel: PublicHostel) => {
     setSelectedHostel(hostel);
+    setActiveTab("VISIT");
 
     if (!hostel.roomTypes || hostel.roomTypes.length === 0) {
       try {
@@ -196,6 +204,43 @@ export default function FindHostelsPage() {
       } catch (err) {
         console.error(`[FindHostelsPage] getPublicRoomTypesForHostel(${hostel.id}) failed`, err);
       }
+    }
+  };
+
+  const handleVisitSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    toast.success(
+      `Visit scheduled for ${selectedHostel?.name} on ${visitDate} at ${visitTime}!`
+    );
+    setVisitDate("");
+    setFullName("");
+    setPhone("");
+    setSelectedHostel(null);
+  };
+
+  const handleRegisterSubmit = async (formData: FormData) => {
+    try {
+      const newTenant = await publicRegisterTenant(formData);
+      const fraudCheck: FraudCheckResponse | null =
+        (newTenant as any)?.fraudCheck ?? null;
+
+      if (fraudCheck?.fraud) {
+        toast.warning(
+          "Reservation received. Our support team will verify credentials during review."
+        );
+      } else {
+        toast.success(
+          `Reservation submitted for ${selectedHostel?.name}! Your booking is now PENDING review.`
+        );
+      }
+      setSelectedHostel(null);
+    } catch (e: any) {
+      toast.error(
+        e?.response?.data?.message ||
+          e?.message ||
+          "Reservation submission failed. Please try again."
+      );
+      throw e;
     }
   };
 
@@ -402,16 +447,121 @@ export default function FindHostelsPage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
-              {filteredHostels.map((hostel) => (
-                <PublicHostelCard
-                  key={hostel.id}
-                  hostel={hostel}
-                  fallbackImage={DEFAULT_HOSTEL_IMAGE}
-                  showAmenities
-                  onBookVisit={handleOpenDetail}
-                  onViewDetails={(h) => navigate(`/property/${h.id}`)}
-                />
-              ))}
+              {filteredHostels.map((hostel) => {
+                const amenitiesList =
+                  hostel.amenities && hostel.amenities.length > 0
+                    ? hostel.amenities.slice(0, 3)
+                    : ["High-Speed Wi-Fi", "Housekeeping", "Verified Stay"];
+
+                return (
+                  <div
+                    key={hostel.id}
+                    className="bg-white rounded-2xl border border-[#F1F1F1] shadow-xs hover:shadow-xl hover:border-[#00AEEF]/60 transition-all duration-300 flex flex-col group overflow-hidden"
+                  >
+                    {/* Photo Carousel */}
+                    <div className="relative h-60 overflow-hidden bg-[#343434]">
+                      <HostelCardImage
+                        images={
+                          hostel.gallery && hostel.gallery.length > 0
+                            ? hostel.gallery
+                            : hostel.image
+                              ? [hostel.image]
+                              : []
+                        }
+                        alt={hostel.name}
+                        fallback={DEFAULT_HOSTEL_IMAGE}
+                      />
+
+                      {hostel.type && (
+                        <span
+                          className={`absolute top-3.5 left-3.5 backdrop-blur-md text-[10px] font-bold tracking-wider uppercase px-3 py-1 rounded-full border pointer-events-none ${
+                            HOSTEL_TYPE_BADGE_CLASSES[hostel.type] ||
+                            "bg-[#343434]/85 text-white border-white/15"
+                          }`}
+                        >
+                          {HOSTEL_TYPE_LABELS[hostel.type] || hostel.type}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Card Details */}
+                    <div className="p-6 flex-1 flex flex-col justify-between">
+                      <div>
+                        {hostel.location && (
+                          <div className="text-[11px] font-semibold text-[#00AEEF] mb-1.5 flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-[#00AEEF]" />
+                            <span>{hostel.location}</span>
+                            {hostel.city && hostel.city !== hostel.location && (
+                              <span className="text-[#808080]">, {hostel.city}</span>
+                            )}
+                          </div>
+                        )}
+
+                        <h2 className="text-xl font-bold text-[#343434] mb-2 leading-snug group-hover:text-[#00AEEF] transition-colors">
+                          {hostel.name}
+                        </h2>
+
+                        <p className="text-xs sm:text-[13px] text-[#575454] line-clamp-2 mb-4 font-normal leading-relaxed">
+                          {hostel.description ||
+                            "A premier boutique residence with high-speed fiber Wi-Fi, chef dining, and comfortable daily conveniences."}
+                        </p>
+
+                        {/* Quick Feature Pills */}
+                        <div className="flex flex-wrap gap-1.5 mb-5">
+                          {amenitiesList.map((amenity) => (
+                            <span
+                              key={amenity}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F7F7F7] border border-[#F1F1F1] text-[10px] font-semibold text-[#575454]"
+                            >
+                              <CheckCircle2 className="w-3 h-3 text-[#00AEEF]" />
+                              <span>{amenity}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Pricing & Actions */}
+                      <div className="pt-4 border-t border-[#F1F1F1] flex items-center justify-between gap-3">
+                        <div>
+                          <span className="block text-[10px] text-[#808080] uppercase tracking-wider font-bold">
+                            {hostel.startingPrice ? "Starting from" : "Inquire"}
+                          </span>
+                          {hostel.startingPrice ? (
+                            <span className="text-xl font-extrabold text-[#343434]">
+                              ₹{hostel.startingPrice.toLocaleString()}
+                              <span className="text-[11px] font-medium text-[#575454] ml-1">
+                                /month
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-xs font-bold text-[#575454]">
+                              Contact Support
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDetail(hostel)}
+                            className="px-3.5 py-2 text-xs font-semibold text-[#343434] hover:text-[#00AEEF] border border-slate-200 hover:border-[#00AEEF] rounded-xl transition-colors cursor-pointer"
+                          >
+                            Book Visit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/property/${hostel.id}`)}
+                            className="px-4 py-2 bg-[#00AEEF] hover:bg-[#0095CE] text-white text-xs font-semibold rounded-xl transition-all flex items-center gap-1 cursor-pointer shadow-xs"
+                          >
+                            <span>Details</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -530,11 +680,179 @@ export default function FindHostelsPage() {
         </div>
       </section>
 
-      <HostelBookingModal
-        hostel={selectedHostel}
-        fallbackImage={DEFAULT_HOSTEL_IMAGE}
-        onClose={() => setSelectedHostel(null)}
-      />
+      {/* ── Schedule Visit & Pre-Register Modal ── */}
+      {selectedHostel && (
+        <div className="fixed inset-0 z-50 bg-[#343434]/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl max-w-5xl w-full max-h-[90vh] sm:max-h-[85vh] h-full flex flex-col shadow-2xl border border-[#F1F1F1] overflow-hidden relative text-[#343434]">
+            {/* Modal Header */}
+            <div className="bg-[#00AEEF] text-white px-6 sm:px-8 py-5 flex items-center justify-between shrink-0">
+              <div>
+                <span className="text-[10px] font-bold tracking-[0.2em] text-[#CAF1FF] uppercase block mb-1">
+                  Private Reservation
+                </span>
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white leading-tight">
+                  {selectedHostel.name}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedHostel(null)}
+                className="bg-white/20 text-white hover:bg-white/30 w-9 h-9 rounded-full flex items-center justify-center text-sm transition-colors cursor-pointer"
+                aria-label="Close modal"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 items-start">
+              {/* Left Column */}
+              <div className="lg:col-span-5 p-6 sm:p-8 lg:sticky lg:top-0 space-y-5 bg-[#F7F7F7] border-r border-[#F1F1F1]">
+                <div className="h-52 sm:h-60 rounded-xl overflow-hidden relative shadow-inner bg-[#343434]">
+                  <HostelCardImage
+                    images={
+                      selectedHostel.gallery && selectedHostel.gallery.length > 0
+                        ? selectedHostel.gallery
+                        : selectedHostel.image
+                          ? [selectedHostel.image]
+                          : []
+                    }
+                    alt={selectedHostel.name}
+                    fallback={DEFAULT_HOSTEL_IMAGE}
+                  />
+                </div>
+
+                <div>
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#00AEEF] mb-1.5">
+                    Residence Overview
+                  </h3>
+                  <p className="text-xs sm:text-[13px] text-[#575454] leading-relaxed font-normal">
+                    {selectedHostel.description ||
+                      "A verified luxury boutique residence offering maximum serenity, study comfort, and complete peace of mind."}
+                  </p>
+                </div>
+              </div>
+
+              {/* Right Column */}
+              <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between">
+                <div>
+                  <div className="flex border-b border-[#F1F1F1] pb-3 mb-6 gap-6">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("VISIT")}
+                      className={`text-xs font-bold uppercase tracking-wider transition-all pb-1 relative cursor-pointer ${
+                        activeTab === "VISIT"
+                          ? "text-[#00AEEF]"
+                          : "text-[#808080] hover:text-[#343434]"
+                      }`}
+                    >
+                      Book Tour
+                      {activeTab === "VISIT" && (
+                        <span className="absolute bottom-[-13px] left-0 right-0 h-0.5 bg-[#00AEEF]" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("REGISTER")}
+                      className={`text-xs font-bold uppercase tracking-wider transition-all pb-1 relative cursor-pointer ${
+                        activeTab === "REGISTER"
+                          ? "text-[#00AEEF]"
+                          : "text-[#808080] hover:text-[#343434]"
+                      }`}
+                    >
+                      Pre-Register
+                      {activeTab === "REGISTER" && (
+                        <span className="absolute bottom-[-13px] left-0 right-0 h-0.5 bg-[#00AEEF]" />
+                      )}
+                    </button>
+                  </div>
+
+                  {activeTab === "VISIT" ? (
+                    <form onSubmit={handleVisitSubmit} className="space-y-4">
+                      <div>
+                        <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
+                          Full Name
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          placeholder="Your full name"
+                          className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
+                          Contact Number
+                        </label>
+                        <input
+                          type="tel"
+                          required
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                          placeholder="+91 98848 25258"
+                          className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
+                            Visit Date
+                          </label>
+                          <input
+                            type="date"
+                            required
+                            value={visitDate}
+                            onChange={(e) => setVisitDate(e.target.value)}
+                            className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
+                            Time Slot
+                          </label>
+                          <select
+                            value={visitTime}
+                            onChange={(e) => setVisitTime(e.target.value)}
+                            className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
+                          >
+                            <option>10:00 AM</option>
+                            <option>01:00 PM</option>
+                            <option>04:00 PM</option>
+                            <option>06:00 PM</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="w-full mt-2 bg-[#00AEEF] hover:bg-[#0095CE] text-white font-semibold text-xs sm:text-sm tracking-wide py-3.5 rounded-xl transition-all active:scale-[0.99] shadow-sm cursor-pointer"
+                      >
+                        Confirm Tour Reservation
+                      </button>
+                    </form>
+                  ) : (
+                    <PublicRegisterForm
+                      hostelName={selectedHostel.name}
+                      roomTypes={selectedHostel.roomTypes}
+                      onSubmit={handleRegisterSubmit}
+                      onCancel={() => setSelectedHostel(null)}
+                    />
+                  )}
+                </div>
+
+                <p className="text-[11px] text-[#808080] text-center mt-6">
+                  🔒 Encrypted and managed directly via ZayoStays Managed Residences.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── ZayoStays Sky-Blue Footer ── */}
       <footer className="bg-[#CAF1FF] text-[#575454] pt-14 pb-10 px-4 sm:px-8 border-t border-[#9FE2FB]">

@@ -13,12 +13,29 @@ import {
   getPublicRoomTypesForHostel,
   getHostelImages,
 } from "@/lib/store";
+import api from "@/lib/api";
 import { FraudCheckResponse } from "@/lib/types";
 import PublicRegisterForm from "@/components/PublicRegistrationForm";
-import { PublicHostel as Hostel, resolvePublicImageUrl as resolveImageUrl } from "@/lib/publicHostels";
+import type { Hostel } from "@/pages/Home";
 
 const DEFAULT_IMAGE =
   "https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=1200&q=80";
+
+// Turns a backend-relative image path (e.g. "/uploads/hostel-images/303/xyz.png")
+// into an absolute URL the browser can load. Mirrors the same helper in
+// Home.tsx — same backend, same relative-path convention.
+const resolveImageUrl = (url?: string | null): string | null => {
+  if (!url) return null;
+  if (/^https?:\/\//i.test(url)) return url;
+  const base = api.defaults.baseURL || "";
+  let origin: string;
+  try {
+    origin = new URL(base, window.location.origin).origin;
+  } catch {
+    origin = window.location.origin;
+  }
+  return `${origin}${url.startsWith("/") ? "" : "/"}${url}`;
+};
 
 // Amenity icon lookup (real SVG icons instead of emojis).
 // Falls back to a check-circle if the name isn't mapped.

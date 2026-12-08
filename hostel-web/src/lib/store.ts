@@ -758,6 +758,15 @@ export const addTenant = async (data: TenantRequest | FormData): Promise<Tenant>
   return res;
 };
 
+// export const importTenantsExcel = async (file: File): Promise<string> => {
+//   guard();
+//   const fd = new FormData();
+//   fd.append("file", file);
+//   const res = d(await api.post("/tenants/import", fd));
+//   invalidateListCache();
+//   return res;
+// };
+
 /**
  * Downloads the tenant list (.xlsx) for the given filters. The backend
  * (GET /tenants/export) applies the same role scoping and filters as the

@@ -2,7 +2,7 @@ import axios from "axios";
 import { getToken, getRefreshToken, setToken, logout } from "./auth";
 
 const api = axios.create({
-  baseURL: "http://localhost:8081/api",
+  baseURL: "http://localhost:8080/api",
   headers: { Accept: "application/json" },
 });
 
@@ -19,7 +19,7 @@ api.interceptors.request.use((config) => {
 
   config.headers["Cache-Control"] = "no-cache";
   config.headers["Pragma"] = "no-cache";
-  
+
   return config;
 });
 
@@ -67,7 +67,7 @@ api.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const { data } = await axios.post("http://localhost:8081/api/auth/refresh", {
+        const { data } = await axios.post("http://localhost:8080/api/auth/refresh", {
           refreshToken: getRefreshToken(),
         });
         const token = data.data.token;
@@ -102,4 +102,3 @@ api.interceptors.response.use(
 );
 
 export default api;
-

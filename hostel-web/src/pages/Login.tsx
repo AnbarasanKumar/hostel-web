@@ -139,23 +139,24 @@ export default function Login({ initialMode = "login" }: { initialMode?: Mode })
   const isLogin = mode === "login";
 
   return (
-    <div className="w-full min-h-[100dvh] md:h-[100dvh] bg-white font-['Plus_Jakarta_Sans',sans-serif] text-[#343434] grid grid-cols-1 md:grid-cols-12 md:overflow-hidden selection:bg-[#00AEEF] selection:text-white">
-      {/* Left Clean Minimalist White Auth Column (scrolls when the register form is taller than the screen) */}
-      <div className="min-h-[100dvh] md:min-h-0 md:col-span-5 bg-white px-6 sm:px-10 lg:px-14 py-6 sm:py-8 flex flex-col justify-between md:overflow-y-auto">
-        {/* Top Brand Header Row */}
-        <div className="flex items-center justify-between gap-3 shrink-0">
-          <BrandLogo variant="resort" size="sm" showSubtitle={false} />
-          <Link
-            to="/"
-            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#575454] hover:text-[#00AEEF] px-2.5 py-1.5 rounded-lg hover:bg-[#F4F5F7] transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Home</span>
-          </Link>
-        </div>
+    <div className="min-h-screen md:h-screen bg-[#E9EFF4] p-2 sm:p-3.5 font-['Plus_Jakarta_Sans',sans-serif] text-[#343434] flex items-center justify-center md:overflow-hidden selection:bg-[#00AEEF] selection:text-white">
+      <div className="w-full h-full max-w-[1440px] rounded-[22px] sm:rounded-[26px] bg-white shadow-[0_24px_65px_rgba(15,41,66,0.12)] border border-white/80 overflow-hidden grid grid-cols-1 md:grid-cols-12">
+        {/* Left Clean Minimalist White Auth Column (scrolls when the register form is taller than the screen) */}
+        <div className="md:col-span-5 bg-white px-6 sm:px-10 lg:px-12 py-5 sm:py-7 flex flex-col justify-between md:min-h-0 md:overflow-y-auto">
+          {/* Top Brand Header Row */}
+          <div className="flex items-center justify-between gap-3 shrink-0">
+            <BrandLogo variant="resort" size="sm" showSubtitle={false} />
+            <Link
+              to="/"
+              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#575454] hover:text-[#00AEEF] px-2.5 py-1.5 rounded-lg hover:bg-[#F4F5F7] transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Home</span>
+            </Link>
+          </div>
 
-        {/* Center Auth Form */}
-        <div className="w-full max-w-[360px] mx-auto my-auto py-6 space-y-6">
+          {/* Center Auth Form */}
+          <div className="w-full max-w-[330px] mx-auto my-auto py-6 space-y-6">
             <div className="text-center space-y-1.5">
               <h1 className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-[#111827]">
                 {isLogin ? "Welcome back!" : "Create your account"}
@@ -411,7 +412,7 @@ export default function Login({ initialMode = "login" }: { initialMode?: Mode })
         </div>
 
         {/* Right Full-Bleed Hostel Home With Tenants Photo + Frosted Glass Overlay */}
-        <div className="hidden md:flex md:col-span-7 relative h-full overflow-hidden bg-[#1E293B] items-center justify-center p-8 lg:p-14">
+        <div className="hidden md:flex md:col-span-7 relative overflow-hidden bg-[#1E293B] items-center justify-center p-8 lg:p-12">
           <img
             src="/images/login-home-students.jpg"
             alt="ZayoStays Hostel Residence with Tenants"
@@ -420,7 +421,7 @@ export default function Login({ initialMode = "login" }: { initialMode?: Mode })
           <div className="absolute inset-0 bg-gradient-to-t from-[#0F2942]/35 via-transparent to-[#0F2942]/15 pointer-events-none" />
 
           {/* Centered Frosted Glass Highlight Card */}
-          <div className="relative z-10 max-w-[400px] rounded-2xl backdrop-blur-md bg-[#18222D]/50 border border-white/25 p-7 sm:p-8 text-white shadow-[0_20px_50px_rgba(0,0,0,0.22)] space-y-4">
+          <div className="relative z-10 max-w-[380px] rounded-2xl backdrop-blur-md bg-[#18222D]/50 border border-white/25 p-7 sm:p-8 text-white shadow-[0_20px_50px_rgba(0,0,0,0.22)] space-y-4">
             <span
               aria-hidden="true"
               className="inline-block w-7 h-7 rounded-full border-[2.5px] border-white/85 border-t-transparent"
@@ -433,6 +434,7 @@ export default function Login({ initialMode = "login" }: { initialMode?: Mode })
             </p>
           </div>
         </div>
+      </div>
     </div>
   );
 }

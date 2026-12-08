@@ -22,11 +22,15 @@ import {
   getAllFlats,
   getAllRents,
 } from "@/lib/store";
+
 import { Room, EBReading, Tenant, Branch, Flat, Rent } from "@/lib/types";
+
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+
 import * as XLSX from "xlsx";
+
 import {
   Select,
   SelectContent,
@@ -34,6 +38,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+
 import {
   Dialog,
   DialogContent,
@@ -43,30 +48,479 @@ import {
   DialogClose,
   DialogDescription,
 } from "@/components/ui/dialog";
+
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+
 import { toast } from "sonner";
-import { Plus, Download, RefreshCw, Send, Trash2, ChevronLeft, ChevronRight, Search, X, MoreHorizontal, Zap } from "lucide-react";
+import { Plus, Download, RefreshCw, Send, Trash2, ChevronLeft, ChevronRight, ChevronDown, Check, Search, X, MoreHorizontal, Zap } from "lucide-react";
 import { usePropertyType } from "@/lib/propertyType";
-import {
-  BILL_CONCURRENCY,
-  BillUnit,
-  bumpPastVacancy,
-  isInformationalReading,
-  isMonthlyTenant,
-  naturalCompare,
-  PAGE_ALL,
-  runPool,
-  SearchableOption,
-  UNITS_PER_PAGE,
-} from "@/components/eb/ebHelpers";
-import SearchableSelect from "@/components/eb/EbSearchableSelect";
-import RoomFilterDropdown from "@/components/eb/EbRoomFilterDropdown";
-import { EbBillDialog, EbConfirmDialog, EbUploadDialog } from "@/components/eb/EbDialogs";
+
+const isMonthlyTenant = (t: any) => (t?.tenantStay ?? "MONTHLY") !== "DAILY";
+
+// ── PERFORMANCE ───────────────────────────────────────────────────────
+// List pages of 10 rows (as required).
+const PAGE_ALL = 10;
+// How many tenant-wise bill requests may be in flight at once.
+const BILL_CONCURRENCY = 6;
+// Rooms (or flats) shown per page. Bill requests are made ONLY for the
+// units on the current page (G1..G10, then G11..G20, ...).
+const UNITS_PER_PAGE = 10;
+
+// Runs `worker` over `items` with at most `limit` running at the same time.
+const runPool = async <T,>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<void>
+) => {
+  let next = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      await worker(item);
+    }
+  });
+  await Promise.all(runners);
+};
+
+// Natural (numeric-aware) compare so room names sort G1, G2, G3 ... G10
+// instead of G1, G10, G2.
+const naturalCompare = (a: any, b: any) =>
+  String(a ?? "").localeCompare(String(b ?? ""), undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+
+// An "informational" row is a DAILY-stay tenant's checkout record: it is
+// shown as-is (settled units/amount vs advance) and never goes through the
+// bill endpoint.
+const isInformationalReading = (reading: any, tenant?: any) => {
+  if (reading?.tenantId == null || reading?.isCheckout !== true) return false;
+  const stay = tenant?.tenantStay ?? reading?.tenantStay ?? "MONTHLY";
+  return stay === "DAILY";
+};
+
+// VACANCY FIX: if nobody was living on this meter at the last saved
+// reading (the room was vacant), the next billing "Previous" is the
+// earliest join reading above it.
+const bumpPastVacancy = (base: number, meterTenants: any[]): number => {
+  const activeAtBase = meterTenants.some(t => {
+    const join = Number(t.joinReading ?? 0);
+    if (!Number.isFinite(join) || join > base) return false;
+    if (t.status === "Checked_Out") {
+      const co = Number(t.checkoutReading);
+      return Number.isFinite(co) && co > base;
+    }
+    return true;
+  });
+  if (activeAtBase) return base;
+
+  const laterJoins = meterTenants
+    .map(t => Number(t.joinReading))
+    .filter(v => Number.isFinite(v) && v > base);
+
+  return laterJoins.length > 0 ? Math.min(...laterJoins) : base;
+};
+
+// One page-unit: a standalone room, a flat (shared meter), or a DAILY
+// tenant's checkout record. Pagination works on these, sorted naturally.
+type BillUnit = {
+  key: string;
+  kind: "info" | "flat" | "room";
+  sortKey: string;
+  r: EBReading;
+};
+
+/* ══════════════════════════════════════════════════════════════════
+   SEARCHABLE SELECT (Room / Flat inside the Add EB Reading dialog)
+   ══════════════════════════════════════════════════════════════════ */
+type SearchableOption = { value: string; label: string; hint?: string };
+
+const SearchableSelect = ({
+  value,
+  onChange,
+  options,
+  placeholder = "Select",
+  searchPlaceholder = "Search...",
+  ariaLabel,
+  disabled = false,
+  emptyText = "No results found",
+  noun = "result",
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  options: SearchableOption[];
+  placeholder?: string;
+  searchPlaceholder?: string;
+  ariaLabel: string;
+  disabled?: boolean;
+  emptyText?: string;
+  noun?: string;
+}) => {
+  const [open, setOpen] = useState(false);
+  const [term, setTerm] = useState("");
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [dropUp, setDropUp] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const trimmed = term.trim().toLowerCase();
+
+  const filtered = useMemo(
+    () => (trimmed
+      ? options.filter(o => o.label.toLowerCase().includes(trimmed))
+      : options),
+    [options, trimmed]
+  );
+
+  const selected = options.find(o => o.value === value);
+
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setTerm("");
+    setActiveIdx(0);
+  }, []);
+
+  const openMenu = () => {
+    if (disabled) return;
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const spaceBelow = window.innerHeight - rect.bottom;
+      setDropUp(spaceBelow < 320 && rect.top > spaceBelow);
+    }
+    const idx = options.findIndex(o => o.value === value);
+    setActiveIdx(idx >= 0 ? idx : 0);
+    setOpen(true);
+  };
+
+  const pick = (v: string) => {
+    onChange(v);
+    closeMenu();
+    triggerRef.current?.focus();
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const handle = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) closeMenu();
+    };
+    document.addEventListener("pointerdown", handle);
+    return () => document.removeEventListener("pointerdown", handle);
+  }, [open, closeMenu]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.preventDefault();
+        closeMenu();
+        triggerRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, closeMenu]);
+
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const el = listRef.current.querySelector<HTMLElement>(`[data-idx="${activeIdx}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [activeIdx, open]);
+
+  useEffect(() => {
+    setActiveIdx(i => Math.min(i, Math.max(filtered.length - 1, 0)));
+  }, [filtered.length]);
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIdx(i => Math.min(i + 1, Math.max(filtered.length - 1, 0)));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIdx(i => Math.max(i - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const item = filtered[activeIdx];
+      if (item) pick(item.value);
+    }
+  };
+
+  return (
+    <div className="eb-ss" ref={wrapRef}>
+      <button
+        type="button"
+        ref={triggerRef}
+        className="eb-ss-trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        disabled={disabled}
+        onClick={() => (open ? closeMenu() : openMenu())}
+      >
+        <span className={`eb-ss-trigger-label ${selected ? "" : "placeholder"}`}>
+          {selected ? selected.label : placeholder}
+        </span>
+        {selected?.hint && <span className="eb-ss-badge">{selected.hint}</span>}
+        <ChevronDown size={16} aria-hidden="true" className={`eb-ss-chevron ${open ? "open" : ""}`} />
+      </button>
+
+      {open && (
+        <div className={`eb-ss-menu ${dropUp ? "up" : ""}`}>
+          <div className="eb-ss-search">
+            <Search size={14} color="#64748b" className="shrink-0" aria-hidden="true" />
+            <input
+              ref={inputRef}
+              type="text"
+              aria-label={searchPlaceholder}
+              placeholder={searchPlaceholder}
+              value={term}
+              onChange={e => { setTerm(e.target.value); setActiveIdx(0); }}
+              onKeyDown={handleKeyDown}
+            />
+            {term && (
+              <button
+                type="button"
+                className="eb-ss-search-clear"
+                aria-label="Clear search"
+                onClick={() => { setTerm(""); setActiveIdx(0); inputRef.current?.focus(); }}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="eb-ss-list" role="listbox" aria-label={ariaLabel} ref={listRef}>
+            {filtered.map((item, idx) => {
+              const isSelected = item.value === value;
+              return (
+                <button
+                  type="button"
+                  key={item.value}
+                  role="option"
+                  aria-selected={isSelected}
+                  data-idx={idx}
+                  className={`eb-ss-item ${isSelected ? "selected" : ""} ${idx === activeIdx ? "active" : ""}`}
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => pick(item.value)}
+                >
+                  <span className="eb-ss-check">{isSelected && <Check size={14} aria-hidden="true" />}</span>
+                  <span className="eb-ss-item-label">{item.label}</span>
+                  {item.hint && <span className="eb-ss-badge">{item.hint}</span>}
+                </button>
+              );
+            })}
+            {filtered.length === 0 && <div className="eb-ss-empty">{emptyText}</div>}
+          </div>
+
+          {filtered.length > 0 && (
+            <div className="eb-ss-footer">
+              {filtered.length} {noun}{filtered.length > 1 ? "s" : ""}
+              {trimmed && options.length !== filtered.length ? ` of ${options.length}` : ""}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ══════════════════════════════════════════════════════════════════
+   SEARCHABLE ROOM FILTER (toolbar "All Rooms" dropdown)
+   ══════════════════════════════════════════════════════════════════ */
+const RoomFilterDropdown = ({
+  value, onChange, options,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  options: Room[];
+}) => {
+  const [open, setOpen] = useState(false);
+  const [term, setTerm] = useState("");
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number }>({ top: 0, left: 0, width: 220 });
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const trimmed = term.trim().toLowerCase();
+
+  const sortedOptions = useMemo(
+    () => [...options].sort((a, b) => naturalCompare(a.roomNumber, b.roomNumber)),
+    [options]
+  );
+
+  const filtered = useMemo(
+    () => (trimmed
+      ? sortedOptions.filter((r) => String(r.roomNumber ?? "").toLowerCase().includes(trimmed))
+      : sortedOptions),
+    [sortedOptions, trimmed]
+  );
+
+  const items = useMemo(
+    () => [
+      ...(trimmed ? [] : [{ id: "all", label: "All Rooms" }]),
+      ...filtered.map((r) => ({ id: String(r.id), label: String(r.roomNumber) })),
+    ],
+    [filtered, trimmed]
+  );
+
+  const selectedLabel =
+    value === "all"
+      ? "All Rooms"
+      : (options.find((r) => String(r.id) === value)?.roomNumber ?? "Room");
+
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setTerm("");
+    setActiveIdx(0);
+  }, []);
+
+  const openMenu = () => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const width = Math.min(Math.max(rect.width, 220), window.innerWidth - 16);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      setMenuPos({ top: rect.bottom + 4, left, width });
+    }
+    setOpen(true);
+  };
+
+  const pick = (id: string) => {
+    onChange(id);
+    closeMenu();
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const handle = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) closeMenu();
+    };
+    document.addEventListener("mousedown", handle);
+    return () => document.removeEventListener("mousedown", handle);
+  }, [open, closeMenu]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onScroll = (e: Event) => {
+      if (listRef.current && e.target instanceof Node && listRef.current.contains(e.target)) return;
+      closeMenu();
+    };
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", closeMenu);
+    return () => {
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", closeMenu);
+    };
+  }, [open, closeMenu]);
+
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const el = listRef.current.querySelector<HTMLElement>(`[data-idx="${activeIdx}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [activeIdx, open]);
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIdx((i) => Math.min(i + 1, Math.max(items.length - 1, 0)));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIdx((i) => Math.max(i - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const item = items[activeIdx];
+      if (item) pick(item.id);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeMenu();
+    }
+  };
+
+  return (
+    <div className="eb-room-dd w-[150px]" ref={wrapRef}>
+      <button
+        type="button"
+        ref={triggerRef}
+        className="eb-room-trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Filter by room"
+        onClick={() => (open ? closeMenu() : openMenu())}
+      >
+        <span className="eb-room-trigger-label">{selectedLabel}</span>
+        <ChevronDown size={16} aria-hidden="true" className={`eb-room-chevron ${open ? "open" : ""}`} />
+      </button>
+
+      {open && (
+        <div className="eb-room-menu" style={{ top: menuPos.top, left: menuPos.left, width: menuPos.width }}>
+          <div className="eb-room-search">
+            <Search size={14} color="#64748b" className="shrink-0" aria-hidden="true" />
+            <input
+              ref={inputRef}
+              type="text"
+              aria-label="Search rooms"
+              placeholder="Search room..."
+              value={term}
+              onChange={(e) => { setTerm(e.target.value); setActiveIdx(0); }}
+              onKeyDown={handleKeyDown}
+            />
+            {term && (
+              <button
+                type="button"
+                className="eb-room-search-clear"
+                aria-label="Clear room search"
+                onClick={() => { setTerm(""); setActiveIdx(0); inputRef.current?.focus(); }}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="eb-room-list" role="listbox" aria-label="Rooms" ref={listRef}>
+            {items.map((item, idx) => {
+              const isSelected = item.id === value;
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  role="option"
+                  aria-selected={isSelected}
+                  data-idx={idx}
+                  className={`eb-room-item ${isSelected ? "selected" : ""} ${idx === activeIdx ? "active" : ""}`}
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => pick(item.id)}
+                >
+                  <span className="eb-room-check">{isSelected && <Check size={14} aria-hidden="true" />}</span>
+                  {item.label}
+                </button>
+              );
+            })}
+            {filtered.length === 0 && (
+              <div className="eb-room-empty">No rooms found</div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const EBReadingsPage = () => {
   const role     = getUserRole()?.toUpperCase();
   const branchId = getBranchId(); // number | null
@@ -2248,25 +2702,99 @@ const EBReadingsPage = () => {
         )}
       </div>
 
-      <EbBillDialog
-        open={billOpen}
-        onOpenChange={setBillOpen}
-        billRoom={billRoom}
-        tenantBills={tenantBills}
-      />
+      {/* ── Bill Dialog */}
+      <Dialog open={billOpen} onOpenChange={setBillOpen}>
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-hidden rounded-2xl p-0 [&>button]:hidden">
+          <div className="relative max-h-[90vh] overflow-y-auto p-6">
+            <DialogClose asChild>
+              <button
+                type="button"
+                aria-label="Close"
+                className="absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </button>
+            </DialogClose>
+            <DialogHeader>
+              <DialogTitle>EB Bill - Room {billRoom}</DialogTitle>
+              <DialogDescription>Tenant wise electricity bill</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3 max-h-[400px] overflow-y-auto">
+              {tenantBills.length === 0 && (
+                <p className="text-sm text-muted-foreground">No tenant bill found</p>
+              )}
+              {tenantBills.map((bill, i) => (
+                <div key={i} className="flex justify-between border p-3 rounded-lg">
+                  <div>
+                    <p className="font-medium">{bill.tenantName || bill.name}</p>
+                    <p className="text-sm text-muted-foreground">{bill.acUser ? "AC User" : "Non-AC User"}</p>
+                  </div>
+                  <div className="font-semibold">₹{Number(bill.amount ?? bill.tenantAmount ?? 0).toFixed(2)}</div>
+                </div>
+              ))}
+            </div>
+            <DialogFooter>
+              <DialogClose asChild><Button variant="outline" className="rounded-lg">Close</Button></DialogClose>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
 
-      <EbUploadDialog
-        open={uploadOpen}
-        onOpenChange={setUploadOpen}
-        isFlatMode={isFlatMode}
-        isRoomMode={isRoomMode}
-        onFileUpload={handleFileUpload}
-      />
+      {/* ── Upload Dialog */}
+      <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
+        <DialogContent className="rounded-2xl p-0 [&>button]:hidden">
+          <div className="relative p-6">
+            <DialogClose asChild>
+              <button
+                type="button"
+                aria-label="Close"
+                className="absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </button>
+            </DialogClose>
+            <DialogHeader>
+              <DialogTitle>{isFlatMode ? "Upload Bulk Flat Reading" : "Upload Bulk Room Reading"}</DialogTitle>
+              <DialogDescription>
+                {isFlatMode
+                  ? "Upload an Excel file with RoomNumber, Previous, Current, AcPrevious, AcCurrent, EbRate columns. Every room of the same flat must carry the same Previous/Current (shared flat meter)."
+                  : isRoomMode
+                    ? "Upload an Excel file with RoomNumber, Previous, Current, EbRate columns."
+                    : "Upload an Excel file with RoomNumber, Previous, Current, AcPrevious, AcCurrent, EbRate columns."}
+              </DialogDescription>
+            </DialogHeader>
+            <Input className="rounded-lg" type="file" accept=".xlsx, .xls" aria-label="Upload EB readings Excel file" onChange={handleFileUpload} />
+            <DialogFooter>
+              <DialogClose asChild><Button variant="outline" className="rounded-lg">Cancel</Button></DialogClose>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
 
-      <EbConfirmDialog
-        state={confirmState}
-        onClose={() => setConfirmState(null)}
-      />
+      <Dialog open={!!confirmState} onOpenChange={(open) => { if (!open) setConfirmState(null); }}>
+        <DialogContent className="max-w-sm rounded-2xl [&>button]:hidden">
+          <DialogHeader>
+            <DialogTitle>{confirmState?.title}</DialogTitle>
+            {confirmState?.description && (
+              <DialogDescription>{confirmState.description}</DialogDescription>
+            )}
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" className="rounded-lg" onClick={() => setConfirmState(null)}>Cancel</Button>
+            <Button
+              variant={confirmState?.danger ? "destructive" : "default"}
+              className={confirmState?.danger ? "rounded-lg bg-red-600 hover:bg-red-700 text-white" : "rounded-lg"}
+              onClick={() => {
+                const action = confirmState?.onConfirm;
+                setConfirmState(null);
+                action?.();
+              }}
+            >
+              {confirmState?.confirmLabel ?? "OK"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
     </div>
   );
