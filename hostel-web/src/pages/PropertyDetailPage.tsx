@@ -176,7 +176,7 @@ export default function PropertyDetailPage() {
   useEffect(() => {
     if (!hostel) return;
     const prevTitle = document.title;
-    document.title = `${hostel.name} | Brindhavanam PG Hostels`;
+    document.title = `${hostel.name} | ZayoStays`;
 
     let meta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
     const created = !meta;
@@ -304,7 +304,7 @@ export default function PropertyDetailPage() {
       {/* ── Header ── */}
       <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-xl border-b border-slate-200/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 sm:h-20 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2.5 sm:gap-3.5 group" aria-label="Brindhavanam home">
+          <Link to="/" className="flex items-center gap-2.5 sm:gap-3.5 group" aria-label="ZayoStays home">
             <div
               className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shadow-sm group-hover:scale-105 transition-transform"
               aria-hidden="true"
@@ -312,7 +312,7 @@ export default function PropertyDetailPage() {
               <Building2 className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
             <span className="text-lg sm:text-2xl font-black tracking-tight text-slate-900">
-              Brindha<span className="text-indigo-600">vanam</span>
+              Zayo<span className="text-indigo-600">Stays</span>
             </span>
           </Link>
           <button
