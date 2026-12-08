@@ -7,7 +7,7 @@ interface EcosystemSectionProps {
 
 const TENANT_STATS = [
   { icon: CheckCircle2, iconClass: "text-emerald-500", value: "0%", label: "Brokerage Fee" },
-  { icon: Users, iconClass: "text-[#6366F1]", value: "1000+", label: "Verified Tenants" },
+  { icon: Users, iconClass: "text-[#6366F1]", value: "1000+", label: "Happy Residents" },
 ];
 
 const OWNER_STATS = [
@@ -40,8 +40,8 @@ const OWNER_FEATURES = [
     desc: "Calculate monthly room rent and electricity splits effortlessly.",
   },
   {
-    title: "Cross-Hostel ID Screening",
-    desc: "Verify prospective tenants by phone or ID across partners.",
+    title: "Room, Floor & Bed Inventory",
+    desc: "Track live occupancy and vacancies across branches in real time.",
   },
   {
     title: "Direct Marketplace Tour Leads",
@@ -107,7 +107,7 @@ export default function EcosystemSection({ onNavigate }: EcosystemSectionProps) 
               <p className="text-xs sm:text-sm text-[#575454] leading-relaxed max-w-xl">
                 {isTenant
                   ? "Finding a trusted hostel stay has never been easier. ZayoStays gives tenants verified Ladies, Gents, and Co-Living properties across Chennai with transparent monthly pricing, real room photos, Wi-Fi, dining, and guided visits."
-                  : "Running a hostel business has never been smoother. Digitize tenant admissions, automated rent & EB billing, expenses, and multi-branch teams while screening prospective tenants across the ZayoStays partner network."}
+                  : "Running a hostel business has never been smoother. Digitize tenant admissions, automated rent & EB billing, expenses, and multi-branch teams from one unified dashboard."}
               </p>
             </div>
 
@@ -120,7 +120,7 @@ export default function EcosystemSection({ onNavigate }: EcosystemSectionProps) 
                 {isTenant ? "Get Started Now" : "Explore Owner Portal"}
               </button>
 
-              {isTenant ? (
+              {isTenant && (
                 <a
                   href="https://wa.me/919884825258"
                   target="_blank"
@@ -130,15 +130,6 @@ export default function EcosystemSection({ onNavigate }: EcosystemSectionProps) 
                   <MessageCircle className="w-3.5 h-3.5" />
                   <span>WhatsApp Support</span>
                 </a>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onNavigate("/verification-network")}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0095CE] hover:text-[#00AEEF] transition-colors cursor-pointer"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Verification Network</span>
-                </button>
               )}
             </div>
           </div>

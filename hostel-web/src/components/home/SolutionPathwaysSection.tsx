@@ -236,9 +236,9 @@ export default function SolutionPathwaysSection({
 
       {/* Pathway Milestone 03 */}
       <div
-        id="solution-verification"
+        id="solution-community"
         className={`scroll-mt-28 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center bg-[#F1F9FA] p-5 sm:p-8 rounded-3xl border transition-all duration-300 ${
-          activeHighlight === "solution-verification"
+          activeHighlight === "solution-community"
             ? "ring-2 ring-[#00AEEF] border-[#00AEEF] shadow-lg"
             : "border-[#BAD8DA]"
         }`}

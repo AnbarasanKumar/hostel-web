@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import {
   getHostels,
   fetchAllPages,
+  
   getHostelImagesBatch,
   getPublicStartingPrices,
   getPublicRoomTypesForHostel,
@@ -267,7 +268,7 @@ export default function HomePage() {
               </h1>
 
               <p className="text-sm sm:text-base text-[#575454] font-medium leading-[1.9] max-w-2xl">
-                A complete platform for hostel owners and residents — management software, responsible resident verification, and a high-intent hostel marketplace with admission leads.
+                A complete platform for hostel owners and residents — management software and a high-intent hostel marketplace with admission leads.
               </p>
 
               <div className="pt-2 space-y-4 max-w-2xl">
@@ -474,12 +475,12 @@ export default function HomePage() {
                 alt: "Hostel Marketplace and Rooms",
               },
               {
-                targetId: "solution-verification",
-                step: "03 · Verification",
-                title: "Verify a Resident",
-                subtitle: "Resident Verification Network",
-                image: "/images/dock-verify.jpg",
-                alt: "Resident Verification Shield Check-In",
+                targetId: "solution-community",
+                step: "03 · Community",
+                title: "Connect with Residents",
+                subtitle: "Friendly Roommates & Community",
+                image: "/images/login-home-students.jpg",
+                alt: "Tenant Community and Roommates",
               },
             ].map((item) => (
               <button
@@ -693,7 +694,7 @@ export default function HomePage() {
             <div className="max-w-sm flex flex-col items-center lg:items-start">
               <BrandLogo variant="resort" size="lg" />
               <p className="text-xs sm:text-[13px] text-[#575454] mt-4 leading-relaxed font-normal">
-                A complete platform for hostel owners and residents — management software, responsible resident verification, and a high-intent hostel marketplace with admission leads.
+                A complete platform for hostel owners and residents — management software and a high-intent hostel marketplace with admission leads.
               </p>
               <div className="mt-4 flex flex-wrap justify-center lg:justify-start gap-2.5">
                 <a
@@ -721,7 +722,6 @@ export default function HomePage() {
                 <ul className="space-y-2.5 text-[#575454] font-medium">
                   <li><button type="button" onClick={() => navigate("/find-hostels")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Find Hostels</button></li>
                   <li><button type="button" onClick={() => navigate("/for-hostel-owners")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">For Hostel Owners</button></li>
-                  <li><button type="button" onClick={() => navigate("/verification-network")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Verification Network</button></li>
                   <li><button type="button" onClick={() => navigate("/contact")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Contact Support</button></li>
                 </ul>
               </div>
@@ -752,7 +752,6 @@ export default function HomePage() {
           <div className="pt-8 flex flex-col sm:flex-row items-center justify-between text-xs text-[#575454]">
             <p>&copy; {new Date().getFullYear()} ZayoStays Managed Residences. All rights reserved.</p>
             <div className="flex items-center gap-6 mt-4 sm:mt-0">
-              <button type="button" onClick={() => navigate("/verification-network")} className="hover:text-[#00AEEF] cursor-pointer transition-colors">Trust &amp; Verification</button>
               <button type="button" onClick={() => navigate("/find-hostels")} className="hover:text-[#00AEEF] cursor-pointer transition-colors">All Hostels</button>
               <button type="button" onClick={() => navigate("/contact")} className="hover:text-[#00AEEF] cursor-pointer transition-colors">Help &amp; Support</button>
             </div>

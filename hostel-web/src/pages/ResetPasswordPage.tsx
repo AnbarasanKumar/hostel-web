@@ -60,7 +60,7 @@ export default function ResetPasswordPage() {
       heroImage="/images/login-home-students.jpg"
       heroAlt="ZayoStays Hostel Residence"
       heroTitle="Smart hostel living and operations built for modern tenant communities"
-      heroDescription="Set a strong new password to protect your ZayoStays hostel dashboard, billing records, and resident verification tools."
+      heroDescription="Set a strong new password to protect your ZayoStays hostel dashboard, billing records, and property operations."
     >
       <div className="text-center space-y-1.5">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E6F7FE] text-[#0095CE] text-[11px] font-bold tracking-wide uppercase mb-1">

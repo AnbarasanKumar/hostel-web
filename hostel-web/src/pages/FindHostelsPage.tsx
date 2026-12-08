@@ -55,9 +55,9 @@ const INCLUSION_HIGHLIGHTS = [
   },
   {
     icon: ShieldCheck,
-    title: "Verified Community & Security",
+    title: "Safe & Well-Managed Security",
     description:
-      "CCTV coverage in common areas, digital resident screening, and responsive warden/support assistance.",
+      "CCTV coverage in common areas, controlled entry access, and responsive warden/support assistance.",
   },
 ];
 

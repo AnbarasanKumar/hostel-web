@@ -50,10 +50,10 @@ const OWNER_MODULES = [
   },
   {
     icon: ShieldCheck,
-    title: "Resident Verification Access",
+    title: "Notice Period & Checkouts",
     description:
-      "Screen prospective tenants by phone or ID proof before admission to reduce rent defaults and property misconduct.",
-    points: ["Cross-hostel fraud check", "Absconded flag alerts", "Proof-backed reports"],
+      "Manage tenant notice periods cleanly, automate final EB meter settlements, and export checkout reports.",
+    points: ["Notice period tracking", "Final EB settlement", "Checkout PDF reports"],
   },
   {
     icon: ClipboardCheck,
@@ -75,7 +75,7 @@ const ONBOARDING_STEPS = [
     step: "02",
     title: "Enable Billing & Team Roles",
     description:
-      "Assign wardens or managers custom permissions, automate rent & EB reminders, and verify incoming tenants.",
+      "Assign wardens or managers custom permissions, automate rent & EB reminders, and streamline resident onboarding.",
   },
   {
     step: "03",
@@ -138,7 +138,7 @@ export default function ForHostelOwnersPage() {
             </h1>
 
             <p className="text-sm sm:text-base text-[#575454] font-medium leading-relaxed max-w-2xl">
-              Streamline rooms, rent, electricity billing, expenses, and staff workflows while growing admissions through the ZayoStays marketplace and safeguarding every stay with our Verification Network.
+              Streamline rooms, rent, electricity billing, expenses, and staff workflows while growing admissions through the ZayoStays marketplace.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -194,7 +194,7 @@ export default function ForHostelOwnersPage() {
                     All-in-One Operations Suite
                   </div>
                   <div className="text-xs sm:text-sm font-extrabold text-[#343434] mt-0.5">
-                    Rooms · Rent · EB · Verification · Leads
+                    Rooms · Rent · EB · Expenses · Leads
                   </div>
                 </div>
                 <span className="w-9 h-9 rounded-xl bg-[#DEF4FC] text-[#00AEEF] flex items-center justify-center shrink-0">

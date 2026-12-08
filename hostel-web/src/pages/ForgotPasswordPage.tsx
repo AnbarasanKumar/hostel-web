@@ -53,7 +53,7 @@ export default function ForgotPasswordPage() {
       heroImage="/images/login-home-students.jpg"
       heroAlt="ZayoStays Hostel Residence"
       heroTitle="Smart hostel living and operations built for modern tenant communities"
-      heroDescription="Recover access to your ZayoStays workspace in seconds and keep managing room occupancy, rent billing, and resident verification seamlessly."
+      heroDescription="Recover access to your ZayoStays workspace in seconds and keep managing room occupancy, rent billing, and daily operations seamlessly."
     >
       <div className="text-center space-y-1.5">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E6F7FE] text-[#0095CE] text-[11px] font-bold tracking-wide uppercase mb-1">

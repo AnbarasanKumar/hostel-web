@@ -14,7 +14,7 @@ export default function PublicFooter() {
             <div className="max-w-sm flex flex-col items-center lg:items-start">
               <BrandLogo variant="resort" size="lg" />
               <p className="text-xs sm:text-[13px] text-[#575454] mt-4 leading-relaxed">
-                A complete platform for hostel owners and residents — management software, responsible resident verification, and a high-intent hostel marketplace.
+                A complete platform for hostel owners and residents — management software and a high-intent hostel marketplace.
               </p>
               <a
                 href="tel:+919884825258"
@@ -56,15 +56,6 @@ export default function PublicFooter() {
                       className="hover:text-[#00AEEF] transition-colors cursor-pointer"
                     >
                       For Hostel Owners
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => navigate("/verification-network")}
-                      className="hover:text-[#00AEEF] transition-colors cursor-pointer"
-                    >
-                      Verification Network
                     </button>
                   </li>
                   <li>

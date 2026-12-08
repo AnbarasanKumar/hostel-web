@@ -19,10 +19,6 @@ const FAQS = [
     a: "Click Book Visit on any residence card to pick a date and time slot in seconds, or message our support team directly on WhatsApp (+91 98848 25258) for immediate guidance.",
   },
   {
-    q: "How does the ZayoStays Tenant Verification Network work?",
-    a: "Authorized partner hostels can verify prospective tenants by phone number or ID proof before admission to check for prior pending dues, absconding flags, or proof-backed records.",
-  },
-  {
     q: "How can hostel owners list rooms and use the management software?",
     a: "Visit our For Hostel Owners page or open the Portal Login to get started. Our onboarding team sets up branches, room categories, automated rent/EB billing, and digital tenant check-ins.",
   },

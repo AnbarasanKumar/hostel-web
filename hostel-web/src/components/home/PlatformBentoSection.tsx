@@ -8,7 +8,7 @@ interface PlatformBentoSectionProps {
   onExploreRooms: () => void;
 }
 
-/** 2x2 pastel Bento showcase highlighting software, leads, verification, and stays. */
+/** Pastel Bento showcase highlighting software, leads, and zero-brokerage stays. */
 export default function PlatformBentoSection({
   onNavigateLogin,
   onExploreRooms,
@@ -23,10 +23,10 @@ export default function PlatformBentoSection({
           </span>
           <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight leading-tight text-[#343434] sm:whitespace-nowrap">
             Software, Leads &amp;{" "}
-            <span className="text-[#00AEEF]">Verified Tenant Stays</span>
+            <span className="text-[#00AEEF]">Zero-Brokerage Stays</span>
           </h2>
           <p className="text-xs sm:text-sm text-[#575454] mt-3 leading-relaxed max-w-2xl mx-auto">
-            Explore how ZayoStays brings digital hostel software, instant tenant admission leads, and verified tenant safety together in one simple experience.
+            Explore how ZayoStays brings digital hostel software, instant tenant admission leads, and comfortable zero-brokerage stays together in one simple experience.
           </p>
         </div>
 
@@ -204,78 +204,16 @@ export default function PlatformBentoSection({
             </div>
           </div>
 
-          {/* 03 · Bottom-Left Card: Verify Tenant */}
-          <div className="bg-[#DCF0D5] rounded-3xl px-6 sm:px-9 py-7 flex flex-col justify-between gap-5 border border-[#CBE4C2] relative overflow-hidden">
-            <div className="relative py-4 w-full flex flex-col justify-center select-none">
-              <div className="absolute inset-0 grid grid-cols-6 pointer-events-none">
-                <div className="border-r border-[#C4DFBA]/70 h-full" />
-                <div className="border-r border-[#C4DFBA]/70 h-full" />
-                <div className="border-r border-[#C4DFBA]/70 h-full" />
-                <div className="border-r border-[#C4DFBA]/70 h-full" />
-                <div className="border-r border-[#C4DFBA]/70 h-full" />
-                <div className="h-full" />
-              </div>
-
-              <div className="relative z-10 space-y-3.5">
-                <div className="flex justify-start pl-3 sm:pl-8">
-                  <div className="px-4 py-2 rounded-full bg-[#DCF0D5]/95 border border-[#9EC690] shadow-2xs flex items-center gap-2.5">
-                    <span className="w-4 h-4 rounded-full bg-gradient-to-tr from-[#F97316] to-[#FDBA74] ring-2 ring-white/70" />
-                    <span className="text-xs font-bold text-[#143D1B]">Aadhaar &amp; Phone ID</span>
-                  </div>
-                </div>
-                <div className="flex justify-end pr-2 sm:pr-6">
-                  <div className="px-4 py-2 rounded-full bg-[#DCF0D5]/95 border border-[#9EC690] shadow-2xs flex items-center gap-2.5">
-                    <span className="w-4 h-4 rounded-full bg-gradient-to-tr from-[#22C55E] to-[#86EFAC] ring-2 ring-white/70" />
-                    <span className="text-xs font-bold text-[#143D1B]">Zero Pending Dues</span>
-                  </div>
-                </div>
-                <div className="flex justify-center pl-4">
-                  <div className="px-4 py-2 rounded-full bg-[#DCF0D5]/95 border border-[#9EC690] shadow-2xs flex items-center gap-2.5">
-                    <span className="w-4 h-4 rounded-full bg-gradient-to-tr from-[#00AEEF] to-[#93C5FD] ring-2 ring-white/70" />
-                    <span className="text-xs font-bold text-[#143D1B]">Safe Hostel Match</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="text-center max-w-md mx-auto">
-              <h3 className="text-2xl sm:text-[26px] font-extrabold text-[#113318] tracking-tight">
-                Verify Tenant
-              </h3>
-              <p className="text-xs sm:text-[13px] text-[#325938] mt-2 leading-relaxed">
-                Responsible phone &amp; ID verification plus peer safety insights for tenants and families alike.
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-1.5 mt-3">
-                {["1000+ Verified", "Clean Record Check", "Trusted Community"].map((chip) => (
-                  <span
-                    key={chip}
-                    className="px-2.5 py-1 rounded-full bg-white/75 border border-[#BBDCAE] text-[10px] font-bold text-[#143D1B]"
-                  >
-                    ✓ {chip}
-                  </span>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={onNavigateLogin}
-                className={BENTO_LEARN_MORE_BTN_CLASS}
-              >
-                <span>Learn more</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* 04 · Bottom-Right Card: Zero-Brokerage Stays */}
-          <div className="bg-[#FCEBF5] rounded-3xl pt-7 px-6 sm:px-9 pb-0 overflow-hidden flex flex-col justify-between gap-4 border border-[#F5D6E8]">
-            <div className="text-center max-w-md mx-auto">
+          {/* 03 · Bottom Full-Width Card: Zero-Brokerage Stays */}
+          <div className="md:col-span-2 bg-[#FCEBF5] rounded-3xl pt-7 px-6 sm:px-9 pb-0 overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-end gap-6 border border-[#F5D6E8]">
+            <div className="lg:col-span-5 text-center lg:text-left pb-7 max-w-md mx-auto lg:mx-0">
               <h3 className="text-2xl sm:text-[26px] font-extrabold text-[#1E293B] tracking-tight">
                 Zero-Brokerage Stays
               </h3>
               <p className="text-xs sm:text-[13px] text-[#644858] mt-2 leading-relaxed">
                 Give tenants crystal-clear monthly pricing, verified room photos, and standardized stay rules with direct owner visits.
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-1.5 mt-3">
+              <div className="flex flex-wrap items-center justify-center lg:justify-start gap-1.5 mt-3">
                 {["10+ Partner Hostels", "No Middleman Fee", "Transparent Pricing"].map((chip) => (
                   <span
                     key={chip}
@@ -295,7 +233,7 @@ export default function PlatformBentoSection({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-3 items-end select-none">
+            <div className="lg:col-span-7 grid grid-cols-3 gap-3 items-end select-none">
               {[
                 {
                   accent: "via-[#FB923C]",
