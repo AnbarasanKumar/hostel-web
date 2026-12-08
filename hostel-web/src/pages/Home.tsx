@@ -523,7 +523,7 @@ export default function HomePage() {
         <div className="max-w-5xl mx-auto grid grid-cols-1 sm:grid-cols-3 gap-6 sm:gap-8 text-center">
           {[
             { icon: Building2, value: "10+", label: "Hostel Partners" },
-            { icon: Users, value: "1000+", label: "Verified Residents" },
+            { icon: Users, value: "1000+", label: "Happy Residents" },
             { icon: MapPin, value: "5+", label: "Locations (Chennai)" },
           ].map((stat) => {
             const Icon = stat.icon;
@@ -772,3 +772,4 @@ export default function HomePage() {
     </div>
   );
 }
+
