@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import {
   getHostels,
   fetchAllPages,
-
   getHostelImagesBatch,
   getPublicStartingPrices,
   getPublicRoomTypesForHostel,
