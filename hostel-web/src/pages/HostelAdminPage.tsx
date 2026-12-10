@@ -7,7 +7,8 @@ import {
 import { HostelAdmin } from "@/lib/types";
 import AdminPermissionsDrawer from "@/components/AdminPermissionsDrawer";
 import { usePendingUpgradeRequests, PendingRequestRow } from "@/components/HostelUpgradeRequests";
-import { toProfileForm, validateProfile, profilePayload } from "@/components/HostelProfileFields";
+import { toProfileForm, validateProfile, profilePayload ,emptyProfile, categoryLabel,} from "@/components/HostelProfileFields";
+
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -29,6 +30,7 @@ import {
   FormStep,
   CombinedForm,
   EMPTY_FORM,
+  EMPTY_BM,  
   EditCombinedForm,
   EMPTY_EDIT_FORM,
   STATUS_ACTIONS,

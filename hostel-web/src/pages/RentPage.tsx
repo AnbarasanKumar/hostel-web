@@ -64,17 +64,14 @@ import { RENT_PAGE_CSS } from "@/components/rent/rentPageStyles";
    5. Lookups use Maps (O(1)) instead of Array.find / filter per row.
    6. Search typing is deferred so it never blocks the UI.
 
-   DAILY TENANT BILLING (NEW FIX)
+   DAILY TENANT BILLING
    A daily-stay tenant is billed as:
        RENT  = daily rent only (days x per-day, e.g. 29 x 250 = 7,250)
        EB    = max(advance EB, actual EB used)
        TOTAL = RENT + EB + damage + pending
        PAID  = what was collected at check-in (tenant.totalAmount, e.g. 7,500)
-   Previously TOTAL left the advance EB out (7,250) while RENT / PAID used
-   tenant.totalAmount (7,500). Now RENT 7,250, EB 250, TOTAL 7,500, PAID 7,500,
-   PENDING 0. If the real EB later exceeds the advance, TOTAL grows and only
-   the extra shows as pending. Applied to the three daily-row builders:
-   ebRows, informationalRows and missingActiveRows (safety net).
+   Applied to the three daily-row builders: ebRows, informationalRows and
+   missingActiveRows (safety net).
 
    CHECK-IN MONTH: ADVANCE + REGISTRATION FEES
    In a tenant's check-in month the row shows what the tenant really
@@ -83,12 +80,20 @@ import { RENT_PAGE_CSS } from "@/components/rent/rentPageStyles";
                  (+ any tenant pending left over that is not part of these)
        PAID    = (advance + registration + rent) - tenant pending at check-in
        PENDING = TOTAL - PAID
-   • Generated record : advance / registration come from the Rent record
-       (Rent.advanceAmount / Rent.registrationFeeAmount, set by the backend).
-   • Not generated yet: they are PREVIEWED from the tenant (Tenant.advance /
-       Tenant.registrationFees) so the row does not jump when Generate is clicked.
+   • Generated record : advance / registration come from the Rent record.
+   • Not generated yet: they are PREVIEWED from the tenant.
    • Advance is a refundable deposit: if you sum TOTAL as "rent income" anywhere,
      subtract advanceAmount there.
+
+   OVERPAYMENT CREDIT (NEW)
+   If a tenant pays more than a bill (e.g. 9,500 on 9,255) the backend keeps the
+   extra (245) as Rent.excessAmount on that bill and applies it to the NEXT
+   bill when it is generated (Rent.creditApplied, included in paidAmount):
+       Dec : total 9,255  paid 9,255  (+245 extra -> next month)
+       Jan : total 9,255  paid   245  pending 9,010
+   • Generated bill : paidAmount already contains the credit, nothing to add.
+   • Not generated  : the credit is PREVIEWED here (getAvailableCredit) so the
+     row already shows the reduced pending before "Generate" is pressed.
 
    GENERATE
    Every row without a rent record has an ACTIVE "Generate" button,
@@ -98,25 +103,26 @@ import { RENT_PAGE_CSS } from "@/components/rent/rentPageStyles";
    ALL ACTIVE TENANTS ARE LISTED
    A final "missing active tenants" pass adds a row for every Active
    tenant that is still uncovered. Such rows are billed WITHOUT EB (EB cell
-   shows "—") until the EB bill returns a share for the tenant
-   (daily tenants show their advance EB).
+   shows "—") until the EB bill returns a share for the tenant.
 
    EXCEL REPORT (room-wise, one row per bed)
-   "Download Report" exports in the layout of the hostel Google Sheet:
-     R.no | S.no | Name | Phone | Join Date | Previous Reading |
-     Current Reading | Monthly Rent | EB Amount | Damage | Previous Due |
-     Amount | Paid | Balance
-   Amount / Paid follow the table (row.total / row.paid), so the daily fix
-   flows into the report automatically.
-   It needs the `xlsx` (SheetJS) package:  npm install xlsx
+   Needs the `xlsx` (SheetJS) package:  npm install xlsx
 
    PENDING AMT FIX
    Tenant.pendingAmount is loaded for the current month AND for each
    tenant's own check-in month (when no rent record has been generated yet).
 
-   EB CARRY-OVER (matches the EB Readings page)
-   An ACTIVE tenant whose month was never billed moves into the NEXT
-   month's row once that month has an EB reading.
+   EB CARRY-OVER (FIXED: matches the EB Readings page)
+   An ACTIVE tenant whose month was never billed is hidden from that month
+   ONLY once the NEXT month's rent has actually been GENERATED (that bill
+   absorbed this month's EB). A later month merely having an EB reading no
+   longer hides the earlier month, so e.g. November stays visible with a
+   Generate button, and its EB is carried into December only until November
+   is generated.
+
+   TRANSFERRED TENANTS
+   A tenant who moved room (e.g. Amal: Room Transfer -> Room Transfer 1) keeps
+   his EB bill in the room whose meter produced it (roomJob filter).
 
    DUE COLUMN (Business Model)
      • FIXED_DUE → DUE column shown; due is added to TOTAL.
@@ -124,8 +130,23 @@ import { RENT_PAGE_CSS } from "@/components/rent/rentPageStyles";
 
    WHOLE RUPEES (payment fix)
    Every amount on this page is rounded to whole rupees, and a payment must
-   be a whole number of rupees that does not exceed the rounded outstanding.
+   be a whole number of rupees. An amount ABOVE the outstanding is allowed now:
+   the extra becomes credit for the next month.
    ══════════════════════════════════════════════════════════════════ */
+
+// When an EB bill exists for a tenant in a month BEFORE his check-in month
+// (e.g. Aravind joined 8 Dec but the Nov reading of his room is assigned to
+// him), show it as an EB-only row (rent 0) so it can be generated, and carry
+// it into the next month until it is generated. Set to false to hide such EB.
+const BILL_EB_BEFORE_CHECKIN = true;
+
+// false (default): every month shows ONLY its own EB (same as the EB Readings
+// page: Dec = Anbu 520, Amal 455, Aravind 975). An ungenerated month keeps its
+// own row; once generated, an unpaid balance flows into the next month's
+// PREVIOUS DUE column. true: the old behaviour, where an ungenerated month's EB
+// is added into the next month's EB ("incl. Nov ₹325") and hidden once the next
+// month is generated.
+const CARRY_UNBILLED_EB = false;
 
 const BIG_PAGE = 10;      // rows per request when loading whole lists
 const EB_CONCURRENCY = 6;  // parallel EB-bill requests (browser limit is ~6/host)
@@ -239,7 +260,7 @@ const RentPage = () => {
   const ebLoading =
     !isFuturePeriod &&
     rooms.length > 0 &&
-    (!ebBillsMap.has(ebKey) || !ebBillsMap.has(prevKey));
+    (!ebBillsMap.has(ebKey) || (CARRY_UNBILLED_EB && !ebBillsMap.has(prevKey)));
 
   /* ── O(1) lookup indexes (replace Array.find / filter inside row loops) ── */
   const roomById = useMemo(() => {
@@ -320,11 +341,15 @@ const RentPage = () => {
 
   /* ── EB BILLS USED BY THE PAGE (after carry-over) ──
      • DEFER: an ACTIVE monthly tenant whose selected-month rent is not
-       generated AND whose next month already has an EB reading is hidden
-       here; his share moves into the next month (e.g. Balaji in October).
+       generated AND whose NEXT month's rent IS ALREADY GENERATED is hidden
+       here: the next month's bill already absorbed this month's EB, so showing
+       it again would bill it twice. (Previously this was triggered by the next
+       month merely having an EB reading, which made a month like November
+       permanently un-generatable.)
      • CARRY: an ACTIVE monthly tenant whose previous-month rent was never
        generated gets last month's EB added on top of this month's EB
-       (e.g. Balaji in November: ₹1,567 + ₹1,040 = ₹2,607).
+       (e.g. Balaji in November: ₹1,567 + ₹1,040 = ₹2,607). The carry stops
+       as soon as the previous month is generated.
      Checked-out tenants are never moved (Mani stays in October). */
   // Is there a saved EB reading for this room's meter (flat meter for flat
   // rooms) in the SELECTED month? Informational (daily-tenant) readings don't count.
@@ -354,20 +379,12 @@ const RentPage = () => {
         .filter((x) => Number(x.rentMonth) === prevMonth && Number(x.rentYear) === prevYear)
         .map((x) => Number(x.tenantId))
     );
-
-    // Does this tenant's flat / room have a reading saved for the NEXT month?
-    const nextMonthHasReading = (tenant: Tenant): boolean => {
-      const room = roomById.get(String(tenant.roomId));
-      return allEBReadings.some(
-        (x: any) =>
-          Number(x.month) === nextMonth &&
-          Number(x.year) === nextYear &&
-          x.isCheckout !== true &&
-          (room?.flatId != null
-            ? Number(x.flatId) === Number(room.flatId)
-            : Number(x.roomId) === Number(tenant.roomId))
-      );
-    };
+    // Tenants whose NEXT month rent is already generated (it absorbed this month's EB).
+    const billedNext = new Set(
+      rents
+        .filter((x) => Number(x.rentMonth) === nextMonth && Number(x.rentYear) === nextYear)
+        .map((x) => Number(x.tenantId))
+    );
 
     const out: EBBillRow[] = [];
     for (const b of rawEbBills) {
@@ -382,11 +399,19 @@ const RentPage = () => {
       const movable =
         !!tenant && tenant.status !== "Checked_Out" && tenant.tenantStay !== "DAILY";
 
-      if (movable && !billedThis.has(tid) && nextMonthHasReading(tenant!)) {
-        continue; // this month's share is billed in the next month
+      // Hide only if the next month's generated bill already absorbed this EB.
+      if (CARRY_UNBILLED_EB && movable && !billedThis.has(tid) && billedNext.has(tid)) {
+        continue;
       }
 
-      if (movable && !billedPrev.has(tid)) {
+      // Never carry a previous month's EB onto a tenant who only joined AFTER
+      // that month (e.g. Aravind joined in Dec, so Nov's ₹1,300 is not his).
+      if (
+        CARRY_UNBILLED_EB &&
+        movable &&
+        !billedPrev.has(tid) &&
+        (BILL_EB_BEFORE_CHECKIN || !checkedInAfterMonth(tenant!.checkInDate, prevMonth, prevYear))
+      ) {
         const pb = prevBills.find((p: any) => Number(p.tenantId) === tid) as any;
         const amt = Number(pb?.amount ?? 0);
         if (pb && amt > 0) {
@@ -544,6 +569,10 @@ const RentPage = () => {
 
   // Whole rupees: the rent shown / billed never carries paise.
   const resolveTenantRent = (tenantId: number, room?: Room, forMonth = month, forYear = year): number => {
+    // Before the tenant joined there is no rent (only EB can exist for that month).
+    const joined = tenantMap.get(Number(tenantId));
+    if (joined?.checkInDate && checkedInAfterMonth(joined.checkInDate, forMonth, forYear)) return 0;
+
     const cyc = getCyclePreview(tenantId, room, forMonth, forYear);
     if (cyc) return Math.round(cyc.rentAmount);
 
@@ -1002,7 +1031,13 @@ const RentPage = () => {
 
           return bills
             .filter((b: any) => {
-              if (b.tenantId != null) return roomTenantIds.has(Number(b.tenantId));
+              if (b.tenantId != null) {
+                if (roomTenantIds.has(Number(b.tenantId))) return true;
+                // Transferred tenant: the bill belongs to the room whose meter
+                // produced it (e.g. Amal's Nov EB from "Room Transfer").
+                const echoed = extractRoomNumber(b);
+                return !!echoed && echoed === room.roomNumber;
+              }
               const echoedRoomNumber = extractRoomNumber(b);
               if (echoedRoomNumber) return echoedRoomNumber === room.roomNumber;
               return false;
@@ -1026,21 +1061,49 @@ const RentPage = () => {
         ...standaloneRooms.map(roomJob),
       ];
 
-      // Merge job results in job order and drop duplicate tenants.
+      // Merge job results in job order.
+      // • The same tenant twice from the SAME job is a plain duplicate → dropped.
+      // • The same tenant from DIFFERENT jobs is a transferred tenant (old-room
+      //   share + new-room share, e.g. Amal in Dec: ₹130 + ₹325 = ₹455). The
+      //   shares are ADDED and shown as ONE row in the tenant's CURRENT room.
+      // A fresh copy is made on every call, so partial (progressive) merges
+      // never accumulate twice.
       const merge = (results: (EBBillRow[] | undefined)[]): EBBillRow[] => {
-        const seen = new Set<number>();
+        const byTenant = new Map<number, { row: any; jobs: Set<number> }>();
         const out: EBBillRow[] = [];
-        for (const list of results) {
-          if (!list) continue;
+        results.forEach((list, jobIdx) => {
+          if (!list) return;
           for (const b of list as any[]) {
-            if (b.tenantId != null) {
-              const tid = Number(b.tenantId);
-              if (seen.has(tid)) continue;
-              seen.add(tid);
+            if (b.tenantId == null) {
+              out.push(b);
+              continue;
             }
-            out.push(b);
+            const tid = Number(b.tenantId);
+            const hit = byTenant.get(tid);
+            if (!hit) {
+              const row = { ...b };
+              byTenant.set(tid, { row, jobs: new Set([jobIdx]) });
+              out.push(row);
+              continue;
+            }
+            if (hit.jobs.has(jobIdx)) continue; // duplicate inside one job
+            hit.jobs.add(jobIdx);
+
+            hit.row.amount = Number(hit.row.amount ?? 0) + Number(b.amount ?? 0);
+            hit.row.unitsConsumed =
+              Number(hit.row.unitsConsumed ?? 0) + Number(b.unitsConsumed ?? 0);
+
+            const cur = tenantRoomLookup.get(tid);
+            if (cur) {
+              hit.row.roomNumber = cur.roomNumber;
+              hit.row.roomId = Number(cur.id);
+              hit.row.flatNumber =
+                (cur as any).flatNumber ||
+                (cur as any).flatName ||
+                hit.row.flatNumber;
+            }
           }
-        }
+        });
         return out;
       };
 
@@ -1098,7 +1161,7 @@ const RentPage = () => {
     };
 
     ensureEB(month, year);
-    ensureEB(prevMonth, prevYear);
+    if (CARRY_UNBILLED_EB) ensureEB(prevMonth, prevYear);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rooms, tenants, month, year, isFuturePeriod]);
 
@@ -1179,6 +1242,20 @@ const RentPage = () => {
     return { previousPending, prevUnpaidRents };
   };
 
+  /* Unused overpaid credit from EARLIER months of this tenant.
+     e.g. Dec: paid 9,500 on 9,255 -> Rent.excessAmount = 245 waits for January.
+     The backend consumes it (and lowers excessAmount) the moment the next bill
+     is generated, so a generated bill never double-counts it: its paidAmount
+     already contains the credit. This is only used to PREVIEW rows that are
+     not generated yet. */
+  const getAvailableCredit = (tenantId: number): number => {
+    const viewIdx = year * 12 + month;
+    return (rentsByTenant.get(tenantId) ?? []).reduce((sum, r) => {
+      const idx = Number(r.rentYear) * 12 + Number(r.rentMonth);
+      return idx < viewIdx ? sum + Math.round(Number((r as any).excessAmount ?? 0)) : sum;
+    }, 0);
+  };
+
   const previousMonthsLabel = (rs: Rent[]): string =>
     [...rs]
       .sort(
@@ -1236,7 +1313,10 @@ const RentPage = () => {
         room?.id
       );
 
-      if (!rentRecord && checkedInAfterMonth(tenant?.checkInDate, month, year)) {
+      // Month is BEFORE the tenant's check-in month: normally no row. If an EB
+      // bill exists for him anyway, keep an EB-only row (rent 0, no due).
+      const preCheckIn = checkedInAfterMonth(tenant?.checkInDate, month, year);
+      if (!rentRecord && preCheckIn && !(BILL_EB_BEFORE_CHECKIN && Number(b.amount ?? 0) > 0)) {
         return null;
       }
 
@@ -1307,7 +1387,10 @@ const RentPage = () => {
       displayEB = Math.round(displayEB);
 
       const displayRent   = rentRecord ? recordRent   : rentPerBed;
-      const due = resolveTenantDue(Number(b.tenantId), room, rentRecord);
+      const due =
+        preCheckIn && !rentRecord
+          ? NO_DUE_RESULT
+          : resolveTenantDue(Number(b.tenantId), room, rentRecord);
       const dueAmt = Math.round(due.dueAmount);
       const displayDamage = rentRecord
         ? recordDamage
@@ -1370,9 +1453,18 @@ const RentPage = () => {
         : rentPerBed + displayEB + displayDamage + dueAmt + recordAdvance + recordReg) +
         tenantPendingAmt + pendingPaid;
 
+      // Credit from an EARLIER overpayment. A generated bill already carries it
+      // inside paidAmount; a bill that is not generated yet gets a preview here.
+      const creditPreview = rentRecord
+        ? 0
+        : Math.min(
+            getAvailableCredit(Number(b.tenantId)),
+            Math.max(0, displayTotal - Math.round(rentCredit))
+          );
+
       const currentPaid   = rentRecord
         ? Math.round(Number(rentRecord.paidAmount || 0)) + pendingPaid
-        : Math.round(rentCredit);
+        : Math.round(rentCredit) + creditPreview;
       const currentStatus = normalizeStatus(rentRecord?.paymentStatus);
 
       const currentPending = rentRecord
@@ -1381,7 +1473,7 @@ const RentPage = () => {
           : currentStatus === "PARTIAL"
           ? displayTotal - currentPaid
           : displayTotal - pendingPaid
-        : Math.max(0, displayTotal - Math.round(rentCredit));
+        : Math.max(0, displayTotal - Math.round(rentCredit) - creditPreview);
 
       const { previousPending, prevUnpaidRents } =
         computePreviousPending(Number(b.tenantId), month, year);
@@ -1426,6 +1518,9 @@ const RentPage = () => {
         checkInRentPending,
         advanceAmount:         recordAdvance,
         registrationFeeAmount: recordReg,
+        creditApplied: Math.round(Number((rentRecord as any)?.creditApplied ?? 0)),
+        creditPreview,
+        excessAmount:  Math.round(Number((rentRecord as any)?.excessAmount ?? 0)),
         rentRecord,
         unitId:        room?.unitId,
         amount:        displayEB,
@@ -1536,6 +1631,8 @@ const RentPage = () => {
           pendingPaid:     orphanPendingPaid,
           advanceAmount:         Math.round(Number(r.advanceAmount || 0)),
           registrationFeeAmount: Math.round(Number(r.registrationFeeAmount || 0)),
+          creditApplied:   Math.round(Number((r as any).creditApplied ?? 0)),
+          excessAmount:    Math.round(Number((r as any).excessAmount ?? 0)),
           rentRecord:      r,
           unitId:          room?.unitId,
           amount:          recordEB,
@@ -1693,25 +1790,17 @@ const RentPage = () => {
        (EB cell shows "—") until the EB bill returns a share for them.
        Daily tenants show their advance EB and are billed
        daily rent + advance EB, so TOTAL matches what was collected at check-in.
-       The existing "EB share moves to next month" rule is respected, so a
-       tenant intentionally deferred to the next month is not re-added. */
+       A tenant is skipped only when the NEXT month's rent is already generated
+       (it absorbed this month), matching the ebBills DEFER rule. */
     const coveredAfterDamage = new Set<number>([
       ...coveredTenantIds,
       ...damageOnlyRows.map((r) => r.tenantId),
     ]);
 
-    const nextMonthHasReadingFor = (t: Tenant): boolean => {
-      const rm = roomById.get(String(t.roomId));
-      return allEBReadings.some(
-        (x: any) =>
-          Number(x.month) === nextMonth &&
-          Number(x.year) === nextYear &&
-          x.isCheckout !== true &&
-          (rm?.flatId != null
-            ? Number(x.flatId) === Number(rm.flatId)
-            : Number(x.roomId) === Number(t.roomId))
+    const nextMonthBilledFor = (t: Tenant): boolean =>
+      (rentsByTenant.get(Number(t.id)) ?? []).some(
+        (r) => Number(r.rentMonth) === nextMonth && Number(r.rentYear) === nextYear
       );
-    };
 
     const missingActiveRows: RentRow[] = tenants
       .filter((t) => t.status === "Active" && !coveredAfterDamage.has(Number(t.id)))
@@ -1726,7 +1815,7 @@ const RentPage = () => {
         if (checkedInAfterMonth(t.checkInDate, month, year)) return null;
 
         const daily = isDailyTenant(t);
-        if (!daily && nextMonthHasReadingFor(t)) return null;
+        if (!daily && nextMonthBilledFor(t)) return null;
 
         const searchStr = `${t.name} ${room.roomNumber} ${(room as any)?.flatNumber ?? ""}`.toLowerCase();
         if (!searchStr.includes(q)) return null;
@@ -1785,7 +1874,13 @@ const RentPage = () => {
         const checkInRentPending = Math.max(0, Math.round(rawPending - extraPending));
 
         const total = rent + fees.advance + fees.regFees + displayDamage + dueAmt + tenantPendingAmt;
-        const currentPending = Math.max(0, total - Math.round(rentCredit));
+
+        // Credit from an earlier overpayment (preview; the bill is not generated yet).
+        const creditPreview = Math.min(
+          getAvailableCredit(tid),
+          Math.max(0, total - Math.round(rentCredit))
+        );
+        const currentPending = Math.max(0, total - Math.round(rentCredit) - creditPreview);
         const { previousPending, prevUnpaidRents } = computePreviousPending(tid, month, year);
 
         return {
@@ -1802,7 +1897,7 @@ const RentPage = () => {
           dueDays:       due.dueDays,
           duePerDay:     due.perDay,
           total,
-          paid:          Math.round(rentCredit),
+          paid:          Math.round(rentCredit) + creditPreview,
           previousPending,
           previousLabel: previousMonthsLabel(prevUnpaidRents),
           currentPending,
@@ -1811,6 +1906,7 @@ const RentPage = () => {
           checkInRentPending,
           advanceAmount:         fees.advance,
           registrationFeeAmount: fees.regFees,
+          creditPreview,
           rentRecord:    undefined,
           unitId:        room.unitId,
           amount:        0,
@@ -1951,23 +2047,6 @@ const RentPage = () => {
   /* ── EXCEL REPORT (room-wise, one row per bed) ──
      Columns: R.no | S.no | Name | Phone | Join Date | Previous Reading |
               Current Reading | Monthly Rent | EB Amount | Damage |
-              Previous Due | Amount | Paid Amount | Balance
-     • R.no is written only on the FIRST row of each room.
-     • Every room gets `totalBeds` rows; vacant beds are blank rows (Balance 0).
-     • The records match the Rent table (same rows as the page). Set
-       INCLUDE_ACTIVE_WITHOUT_ROW = true to also add Active tenants that have no
-       row in the table (normally not needed: the page now lists every Active tenant).
-     • Amount / Paid follow the table (row.total / row.paid), so they include
-       advance + registration in the check-in month, and daily tenants are
-       exported as daily rent + advance EB.
-     • Previous Reading = the room's (or flat's) LATEST current reading
-       (e.g. 4603); Current Reading is left EMPTY, ready for the next reading.
-     • Previous Due = unpaid balance of the tenant's OLDER months (same number as
-       the PREVIOUS DUE column on the page).
-     • Balance = Amount + Previous Due - Paid (negative => overpaid). */
-    /* ── EXCEL REPORT (room-wise, one row per bed) ──
-     Columns: R.no | S.no | Name | Phone | Join Date | Previous Reading |
-              Current Reading | Monthly Rent | EB Amount | Damage |
               Pending Amt | Previous Due | Amount | Paid Amount | Balance
      • R.no is written only on the FIRST row of each room.
      • Every room gets `totalBeds` rows; vacant beds are blank rows (Balance 0).
@@ -2049,6 +2128,7 @@ const RentPage = () => {
 
     try {
       // Advance + registration are added by the backend in the check-in month.
+      // Any overpaid credit of earlier months is applied by the backend as well.
       await generateRent({
         tenantId:   String(bill.tenantId),
         roomId:     String(room.id),
@@ -2057,7 +2137,11 @@ const RentPage = () => {
         rentAmount,
         ebAmount,
       });
-      toast.success(`Rent generated for ${bill.tenantName}`);
+      toast.success(
+        (bill.creditPreview ?? 0) > 0
+          ? `Rent generated for ${bill.tenantName} (₹${new Intl.NumberFormat("en-IN").format(bill.creditPreview ?? 0)} earlier credit adjusted)`
+          : `Rent generated for ${bill.tenantName}`
+      );
       reload("light");
     } catch (e: any) {
       toast.error(e?.response?.data?.message || "Failed to generate rent");
@@ -2084,9 +2168,10 @@ const RentPage = () => {
         if (tenant) room = getRoomById(tenant.roomId);
       }
       const billTenant = bAny.tenantId != null ? tenantMap.get(Number(bAny.tenantId)) : undefined;
-      if (checkedInAfterMonth(billTenant?.checkInDate, month, year)) return false;
+      const preCheckIn = checkedInAfterMonth(billTenant?.checkInDate, month, year);
+      if (preCheckIn && !(BILL_EB_BEFORE_CHECKIN && Number(bAny.amount ?? 0) > 0)) return false;
       if (getRentStatus(bAny.tenantId, bill.roomNumber, room?.id)) return false;
-      const cyc = getCyclePreview(Number(bAny.tenantId), room);
+      const cyc = preCheckIn ? null : getCyclePreview(Number(bAny.tenantId), room);
       if (cyc && !cyc.billable) {
         skippedNotStarted++;
         return false;
@@ -2224,15 +2309,23 @@ const RentPage = () => {
     mode: PaymentMode,
     amount: number,
     txnId: string,
-    _bill: RentRow
+    bill: RentRow
   ) => {
     try {
+      const paid = Math.round(amount);   // whole rupees only
       await api.put(`/rents/${rent.id}/combined-payment`, {
         paymentMode: mode,
-        amount: Math.round(amount),   // whole rupees only
+        amount: paid,
         transactionId: txnId,
       });
-      toast.success("Payment recorded");
+
+      // Anything above what the row owed is kept as credit for the next month.
+      const extra = Math.max(0, paid - Math.max(0, Math.round(bill?.pending ?? 0)));
+      toast.success(
+        extra > 0
+          ? `Payment recorded — ₹${new Intl.NumberFormat("en-IN").format(extra)} extra will be adjusted in next month's rent`
+          : "Payment recorded"
+      );
       await reload("light");
     } catch (e: any) {
       toast.error(e?.response?.data?.message ?? "Payment failed");

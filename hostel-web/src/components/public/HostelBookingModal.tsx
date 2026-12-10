@@ -15,6 +15,7 @@ import {
 interface HostelBookingModalProps {
   hostel: PublicHostel | null;
   fallbackImage?: string;
+  accent?: "sky" | "indigo";
   onClose: () => void;
 }
 
@@ -22,8 +23,10 @@ interface HostelBookingModalProps {
 export default function HostelBookingModal({
   hostel,
   fallbackImage = DEFAULT_HOSTEL_IMAGE,
+  accent = "sky",
   onClose,
 }: HostelBookingModalProps) {
+  const isIndigo = accent === "indigo";
   const [activeTab, setActiveTab] = useState<"VISIT" | "REGISTER">("VISIT");
   const [visitDate, setVisitDate] = useState("");
   const [visitTime, setVisitTime] = useState("10:00 AM");
@@ -34,6 +37,7 @@ export default function HostelBookingModal({
 
   const handleVisitSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    // hostel.name already reads "Hostel - Branch" for branch cards
     toast.success(`Visit scheduled for ${hostel.name} on ${visitDate} at ${visitTime}!`);
     setVisitDate("");
     setFullName("");
@@ -43,6 +47,16 @@ export default function HostelBookingModal({
 
   const handleRegisterSubmit = async (formData: FormData) => {
     try {
+      // Tie the registration to the branch (unit) the visitor picked.
+      // Only added when the form hasn't already set them.
+      if (hostel.id != null && !formData.has("hostelId")) {
+        formData.append("hostelId", String(hostel.id));
+      }
+      if (hostel.branchId) {
+        if (!formData.has("unitId")) formData.append("unitId", String(hostel.branchId));
+        if (!formData.has("branchId")) formData.append("branchId", String(hostel.branchId));
+      }
+
       const newTenant = await publicRegisterTenant(formData);
       const fraudCheck: FraudCheckResponse | null =
         (newTenant as { fraudCheck?: FraudCheckResponse | null })?.fraudCheck ?? null;
@@ -61,8 +75,8 @@ export default function HostelBookingModal({
       const err = e as { response?: { data?: { message?: string } }; message?: string };
       toast.error(
         err?.response?.data?.message ||
-          err?.message ||
-          "Reservation submission failed. Please try again."
+        err?.message ||
+        "Reservation submission failed. Please try again."
       );
       throw e;
     }
@@ -75,18 +89,39 @@ export default function HostelBookingModal({
         ? [hostel.image]
         : [];
 
+  const place = [hostel.location, hostel.city && hostel.city !== hostel.location ? hostel.city : ""]
+    .filter(Boolean)
+    .join(", ");
+
   return (
     <div className="fixed inset-0 z-50 bg-[#343434]/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
       <div className="bg-white rounded-2xl max-w-5xl w-full max-h-[90vh] sm:max-h-[85vh] h-full flex flex-col shadow-2xl border border-[#F1F1F1] overflow-hidden relative text-[#343434]">
         {/* Modal Header */}
-        <div className="bg-[#00AEEF] text-white px-6 sm:px-8 py-5 flex items-center justify-between shrink-0">
+        <div
+          className={`text-white px-6 sm:px-8 py-5 flex items-center justify-between shrink-0 ${
+            isIndigo ? "bg-gradient-to-r from-[#4F46E5] to-[#6366F1]" : "bg-[#00AEEF]"
+          }`}
+        >
           <div>
-            <span className="text-[10px] font-bold tracking-[0.2em] text-[#CAF1FF] uppercase block mb-1">
+            <span
+              className={`text-[10px] font-bold tracking-[0.2em] uppercase block mb-1 ${
+                isIndigo ? "text-indigo-200" : "text-[#CAF1FF]"
+              }`}
+            >
               {hostel.type ? HOSTEL_TYPE_LABELS[hostel.type] || hostel.type : "Private Reservation"}
             </span>
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white leading-tight">
               {hostel.name}
             </h2>
+            {place && (
+              <p
+                className={`text-[11px] font-medium mt-1 ${
+                  isIndigo ? "text-indigo-100" : "text-[#E6F8FF]"
+                }`}
+              >
+                {place}
+              </p>
+            )}
           </div>
 
           <button
@@ -108,7 +143,11 @@ export default function HostelBookingModal({
             </div>
 
             <div>
-              <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#00AEEF] mb-1.5">
+              <h3
+                className={`text-[11px] font-bold uppercase tracking-wider mb-1.5 ${
+                  isIndigo ? "text-[#4F46E5]" : "text-[#00AEEF]"
+                }`}
+              >
                 Residence Overview
               </h3>
               <p className="text-xs sm:text-[13px] text-[#575454] leading-relaxed font-normal">
@@ -126,13 +165,19 @@ export default function HostelBookingModal({
                   onClick={() => setActiveTab("VISIT")}
                   className={`text-xs font-bold uppercase tracking-wider transition-all pb-1 relative cursor-pointer ${
                     activeTab === "VISIT"
-                      ? "text-[#00AEEF]"
+                      ? isIndigo
+                        ? "text-[#4F46E5]"
+                        : "text-[#00AEEF]"
                       : "text-[#808080] hover:text-[#343434]"
                   }`}
                 >
                   Book Tour
                   {activeTab === "VISIT" && (
-                    <span className="absolute bottom-[-13px] left-0 right-0 h-0.5 bg-[#00AEEF]" />
+                    <span
+                      className={`absolute bottom-[-13px] left-0 right-0 h-0.5 ${
+                        isIndigo ? "bg-[#4F46E5]" : "bg-[#00AEEF]"
+                      }`}
+                    />
                   )}
                 </button>
                 <button
@@ -140,13 +185,19 @@ export default function HostelBookingModal({
                   onClick={() => setActiveTab("REGISTER")}
                   className={`text-xs font-bold uppercase tracking-wider transition-all pb-1 relative cursor-pointer ${
                     activeTab === "REGISTER"
-                      ? "text-[#00AEEF]"
+                      ? isIndigo
+                        ? "text-[#4F46E5]"
+                        : "text-[#00AEEF]"
                       : "text-[#808080] hover:text-[#343434]"
                   }`}
                 >
                   Pre-Register
                   {activeTab === "REGISTER" && (
-                    <span className="absolute bottom-[-13px] left-0 right-0 h-0.5 bg-[#00AEEF]" />
+                    <span
+                      className={`absolute bottom-[-13px] left-0 right-0 h-0.5 ${
+                        isIndigo ? "bg-[#4F46E5]" : "bg-[#00AEEF]"
+                      }`}
+                    />
                   )}
                 </button>
               </div>
@@ -213,7 +264,11 @@ export default function HostelBookingModal({
 
                   <button
                     type="submit"
-                    className="w-full mt-2 bg-[#00AEEF] hover:bg-[#0095CE] text-white font-semibold text-xs sm:text-sm tracking-wide py-3.5 rounded-xl transition-all active:scale-[0.99] shadow-sm cursor-pointer"
+                    className={`w-full mt-2 text-white font-semibold text-xs sm:text-sm tracking-wide py-3.5 rounded-xl transition-all active:scale-[0.99] shadow-sm cursor-pointer ${
+                      isIndigo
+                        ? "bg-[#4F46E5] hover:bg-[#4338CA]"
+                        : "bg-[#00AEEF] hover:bg-[#0095CE]"
+                    }`}
                   >
                     Confirm Tour Reservation
                   </button>

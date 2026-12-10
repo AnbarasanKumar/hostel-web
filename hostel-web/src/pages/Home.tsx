@@ -3,8 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
   getHostels,
+  getBranches,
   fetchAllPages,
-
   getHostelImagesBatch,
   getPublicStartingPrices,
   getPublicRoomTypesForHostel,
@@ -42,7 +42,13 @@ import {
   LocateFixed,
 } from "lucide-react";
 
-export type Hostel = PublicHostel;
+// One card = one BRANCH. `id` stays the HOSTEL id so the booking modal,
+// room types and /property/:id keep working. `branchId` makes each card unique.
+export type Hostel = PublicHostel & {
+  branchId?: number;
+  branchName?: string;
+  hostelName?: string;
+};
 
 const DEFAULT_IMAGE = "/images/pathway-management.jpg";
 
@@ -61,13 +67,18 @@ export default function HomePage() {
   const loadHostels = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const rawList = await fetchAllPages<Hostel>(
-        (pg, size) => getHostels(pg, size),
-        10
-      );
+      // 1) Hostels + Branches in parallel (both fully paginated)
+      const [rawHostels, rawBranches] = await Promise.all([
+        fetchAllPages<Hostel>((pg, size) => getHostels(pg, size), 10),
+        fetchAllPages<any>((pg, size) => getBranches(pg, size), 10).catch((err) => {
+          console.error("[HomePage] getBranches failed", err);
+          return [] as any[];
+        }),
+      ]);
 
+      // 2) Resolve hostel type
       const hList: Hostel[] = await Promise.all(
-        rawList.map(async (h) => {
+        rawHostels.map(async (h) => {
           const rawCategory = h as Hostel & {
             hostelCategory?: string;
             hostel_category?: string;
@@ -90,23 +101,29 @@ export default function HomePage() {
         })
       );
 
+      const hostelById = new Map<number, Hostel>(hList.map((h) => [Number(h.id), h]));
+      const hostelIds = hList.map((h) => Number(h.id));
+
+      // 3) Images + starting prices (per hostel)
       let imagesByHostelId: Record<number, import("@/lib/types").HostelImageDTO[]> = {};
       try {
-        imagesByHostelId = await getHostelImagesBatch(hList.map((h) => Number(h.id)));
+        imagesByHostelId = await getHostelImagesBatch(hostelIds);
       } catch (err) {
         console.error("[HomePage] getHostelImagesBatch failed", err);
       }
 
       let minPriceByHostelId: Record<number, number> = {};
       try {
-        minPriceByHostelId = await getPublicStartingPrices(hList.map((h) => Number(h.id)));
+        minPriceByHostelId = await getPublicStartingPrices(hostelIds);
       } catch (err) {
         console.error("[HomePage] Failed to fetch public starting prices.", err);
       }
 
-      const hListWithImages = hList.map((h) => {
-        const images = imagesByHostelId[Number(h.id)];
-        const minPrice = minPriceByHostelId[Number(h.id)];
+      // 4) Hostel + its images/price = base data for every branch card
+      const withMedia = (h: Hostel): Hostel => {
+        const hid = Number(h.id);
+        const images = imagesByHostelId[hid];
+        const minPrice = minPriceByHostelId[hid];
         const withPrice = minPrice != null ? { ...h, startingPrice: minPrice } : h;
 
         if (!images || images.length === 0) return withPrice;
@@ -121,12 +138,49 @@ export default function HomePage() {
           image: resolvePublicImageUrl(primary.imageUrl) || withPrice.image,
           gallery,
         };
+      };
+
+      // 5) One card per BRANCH
+      const branchCards: Hostel[] = [];
+      const hostelsWithBranch = new Set<number>();
+
+      rawBranches.forEach((b) => {
+        const hid = Number(b.hostelId);
+        const parent = hostelById.get(hid);
+        if (!parent) return; // branch of a hostel that is not public/active -> skip
+
+        hostelsWithBranch.add(hid);
+        const base = withMedia(parent);
+        const branchName: string = b.unitName ?? b.name ?? "";
+        const hostelName: string = b.hostelName ?? parent.name ?? "";
+        const area = b.location || b.district || base.location;
+
+        branchCards.push({
+          ...base,
+          // id stays = hostel id
+          branchId: Number(b.id),
+          branchName,
+          hostelName,
+          name:
+            branchName && branchName !== hostelName
+              ? `${hostelName} - ${branchName}`
+              : hostelName,
+          location: area,
+          city: b.district || b.location || base.city,
+          address:
+            [b.location, b.district, b.state].filter(Boolean).join(", ") || base.address,
+        });
       });
 
-      setHostels(hListWithImages);
+      // 6) Hostels that have no branch yet still appear as a single card
+      const hostelOnlyCards = hList
+        .filter((h) => !hostelsWithBranch.has(Number(h.id)))
+        .map(withMedia);
+
+      setHostels([...branchCards, ...hostelOnlyCards]);
     } catch (err) {
       console.error("[HomePage] loadHostels failed:", err);
-      if (!silent) toast.error("Failed to load residences");
+      if (!silent) toast.error("Failed to load branches");
     } finally {
       if (!silent) setLoading(false);
     }
@@ -158,6 +212,7 @@ export default function HomePage() {
         setSelectedHostel((prev) =>
           prev && String(prev.id) === String(hostel.id) ? { ...prev, roomTypes } : prev
         );
+        // Room types are per hostel, so update every branch card of this hostel
         setHostels((prev) =>
           prev.map((h) => (String(h.id) === String(hostel.id) ? { ...h, roomTypes } : h))
         );
@@ -178,6 +233,8 @@ export default function HomePage() {
 
       const haystack = [
         h.name,
+        h.branchName,
+        h.hostelName,
         h.location,
         h.city,
         h.address,
@@ -355,7 +412,7 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Right Zone: All-Hostels Auto-Sliding Photo Showcase */}
+            {/* Right Zone: All-Branches Auto-Sliding Photo Showcase */}
             <div className="lg:col-span-5 relative">
               <div
                 onMouseEnter={() => setHeroSliderPaused(true)}
@@ -366,7 +423,7 @@ export default function HomePage() {
                   const isActive = idx === safeHeroSlideIndex;
                   return (
                     <img
-                      key={`${slide.hostel?.id ?? "fallback"}-${idx}`}
+                      key={`${slide.hostel?.id ?? "fallback"}-${slide.hostel?.branchId ?? ""}-${idx}`}
                       src={slide.image}
                       alt={slide.hostel?.name || "ZayoStays Managed Residences Architecture"}
                       onError={(e) => {
@@ -636,11 +693,15 @@ export default function HomePage() {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
               {filteredHostels.map((hostel) => (
                 <PublicHostelCard
-                  key={hostel.id}
+                  key={`${hostel.id}-${hostel.branchId ?? "h"}`}
                   hostel={hostel}
                   fallbackImage={DEFAULT_IMAGE}
                   onBookVisit={handleOpenDetail}
-                  onViewDetails={(h) => navigate(`/property/${h.id}`)}
+                  onViewDetails={(h) =>
+                    navigate(
+                      `/property/${h.id}${(h as Hostel).branchId ? `?branch=${(h as Hostel).branchId}` : ""}`
+                    )
+                  }
                 />
               ))}
             </div>
@@ -772,4 +833,3 @@ export default function HomePage() {
     </div>
   );
 }
-

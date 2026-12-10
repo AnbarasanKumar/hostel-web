@@ -20,8 +20,11 @@ import NotFound        from "@/pages/NotFound";
 import Unauthorized    from "@/pages/Unauthorized";
 const BranchPage = lazy(() => import("@/pages/BranchPage"));
 const HostelAdminPage = lazy(() => import("@/pages/HostelAdminPage"));
+// import BusinessModelPage from "@/pages/BusinessModelPage";
 const UserRegisterPage = lazy(() => import("@/pages/UserRegisterPage"));
 const ComplaintsPage = lazy(() => import("@/pages/ComplaintPage"));
+
+// import FlatPage        from "@/pages/FlatPage";
 const FoodTimetablePage = lazy(() => import("@/pages/FoodTimetablePage"));
 const SundayMealPage = lazy(() => import("@/pages/Sundaymealpage"));
 const AnnouncementPage = lazy(() => import("@/pages/AnnouncementPage"));
@@ -42,6 +45,7 @@ const TenantNoticePeriodPage = lazy(() => import("@/pages/TenantNoticePeriodPage
 import HomePage from "./pages/Home";
 import FindHostelsPage from "@/pages/FindHostelsPage";
 import ForHostelOwnersPage from "@/pages/ForHostelOwnersPage";
+import VerificationNetworkPage from "@/pages/VerificationNetworkPage";
 import ContactPage from "@/pages/ContactPage";
 const PropertyDetailPage = lazy(() => import("@/pages/PropertyDetailPage"));
 const DamagePage = lazy(() => import("@/pages/DamagePage"));
@@ -56,6 +60,7 @@ export const router = createBrowserRouter([
   { path: "/",             element: <HomePage /> },
   { path: "/find-hostels",        element: <FindHostelsPage /> },
   { path: "/for-hostel-owners",   element: <ForHostelOwnersPage /> },
+  { path: "/verification-network", element: <VerificationNetworkPage /> },
   { path: "/contact",             element: <ContactPage /> },
   { path: "/property/:id",  element: <Suspense fallback={null}><PropertyDetailPage /></Suspense> },
   { path: "/login",        element: <Login /> },
@@ -106,6 +111,14 @@ export const router = createBrowserRouter([
         ),
       },
       { path: "/hostels", element: <Navigate to="/super-admin/hostels" replace /> },
+      // {
+      //   path: "/super-admin/business-model",
+      //   element: (
+      //     <ProtectedRoute allow={["SUPER_ADMIN"]}>
+      //       <BusinessModelPage />
+      //     </ProtectedRoute>
+      //   ),
+      // },
       { path: "/super-admin/admins", element: <Navigate to="/super-admin/hostels" replace /> },
       {
         path: "/super-admin/tickets",
@@ -219,6 +232,15 @@ export const router = createBrowserRouter([
         ),
       },
 
+      // // ── ADMIN + WARDEN ─────────────────────────────────────────────────
+      // {
+      //   path: "/flat",
+      //   element: (
+      //     <ProtectedRoute allow={["ADMIN", "WARDEN"]} permission="MANAGE_FLAT">
+      //       <FlatPage />
+      //     </ProtectedRoute>
+      //   ),
+      // },
       {
         path: "/rooms",
         element: (

@@ -1,14 +1,20 @@
 import api from "@/lib/api";
 import {
   fetchAllPages,
+  getAllBranches,
   getHostelImagesBatch,
   getHostels,
+  getPublicRoomTypesForHostel,
   getPublicStartingPrices,
 } from "@/lib/store";
 import { HostelImageDTO, PublicRoomTypeSummary } from "@/lib/types";
 
 export interface PublicHostel {
   id: string | number;
+  /** Set when this card represents one branch (unit) of the hostel. */
+  branchId?: number | null;
+  /** Raw branch/unit name, e.g. "Brindhavanam Hi-Tech Gents Hostel - RPM". */
+  branchName?: string;
   name: string;
   type?: "GENTS" | "LADIES" | "CO-LIVING";
   location?: string;
@@ -21,6 +27,7 @@ export interface PublicHostel {
   gallery?: string[];
   description?: string;
   amenities?: string[];
+  mapUrl?: string | null;
   roomTypes?: PublicRoomTypeSummary[];
 }
 
@@ -34,6 +41,21 @@ export const HOSTEL_TYPE_BADGE_CLASSES: Record<string, string> = {
   LADIES: "bg-[#FFE8E8]/95 text-[#D13B3B] border-[#FECACA]",
   GENTS: "bg-[#FEF3C7]/95 text-[#B45309] border-[#FDE68A]",
   "CO-LIVING": "bg-[#DEF4FC]/95 text-[#007EB0] border-[#CAF1FF]",
+};
+
+export const AMENITY_LABEL: Record<string, string> = {
+  CCTV: "CCTV Surveillance",
+  WIFI: "Wi-Fi",
+  MEALS: "3-Time Meal Food",
+  PARKING: "Parking Facility",
+  WATER: "24/7 Water Supply",
+  SECURITY: "24/7 Security",
+  WASHING_MACHINE: "Washing Machine",
+  POWER_BACKUP: "Power Backup",
+  HOUSEKEEPING: "Housekeeping",
+  STUDY_AREA: "Study Area",
+  ATTACHED_BATHROOM: "Attached Bathroom",
+  LIFT: "Lift Facility",
 };
 
 export const DEFAULT_HOSTEL_IMAGE = "/images/pathway-management.jpg";
@@ -74,11 +96,67 @@ export const resolvePublicImageUrl = (url?: string | null): string | null => {
   return `${origin}${url.startsWith("/") ? "" : "/"}${url}`;
 };
 
-/** Fetch all public hostels enriched with gallery URLs and starting monthly prices. */
+/** Stable React key / identity for a card (hostel-level or branch-level). */
+export const getPublicCardKey = (h: PublicHostel): string =>
+  `${h.id}-${h.branchId ?? "hostel"}`;
+
+/** Details page URL for a card; carries the branch when the card is a branch. */
+export const getPublicPropertyPath = (h: PublicHostel): string =>
+  h.branchId ? `/property/${h.id}?branchId=${h.branchId}` : `/property/${h.id}`;
+
+/** Fetch all public hostels enriched with category profile, amenities, room types, gallery URLs, and starting prices. */
 export async function fetchPublicHostels(): Promise<PublicHostel[]> {
-  const hList = await fetchAllPages<PublicHostel>(
+  const rawList = await fetchAllPages<PublicHostel>(
     (pg, size) => getHostels(pg, size),
     10
+  );
+
+  const hList: PublicHostel[] = await Promise.all(
+    rawList.map(async (h) => {
+      const rawCategory = h as PublicHostel & {
+        hostelCategory?: string;
+        hostel_category?: string;
+      };
+      let type = normalizeHostelType(
+        (h.type as string | undefined) ??
+          rawCategory.hostelCategory ??
+          rawCategory.hostel_category
+      );
+      let description = h.description;
+      let amenities = h.amenities;
+      let mapUrl = h.mapUrl ?? null;
+
+      try {
+        const res = await api.get(`/hostels/${h.id}/profile`);
+        const prof = res.data?.data;
+        if (prof) {
+          type = type || normalizeHostelType(prof.hostelCategory);
+          description = prof.description || description;
+          if (Array.isArray(prof.amenities) && prof.amenities.length > 0) {
+            amenities = (prof.amenities as string[]).map((k) => AMENITY_LABEL[k] ?? k);
+          }
+          mapUrl = prof.mapUrl || mapUrl;
+        }
+      } catch {
+        /* profile is optional */
+      }
+
+      let roomTypes = h.roomTypes;
+      try {
+        roomTypes = await getPublicRoomTypesForHostel(h.id);
+      } catch {
+        /* room types are optional */
+      }
+
+      return {
+        ...h,
+        type,
+        description,
+        amenities,
+        mapUrl,
+        roomTypes,
+      };
+    })
   );
 
   let imagesByHostelId: Record<number, HostelImageDTO[]> = {};
@@ -98,7 +176,16 @@ export async function fetchPublicHostels(): Promise<PublicHostel[]> {
   return hList.map((h) => {
     const images = imagesByHostelId[Number(h.id)];
     const minPrice = minPriceByHostelId[Number(h.id)];
-    const withPrice = minPrice != null ? { ...h, startingPrice: minPrice } : h;
+    const derivedMin =
+      minPrice != null
+        ? minPrice
+        : h.roomTypes && h.roomTypes.length > 0
+          ? Math.min(...h.roomTypes.map((r) => r.price).filter((p) => p > 0))
+          : undefined;
+    const withPrice =
+      derivedMin != null && Number.isFinite(derivedMin)
+        ? { ...h, startingPrice: derivedMin }
+        : h;
 
     if (!images || images.length === 0) return withPrice;
 
@@ -113,4 +200,82 @@ export async function fetchPublicHostels(): Promise<PublicHostel[]> {
       gallery,
     };
   });
+}
+
+/**
+ * One card PER BRANCH (unit), like the home page.
+ *
+ * Each hostel is expanded into its branches. A branch card keeps the hostel's
+ * type, description, amenities and images, but gets its own name, location,
+ * room types, bed counts and starting price (from
+ * getPublicRoomTypesForHostel(hostelId, branchId)).
+ *
+ * A hostel with no branches stays as a single hostel-level card. If the
+ * branches request fails (e.g. /units needs a login), the hostel-level list is
+ * returned, so the page never ends up empty.
+ */
+export async function fetchPublicBranchHostels(): Promise<PublicHostel[]> {
+  const hostels = await fetchPublicHostels();
+
+  let branches: any[] = [];
+  try {
+    branches = await getAllBranches();
+  } catch (err) {
+    console.error("[publicHostels] getAllBranches failed, using hostel-level cards", err);
+    return hostels;
+  }
+
+  const branchesByHostel = new Map<string, any[]>();
+  branches.forEach((b) => {
+    const hid = String(b?.hostelId ?? "");
+    if (!hid) return;
+    const list = branchesByHostel.get(hid) ?? [];
+    list.push(b);
+    branchesByHostel.set(hid, list);
+  });
+
+  const groups = await Promise.all(
+    hostels.map(async (h): Promise<PublicHostel[]> => {
+      const own = branchesByHostel.get(String(h.id)) ?? [];
+      if (own.length === 0) return [{ ...h, branchId: null }];
+
+      return Promise.all(
+        own.map(async (b): Promise<PublicHostel> => {
+          let roomTypes: PublicRoomTypeSummary[] = [];
+          try {
+            roomTypes = await getPublicRoomTypesForHostel(h.id, b.id);
+          } catch (err) {
+            console.error(`[publicHostels] room types failed for branch ${b.id}`, err);
+          }
+
+          const prices = roomTypes
+            .map((rt) => rt.price)
+            .filter((p) => typeof p === "number" && p > 0);
+          const startingPrice = prices.length ? Math.min(...prices) : undefined;
+
+          const unitName: string = (b.unitName || b.name || "").trim();
+          // "Hostel - Branch", the same label the home page shows
+          const name =
+            unitName && !unitName.toLowerCase().startsWith(String(h.name).toLowerCase())
+              ? `${h.name} - ${unitName}`
+              : unitName || h.name;
+
+          return {
+            ...h,
+            branchId: Number(b.id),
+            branchName: unitName,
+            name,
+            location: b.location || b.area || b.address || h.location,
+            city: b.city || h.city,
+            address: b.address || h.address,
+            mapUrl: b.mapUrl || h.mapUrl,
+            roomTypes,
+            startingPrice,
+          };
+        })
+      );
+    })
+  );
+
+  return groups.flat();
 }

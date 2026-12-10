@@ -32,7 +32,8 @@ import { toast } from "sonner";
 import {
   Plus, Pencil, Trash2,
   Search, RefreshCw,
-  ChevronLeft, ChevronRight, Building2, MoreHorizontal, X,
+  ChevronLeft, ChevronRight, ChevronDown, Check,
+  Building2, MoreHorizontal, X,
 } from "lucide-react";
 import { extractApiError, getPageNumbers, unwrapEntity } from "@/lib/pageUtils";
 import {

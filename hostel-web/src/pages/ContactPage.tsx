@@ -37,6 +37,12 @@ const ENQUIRY_QUESTIONS_BY_TOPIC: Record<string, string[]> = {
     "What is the partner onboarding timeline & pricing?",
     "Other hostel owner enquiry",
   ],
+  "Tenant Verification Inquiry": [
+    "How do hostels verify a tenant by phone or ID proof?",
+    "How can my hostel join the Verification Network?",
+    "I need help reviewing or updating a clearance record",
+    "Other verification network question",
+  ],
   "Existing Tenant Support": [
     "Need help with monthly rent invoice or EB calculation",
     "Requesting a room change or branch transfer",
@@ -104,9 +110,9 @@ const SUPPORT_HIGHLIGHTS = [
   },
   {
     icon: ShieldCheck,
-    title: "Resident & Account Help",
+    title: "Resident & Verification Help",
     detail:
-      "Need support with digital pre-registration, room bookings, or your resident account? Reach our desk directly.",
+      "Need support with digital pre-registration, pending clearance records, or verification checks? Reach our desk directly.",
   },
 ];
 
