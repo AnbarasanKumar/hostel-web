@@ -33,8 +33,10 @@ import ScrollReveal, { AnimatedCounter } from "@/components/home/ScrollReveal";
 import { getPublicRoomTypesForHostel } from "@/lib/store";
 import {
   DEFAULT_HOSTEL_IMAGE,
-  fetchPublicHostels,
+  fetchPublicBranchHostels,
   getHostelBlurb,
+  getPublicCardKey,
+  getPublicPropertyPath,
   HOSTEL_TYPE_BADGE_CLASSES,
   HOSTEL_TYPE_LABELS,
   PublicHostel,
@@ -125,47 +127,51 @@ const CATEGORY_SHOWCASE_META: {
   accentText: string;
   buttonClass: string;
 }[] = [
-    {
-      key: "LADIES",
-      title: "Ladies Residence",
-      subtitle: "Safe, well-connected stays tailored for female students & professionals.",
-      image: "/images/pathway-management.jpg",
-      highlights: ["Warden & CCTV entry control", "3-time nutritious daily meals", "Quiet study & transit access"],
-      badgeClass: "bg-[#FFE8E8] text-[#D13B3B] border-[#FECACA]",
-      cardClass: "bg-gradient-to-b from-[#FFF8F8] to-white border-rose-200/80 hover:border-rose-300",
-      accentText: "text-[#D13B3B]",
-      buttonClass: "bg-white hover:bg-[#FFE8E8] text-[#D13B3B] border-rose-200",
-    },
-    {
-      key: "GENTS",
-      title: "Gents Residence",
-      subtitle: "Comfortable shared and private rooms near campuses and IT hubs.",
-      image: "/images/pathway-marketplace.jpg",
-      highlights: ["High-speed Wi-Fi & power backup", "Daily meals & laundry access", "Two-wheeler & car parking"],
-      badgeClass: "bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]",
-      cardClass: "bg-gradient-to-b from-[#FFFDF5] to-white border-amber-200/80 hover:border-amber-300",
-      accentText: "text-[#B45309]",
-      buttonClass: "bg-white hover:bg-[#FEF3C7] text-[#B45309] border-amber-200",
-    },
-    {
-      key: "CO-LIVING",
-      title: "Co-Living Suites",
-      subtitle: "Flexible studio and twin residences for young working teams & interns.",
-      image: "/images/community-lounge.jpg",
-      highlights: ["Single & twin furnished suites", "All-inclusive monthly billing", "Managed housekeeping & support"],
-      badgeClass: "bg-[#EEF2FF] text-[#4F46E5] border-indigo-200",
-      cardClass: "bg-gradient-to-b from-[#F5F7FF] to-white border-indigo-200/80 hover:border-indigo-400",
-      accentText: "text-[#4F46E5]",
-      buttonClass: "bg-white hover:bg-[#EEF2FF] text-[#4F46E5] border-indigo-200",
-    },
-  ];
+  {
+    key: "LADIES",
+    title: "Ladies Residence",
+    subtitle: "Safe, well-connected stays tailored for female students & professionals.",
+    image: "/images/pathway-management.jpg",
+    highlights: ["Warden & CCTV entry control", "3-time nutritious daily meals", "Quiet study & transit access"],
+    badgeClass: "bg-[#FFE8E8] text-[#D13B3B] border-[#FECACA]",
+    cardClass: "bg-gradient-to-b from-[#FFF8F8] to-white border-rose-200/80 hover:border-rose-300",
+    accentText: "text-[#D13B3B]",
+    buttonClass: "bg-white hover:bg-[#FFE8E8] text-[#D13B3B] border-rose-200",
+  },
+  {
+    key: "GENTS",
+    title: "Gents Residence",
+    subtitle: "Comfortable shared and private rooms near campuses and IT hubs.",
+    image: "/images/pathway-marketplace.jpg",
+    highlights: ["High-speed Wi-Fi & power backup", "Daily meals & laundry access", "Two-wheeler & car parking"],
+    badgeClass: "bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]",
+    cardClass: "bg-gradient-to-b from-[#FFFDF5] to-white border-amber-200/80 hover:border-amber-300",
+    accentText: "text-[#B45309]",
+    buttonClass: "bg-white hover:bg-[#FEF3C7] text-[#B45309] border-amber-200",
+  },
+  {
+    key: "CO-LIVING",
+    title: "Co-Living Suites",
+    subtitle: "Flexible studio and twin residences for young working teams & interns.",
+    image: "/images/community-lounge.jpg",
+    highlights: ["Single & twin furnished suites", "All-inclusive monthly billing", "Managed housekeeping & support"],
+    badgeClass: "bg-[#EEF2FF] text-[#4F46E5] border-indigo-200",
+    cardClass: "bg-gradient-to-b from-[#F5F7FF] to-white border-indigo-200/80 hover:border-indigo-400",
+    accentText: "text-[#4F46E5]",
+    buttonClass: "bg-white hover:bg-[#EEF2FF] text-[#4F46E5] border-indigo-200",
+  },
+];
 
 const normalize = (v?: string) => (v || "").toLowerCase().trim();
+
+const countOpenBeds = (h: PublicHostel) =>
+  (h.roomTypes ?? []).reduce((sum, rt) => sum + Math.max(0, rt.availableBeds || 0), 0);
 
 export default function FindAStayPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
+  // Each entry is ONE BRANCH (unit) of a hostel, not a whole hostel.
   const [hostels, setHostels] = useState<PublicHostel[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>(
@@ -185,7 +191,7 @@ export default function FindAStayPage() {
   const loadAllHostels = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const enriched = await fetchPublicHostels();
+      const enriched = await fetchPublicBranchHostels();
       setHostels(enriched);
     } catch (err) {
       console.error("[FindAStayPage] loadAllHostels failed:", err);
@@ -251,11 +257,7 @@ export default function FindAStayPage() {
       const entry = map[h.type];
       entry.count += 1;
       entry.names.push(h.name);
-      const beds = (h.roomTypes ?? []).reduce(
-        (sum, rt) => sum + Math.max(0, rt.availableBeds || 0),
-        0
-      );
-      entry.openBeds += beds;
+      entry.openBeds += countOpenBeds(h);
       if (typeof h.startingPrice === "number" && h.startingPrice > 0) {
         entry.minPrice =
           entry.minPrice == null
@@ -286,13 +288,7 @@ export default function FindAStayPage() {
         if (!hasSharing) return false;
       }
 
-      if (onlyAvailableBeds) {
-        const beds = (h.roomTypes ?? []).reduce(
-          (sum, rt) => sum + Math.max(0, rt.availableBeds || 0),
-          0
-        );
-        if (beds <= 0) return false;
-      }
+      if (onlyAvailableBeds && countOpenBeds(h) <= 0) return false;
 
       if (budgetRange !== "ALL") {
         const price = h.startingPrice;
@@ -305,6 +301,7 @@ export default function FindAStayPage() {
       if (!q) return true;
       const haystack = [
         h.name,
+        h.branchName,
         h.location,
         h.city,
         h.address,
@@ -342,13 +339,7 @@ export default function FindAStayPage() {
   ]);
 
   const totalOpenBedsFiltered = useMemo(
-    () =>
-      filteredHostels.reduce(
-        (total, h) =>
-          total +
-          (h.roomTypes ?? []).reduce((sum, rt) => sum + Math.max(0, rt.availableBeds || 0), 0),
-        0
-      ),
+    () => filteredHostels.reduce((total, h) => total + countOpenBeds(h), 0),
     [filteredHostels]
   );
 
@@ -375,22 +366,30 @@ export default function FindAStayPage() {
     document.getElementById("hostel-results")?.scrollIntoView({ behavior: "smooth" });
   };
 
+  // Branch-aware: two branches of the same hostel share `id`, so identity is
+  // the hostel id + branch id (getPublicCardKey), never `id` alone.
   const handleOpenDetail = async (hostel: PublicHostel) => {
     setSelectedHostel(hostel);
     if (!hostel.roomTypes || hostel.roomTypes.length === 0) {
+      const key = getPublicCardKey(hostel);
       try {
-        const roomTypes = await getPublicRoomTypesForHostel(hostel.id);
+        const roomTypes = await getPublicRoomTypesForHostel(hostel.id, hostel.branchId);
         setSelectedHostel((prev) =>
-          prev && String(prev.id) === String(hostel.id) ? { ...prev, roomTypes } : prev
+          prev && getPublicCardKey(prev) === key ? { ...prev, roomTypes } : prev
         );
         setHostels((prev) =>
-          prev.map((h) => (String(h.id) === String(hostel.id) ? { ...h, roomTypes } : h))
+          prev.map((h) => (getPublicCardKey(h) === key ? { ...h, roomTypes } : h))
         );
       } catch (err) {
-        console.error(`[FindAStayPage] getPublicRoomTypesForHostel(${hostel.id}) failed`, err);
+        console.error(
+          `[FindAStayPage] getPublicRoomTypesForHostel(${hostel.id}, ${hostel.branchId}) failed`,
+          err
+        );
       }
     }
   };
+
+  const goToDetails = (h: PublicHostel) => navigate(getPublicPropertyPath(h));
 
   return (
     <div className="min-h-screen bg-white font-['Plus_Jakarta_Sans',sans-serif] text-[#0F172A] flex flex-col selection:bg-[#4F46E5] selection:text-white">
@@ -440,7 +439,7 @@ export default function FindAStayPage() {
                       {loading ? "—" : <AnimatedCounter target={hostels.length} />}
                     </div>
                     <div className="text-[10.5px] sm:text-[11px] font-semibold text-slate-500 mt-1">
-                      Residences
+                      {hostels.length === 1 ? "Hostel" : "Hostels"}
                     </div>
                   </div>
                 </div>
@@ -740,7 +739,7 @@ export default function FindAStayPage() {
         </div>
       </section>
 
-      {/* ── Hostels Results Section ── */}
+      {/* ── Hostel Results Section ── */}
       <section id="hostel-results" className="scroll-mt-20 py-12 sm:py-16 px-4 sm:px-8 bg-[#F8FAFC]">
         <div className="max-w-7xl mx-auto">
           {!loading && hostels.length > 0 && (
@@ -748,7 +747,7 @@ export default function FindAStayPage() {
               <div>
                 <h2 className="text-lg sm:text-xl font-extrabold text-[#0F172A]">
                   {filteredHostels.length > 0
-                    ? `Showing ${filteredHostels.length} Verified ${filteredHostels.length === 1 ? "Residence" : "Residences"
+                    ? `Showing ${filteredHostels.length} Verified ${filteredHostels.length === 1 ? "Hostel" : "Hostels"
                     }`
                     : "Directory Results"}
                 </h2>
@@ -796,7 +795,7 @@ export default function FindAStayPage() {
                 No hostels match these filters
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 mt-1.5 max-w-md mx-auto">
-                Try clearing your area, budget, or stay category filter to explore all available ZayoStays properties.
+                Try clearing your area, budget, or stay category filter to explore all available ZayoStays hostels.
               </p>
               <button
                 type="button"
@@ -809,7 +808,7 @@ export default function FindAStayPage() {
           ) : viewMode === "GRID" ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {filteredHostels.map((hostel, idx) => (
-                <ScrollReveal key={hostel.id} delay={(idx % 3) * 80}>
+                <ScrollReveal key={getPublicCardKey(hostel)} delay={(idx % 3) * 80}>
                   <PublicHostelCard
                     hostel={hostel}
                     fallbackImage={DEFAULT_HOSTEL_IMAGE}
@@ -817,7 +816,7 @@ export default function FindAStayPage() {
                     accent="indigo"
                     compact
                     onBookVisit={handleOpenDetail}
-                    onViewDetails={(h) => navigate(`/property/${h.id}`)}
+                    onViewDetails={goToDetails}
                   />
                 </ScrollReveal>
               ))}
@@ -834,140 +833,140 @@ export default function FindAStayPage() {
                     : ["High-Speed Wi-Fi", "24/7 Security", "Daily Meals"];
 
                 return (
-                  <ScrollReveal key={hostel.id} delay={(idx % 4) * 70}>
+                  <ScrollReveal key={getPublicCardKey(hostel)} delay={(idx % 4) * 70}>
                     <div className="group bg-white rounded-2xl border border-slate-200/80 hover:border-indigo-300 shadow-2xs hover:shadow-lg transition-all duration-300 overflow-hidden grid grid-cols-1 md:grid-cols-12">
-                    <div className="md:col-span-4 relative h-52 md:h-auto min-h-[210px] bg-slate-900 overflow-hidden">
-                      <img
-                        src={thumb}
-                        alt={hostel.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
-                      {hostel.type && (
-                        <span
-                          className={`absolute top-3.5 left-3.5 backdrop-blur-md text-[10px] font-bold tracking-wider uppercase px-3 py-1 rounded-full border ${HOSTEL_TYPE_BADGE_CLASSES[hostel.type] ||
-                            "bg-[#0F172A]/85 text-white border-white/15"
-                            }`}
-                        >
-                          {HOSTEL_TYPE_LABELS[hostel.type] || hostel.type}
-                        </span>
-                      )}
-                    </div>
+                      <div className="md:col-span-4 relative h-52 md:h-auto min-h-[210px] bg-slate-900 overflow-hidden">
+                        <img
+                          src={thumb}
+                          alt={hostel.name}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                        {hostel.type && (
+                          <span
+                            className={`absolute top-3.5 left-3.5 backdrop-blur-md text-[10px] font-bold tracking-wider uppercase px-3 py-1 rounded-full border ${HOSTEL_TYPE_BADGE_CLASSES[hostel.type] ||
+                              "bg-[#0F172A]/85 text-white border-white/15"
+                              }`}
+                          >
+                            {HOSTEL_TYPE_LABELS[hostel.type] || hostel.type}
+                          </span>
+                        )}
+                      </div>
 
-                    <div className="md:col-span-8 p-6 flex flex-col justify-between gap-4">
-                      <div>
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div>
-                            {(hostel.location || hostel.city) && (
-                              <div className="text-[11px] font-semibold text-[#4F46E5] mb-1 flex items-center gap-1.5">
-                                <MapPin className="w-3.5 h-3.5" />
-                                <span>{hostel.location || hostel.city}</span>
-                                {hostel.location &&
-                                  hostel.city &&
-                                  hostel.city !== hostel.location && (
-                                    <span className="text-slate-400">, {hostel.city}</span>
-                                  )}
-                              </div>
-                            )}
-                            <h3 className="text-xl font-extrabold text-[#0F172A] group-hover:text-[#4F46E5] transition-colors">
-                              {hostel.name}
-                            </h3>
-                          </div>
+                      <div className="md:col-span-8 p-6 flex flex-col justify-between gap-4">
+                        <div>
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              {(hostel.location || hostel.city) && (
+                                <div className="text-[11px] font-semibold text-[#4F46E5] mb-1 flex items-center gap-1.5">
+                                  <MapPin className="w-3.5 h-3.5" />
+                                  <span>{hostel.location || hostel.city}</span>
+                                  {hostel.location &&
+                                    hostel.city &&
+                                    hostel.city !== hostel.location && (
+                                      <span className="text-slate-400">, {hostel.city}</span>
+                                    )}
+                                </div>
+                              )}
+                              <h3 className="text-xl font-extrabold text-[#0F172A] group-hover:text-[#4F46E5] transition-colors">
+                                {hostel.name}
+                              </h3>
+                            </div>
 
-                          <div className="text-left md:text-right shrink-0">
-                            <span className="block text-[10px] text-slate-400 uppercase tracking-wider font-bold">
-                              {hostel.startingPrice ? "Starting from" : "Inquire"}
-                            </span>
-                            {hostel.startingPrice ? (
-                              <span className="text-2xl font-extrabold text-[#0F172A]">
-                                ₹{hostel.startingPrice.toLocaleString()}
-                                <span className="text-[11px] font-medium text-slate-500 ml-1">
-                                  /month
-                                </span>
+                            <div className="text-left md:text-right shrink-0">
+                              <span className="block text-[10px] text-slate-400 uppercase tracking-wider font-bold">
+                                {hostel.startingPrice ? "Starting from" : "Inquire"}
                               </span>
-                            ) : (
-                              <span className="text-xs font-bold text-slate-500">
-                                Contact Support
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <p className="text-xs sm:text-[13px] text-slate-600 mt-2 leading-relaxed line-clamp-2">
-                          {getHostelBlurb(hostel)}
-                        </p>
-
-                        {hostel.roomTypes && hostel.roomTypes.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 mt-3">
-                            {hostel.roomTypes.slice(0, 4).map((rt) => (
-                              <span
-                                key={`${rt.label}-${rt.sharing}`}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EEF2FF]/80 border border-indigo-100 text-[10px] font-bold text-[#4338CA]"
-                              >
-                                <BedDouble className="w-3 h-3" />
-                                <span>
-                                  {rt.sharing}: ₹{rt.price.toLocaleString()}
-                                </span>
-                                {rt.availableBeds > 0 && (
-                                  <span className="text-emerald-700">
-                                    · {rt.availableBeds} open
+                              {hostel.startingPrice ? (
+                                <span className="text-2xl font-extrabold text-[#0F172A]">
+                                  ₹{hostel.startingPrice.toLocaleString()}
+                                  <span className="text-[11px] font-medium text-slate-500 ml-1">
+                                    /month
                                   </span>
-                                )}
+                                </span>
+                              ) : (
+                                <span className="text-xs font-bold text-slate-500">
+                                  Contact Support
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <p className="text-xs sm:text-[13px] text-slate-600 mt-2 leading-relaxed line-clamp-2">
+                            {getHostelBlurb(hostel)}
+                          </p>
+
+                          {hostel.roomTypes && hostel.roomTypes.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 mt-3">
+                              {hostel.roomTypes.slice(0, 4).map((rt) => (
+                                <span
+                                  key={`${rt.label}-${rt.sharing}`}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EEF2FF]/80 border border-indigo-100 text-[10px] font-bold text-[#4338CA]"
+                                >
+                                  <BedDouble className="w-3 h-3" />
+                                  <span>
+                                    {rt.sharing}: ₹{rt.price.toLocaleString()}
+                                  </span>
+                                  {rt.availableBeds > 0 && (
+                                    <span className="text-emerald-700">
+                                      · {rt.availableBeds} open
+                                    </span>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap gap-1.5 mt-3">
+                            {amenities.map((amenity) => (
+                              <span
+                                key={amenity}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8FAFC] border border-slate-200/70 text-[10px] font-semibold text-slate-600"
+                              >
+                                <CheckCircle2 className="w-3 h-3 text-[#4F46E5]" />
+                                <span>{amenity}</span>
                               </span>
                             ))}
                           </div>
-                        )}
+                        </div>
 
-                        <div className="flex flex-wrap gap-1.5 mt-3">
-                          {amenities.map((amenity) => (
-                            <span
-                              key={amenity}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8FAFC] border border-slate-200/70 text-[10px] font-semibold text-slate-600"
-                            >
-                              <CheckCircle2 className="w-3 h-3 text-[#4F46E5]" />
-                              <span>{amenity}</span>
+                        <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1.5">
+                              <Building2 className="w-3.5 h-3.5 text-[#4F46E5]" />
+                              <span>0% Brokerage · Direct Tour Booking</span>
                             </span>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1.5">
-                            <Building2 className="w-3.5 h-3.5 text-[#4F46E5]" />
-                            <span>0% Brokerage · Direct Tour Booking</span>
-                          </span>
-                          {hostel.mapUrl && (
-                            <a
-                              href={hostel.mapUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[11px] font-bold text-[#4F46E5] hover:underline inline-flex items-center gap-1"
+                            {hostel.mapUrl && (
+                              <a
+                                href={hostel.mapUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[11px] font-bold text-[#4F46E5] hover:underline inline-flex items-center gap-1"
+                              >
+                                <Navigation className="w-3 h-3" />
+                                <span>Directions</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenDetail(hostel)}
+                              className="px-4 py-2 text-xs font-semibold text-[#0F172A] hover:text-[#4F46E5] border border-slate-200 hover:border-indigo-300 rounded-xl transition-colors cursor-pointer"
                             >
-                              <Navigation className="w-3 h-3" />
-                              <span>Directions</span>
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenDetail(hostel)}
-                            className="px-4 py-2 text-xs font-semibold text-[#0F172A] hover:text-[#4F46E5] border border-slate-200 hover:border-indigo-300 rounded-xl transition-colors cursor-pointer"
-                          >
-                            Book Visit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/property/${hostel.id}`)}
-                            className="px-5 py-2 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
-                          >
-                            <span>View Details</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
+                              Book Visit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => goToDetails(hostel)}
+                              className="px-5 py-2 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+                            >
+                              <span>View Details</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
                     </div>
                   </ScrollReveal>
                 );
@@ -990,7 +989,7 @@ export default function FindAStayPage() {
                 Find the Right Environment for Your Stay
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 mt-1.5 max-w-2xl">
-                Compare dedicated Ladies, Gents, and Co-Living residences with live property counts, open beds, and starting monthly tariffs.
+                Compare dedicated Ladies, Gents, and Co-Living hostels with live hostel counts, open beds, and starting monthly tariffs.
               </p>
             </div>
             {selectedTypeFilter !== "ALL" && (
@@ -1029,7 +1028,7 @@ export default function FindAStayPage() {
                           {cat.title}
                         </span>
                         <span className="absolute bottom-3 right-3.5 px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-xs text-[11px] font-extrabold text-[#0F172A] shadow-xs">
-                          {loading ? "—" : `${stat.count} ${stat.count === 1 ? "Stay" : "Stays"}`}
+                          {loading ? "—" : `${stat.count} ${stat.count === 1 ? "Hostel" : "Hostels"}`}
                         </span>
                       </div>
 

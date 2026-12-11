@@ -1,6 +1,7 @@
 import api from "@/lib/api";
 import {
   fetchAllPages,
+  getAllBranches,
   getHostelImagesBatch,
   getHostels,
   getPublicRoomTypesForHostel,
@@ -10,6 +11,10 @@ import { HostelImageDTO, PublicRoomTypeSummary } from "@/lib/types";
 
 export interface PublicHostel {
   id: string | number;
+  /** Set when this card represents one branch (unit) of the hostel. */
+  branchId?: number | null;
+  /** Raw branch/unit name, e.g. "Brindhavanam Hi-Tech Gents Hostel - RPM". */
+  branchName?: string;
   name: string;
   type?: "GENTS" | "LADIES" | "CO-LIVING";
   location?: string;
@@ -90,6 +95,14 @@ export const resolvePublicImageUrl = (url?: string | null): string | null => {
   }
   return `${origin}${url.startsWith("/") ? "" : "/"}${url}`;
 };
+
+/** Stable React key / identity for a card (hostel-level or branch-level). */
+export const getPublicCardKey = (h: PublicHostel): string =>
+  `${h.id}-${h.branchId ?? "hostel"}`;
+
+/** Details page URL for a card; carries the branch when the card is a branch. */
+export const getPublicPropertyPath = (h: PublicHostel): string =>
+  h.branchId ? `/property/${h.id}?branchId=${h.branchId}` : `/property/${h.id}`;
 
 /** Fetch all public hostels enriched with category profile, amenities, room types, gallery URLs, and starting prices. */
 export async function fetchPublicHostels(): Promise<PublicHostel[]> {
@@ -187,4 +200,82 @@ export async function fetchPublicHostels(): Promise<PublicHostel[]> {
       gallery,
     };
   });
+}
+
+/**
+ * One card PER BRANCH (unit), like the home page.
+ *
+ * Each hostel is expanded into its branches. A branch card keeps the hostel's
+ * type, description, amenities and images, but gets its own name, location,
+ * room types, bed counts and starting price (from
+ * getPublicRoomTypesForHostel(hostelId, branchId)).
+ *
+ * A hostel with no branches stays as a single hostel-level card. If the
+ * branches request fails (e.g. /units needs a login), the hostel-level list is
+ * returned, so the page never ends up empty.
+ */
+export async function fetchPublicBranchHostels(): Promise<PublicHostel[]> {
+  const hostels = await fetchPublicHostels();
+
+  let branches: any[] = [];
+  try {
+    branches = await getAllBranches();
+  } catch (err) {
+    console.error("[publicHostels] getAllBranches failed, using hostel-level cards", err);
+    return hostels;
+  }
+
+  const branchesByHostel = new Map<string, any[]>();
+  branches.forEach((b) => {
+    const hid = String(b?.hostelId ?? "");
+    if (!hid) return;
+    const list = branchesByHostel.get(hid) ?? [];
+    list.push(b);
+    branchesByHostel.set(hid, list);
+  });
+
+  const groups = await Promise.all(
+    hostels.map(async (h): Promise<PublicHostel[]> => {
+      const own = branchesByHostel.get(String(h.id)) ?? [];
+      if (own.length === 0) return [{ ...h, branchId: null }];
+
+      return Promise.all(
+        own.map(async (b): Promise<PublicHostel> => {
+          let roomTypes: PublicRoomTypeSummary[] = [];
+          try {
+            roomTypes = await getPublicRoomTypesForHostel(h.id, b.id);
+          } catch (err) {
+            console.error(`[publicHostels] room types failed for branch ${b.id}`, err);
+          }
+
+          const prices = roomTypes
+            .map((rt) => rt.price)
+            .filter((p) => typeof p === "number" && p > 0);
+          const startingPrice = prices.length ? Math.min(...prices) : undefined;
+
+          const unitName: string = (b.unitName || b.name || "").trim();
+          // "Hostel - Branch", the same label the home page shows
+          const name =
+            unitName && !unitName.toLowerCase().startsWith(String(h.name).toLowerCase())
+              ? `${h.name} - ${unitName}`
+              : unitName || h.name;
+
+          return {
+            ...h,
+            branchId: Number(b.id),
+            branchName: unitName,
+            name,
+            location: b.location || b.area || b.address || h.location,
+            city: b.city || h.city,
+            address: b.address || h.address,
+            mapUrl: b.mapUrl || h.mapUrl,
+            roomTypes,
+            startingPrice,
+          };
+        })
+      );
+    })
+  );
+
+  return groups.flat();
 }

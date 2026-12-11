@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { useParams, useNavigate, Link } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams, Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
   ArrowRight,
@@ -43,6 +43,8 @@ import {
   publicRegisterTenant,
   getPublicRoomTypesForHostel,
   getHostelImages,
+  getBranches,
+  fetchAllPages,
 } from "@/lib/store";
 import { FraudCheckResponse } from "@/lib/types";
 import {
@@ -87,21 +89,57 @@ const AMENITY_ICON: Record<string, LucideIcon> = {
   "Biometric Entry": Fingerprint,
 };
 
-interface RoomType {
-  label: string;
-  sharing: string;
-  price: number;
-  availableBeds: number;
-}
+type RoomType = NonNullable<Hostel["roomTypes"]>[number];
 
 type HostelWithMap = Hostel & { mapUrl?: string | null };
 
+/** One physical branch (unit) of a hostel. */
+interface BranchInfo {
+  id: number;
+  hostelId: number;
+  name: string; // branch / unit name
+  hostelName: string;
+  location?: string;
+  district?: string;
+  state?: string;
+  mapUrl?: string | null;
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const toBranchInfo = (b: any): BranchInfo => ({
+  id: Number(b.id),
+  hostelId: Number(b.hostelId),
+  name: b.unitName ?? b.name ?? "",
+  hostelName: b.hostelName ?? "",
+  location: b.location ?? undefined,
+  district: b.district ?? undefined,
+  state: b.state ?? undefined,
+  mapUrl: b.mapUrl ?? null,
+});
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+const joinName = (hostelName: string, branchName: string) =>
+  branchName && branchName !== hostelName ? `${hostelName} - ${branchName}` : hostelName;
+
+interface NearbyItem {
+  key: string;
+  href: string;
+  title: string;
+  subtitle?: string;
+  image: string;
+  price?: number;
+}
+
 export default function PropertyDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
+  const branchParam = searchParams.get("branch") ?? searchParams.get("branchId");
   const navigate = useNavigate();
 
   const [hostel, setHostel] = useState<HostelWithMap | null>(null);
   const [allHostels, setAllHostels] = useState<Hostel[]>([]);
+  const [branches, setBranches] = useState<BranchInfo[]>([]);
+  const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
 
@@ -115,10 +153,13 @@ export default function PropertyDetailPage() {
   const [visitDate, setVisitDate] = useState("");
   const [visitTime, setVisitTime] = useState("10:00 AM");
 
+  const branchId = branchParam && !Number.isNaN(Number(branchParam)) ? Number(branchParam) : undefined;
+
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "auto" });
   }, [id]);
 
+  // ── 1) Hostel-level data (reloads only when the hostel changes) ──
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -126,77 +167,69 @@ export default function PropertyDetailPage() {
       setNotFound(false);
       setActiveImage(0);
       setSelectedRoom(null);
+      setRoomTypes([]);
+      setHostel(null);
       try {
-        const list = await fetchPublicHostels();
+        const [list, rawBranches] = await Promise.all([
+          fetchPublicHostels(),
+          fetchAllPages<any>((pg, size) => getBranches(pg, size), 10).catch((err) => {
+            console.error("[PropertyDetailPage] getBranches failed", err);
+            return [] as any[];
+          }),
+        ]);
         if (cancelled) return;
+
         setAllHostels(list);
+        setBranches(rawBranches.map(toBranchInfo));
+
         const match = list.find((h) => String(h.id) === String(id));
-        if (match) {
-          setHostel(match);
-          if (match.roomTypes && match.roomTypes.length > 0) {
-            const firstSharings = Array.from(new Set(match.roomTypes.map((r) => r.sharing)));
-            if (firstSharings.length) setSelectedSharing(firstSharings[0]);
-          }
+        if (!match) {
+          setNotFound(true);
+          return;
+        }
+        setHostel(match);
 
-          try {
-            const images = await getHostelImages(Number(match.id));
-            if (!cancelled && images && images.length > 0) {
-              const primary = images.find((img) => img.isPrimary) ?? images[0];
-              const gallery = images
-                .map((img) => resolveImageUrl(img.imageUrl))
-                .filter((u): u is string => !!u);
+        try {
+          const images = await getHostelImages(Number(match.id));
+          if (!cancelled && images && images.length > 0) {
+            const primary = images.find((img) => img.isPrimary) ?? images[0];
+            const gallery = images
+              .map((img) => resolveImageUrl(img.imageUrl))
+              .filter((u): u is string => !!u);
 
-              setHostel((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      image: resolveImageUrl(primary.imageUrl) || prev.image,
-                      gallery,
-                    }
-                  : prev
-              );
-            }
-          } catch (err: unknown) {
-            console.error(
-              `[PropertyDetailPage] getHostelImages(${match.id}) failed — falling back to DEFAULT_HOSTEL_IMAGE.`,
-              err
+            setHostel((prev) =>
+              prev
+                ? { ...prev, image: resolveImageUrl(primary.imageUrl) || prev.image, gallery }
+                : prev
             );
           }
+        } catch (err: unknown) {
+          console.error(
+            `[PropertyDetailPage] getHostelImages(${match.id}) failed — falling back to DEFAULT_HOSTEL_IMAGE.`,
+            err
+          );
+        }
 
-          try {
-            const roomTypes = await getPublicRoomTypesForHostel(match.id);
-            if (!cancelled) {
-              setHostel((prev) => (prev ? { ...prev, roomTypes } : prev));
-              const sharings = Array.from(new Set(roomTypes.map((r) => r.sharing)));
-              if (sharings.length) setSelectedSharing(sharings[0]);
-            }
-          } catch (err) {
-            console.error(`[PropertyDetailPage] getPublicRoomTypesForHostel(${match.id}) failed`, err);
+        try {
+          const res = await api.get(`/hostels/${match.id}/profile`);
+          const prof = res.data?.data;
+          if (!cancelled && prof) {
+            setHostel((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    type: prev.type || normalizeHostelType(prof.hostelCategory),
+                    description: prof.description || prev.description,
+                    amenities: ((prof.amenities as string[]) || []).map(
+                      (k) => AMENITY_LABEL[k] ?? k
+                    ),
+                    mapUrl: prof.mapUrl || prev.mapUrl || null,
+                  }
+                : prev
+            );
           }
-
-          try {
-            const res = await api.get(`/hostels/${match.id}/profile`);
-            const prof = res.data?.data;
-            if (!cancelled && prof) {
-              setHostel((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      type: prev.type || normalizeHostelType(prof.hostelCategory),
-                      description: prof.description || prev.description,
-                      amenities: ((prof.amenities as string[]) || []).map(
-                        (k) => AMENITY_LABEL[k] ?? k
-                      ),
-                      mapUrl: prof.mapUrl || prev.mapUrl || null,
-                    }
-                  : prev
-              );
-            }
-          } catch {
-            /* profile is optional */
-          }
-        } else {
-          setNotFound(true);
+        } catch {
+          /* profile is optional */
         }
       } catch {
         if (!cancelled) toast.error("Failed to load property details");
@@ -209,11 +242,91 @@ export default function PropertyDetailPage() {
     };
   }, [id]);
 
-  // ── SEO: per-property <title> + meta description ──
+  // ── 2) Room types: per BRANCH when ?branch= is present, otherwise per hostel ──
+  const hostelId = hostel?.id;
+  // Room types that came with the public hostel list (hostel-level fallback from the original impl).
+  // The reference stays stable across setHostel spreads, so it won't retrigger the effect below.
+  const listRoomTypes = hostel?.roomTypes;
+
   useEffect(() => {
-    if (!hostel) return;
+    if (hostelId == null || String(hostelId) !== String(id)) return;
+    let cancelled = false;
+    setSelectedRoom(null);
+
+    // Hostel-level view: show the list's room types immediately (no empty flash),
+    // then replace them with the fresh API result.
+    if (branchId == null && listRoomTypes && listRoomTypes.length > 0) {
+      setRoomTypes(listRoomTypes);
+      const firstSharings = Array.from(new Set(listRoomTypes.map((r) => r.sharing)));
+      setSelectedSharing(firstSharings[0] ?? "");
+    }
+
+    (async () => {
+      try {
+        const rt = (await getPublicRoomTypesForHostel(hostelId, branchId)) as RoomType[];
+        if (cancelled) return;
+        setRoomTypes(rt);
+        const sharings = Array.from(new Set(rt.map((r) => r.sharing)));
+        setSelectedSharing(sharings[0] ?? "");
+      } catch (err) {
+        console.error(
+          `[PropertyDetailPage] getPublicRoomTypesForHostel(${hostelId}, ${branchId}) failed`,
+          err
+        );
+        if (cancelled) return;
+        // Fall back to the hostel-level list data when no specific branch is selected
+        if (branchId == null && listRoomTypes && listRoomTypes.length > 0) {
+          setRoomTypes(listRoomTypes);
+          const sharings = Array.from(new Set(listRoomTypes.map((r) => r.sharing)));
+          setSelectedSharing(sharings[0] ?? "");
+        } else {
+          setRoomTypes([]);
+          setSelectedSharing("");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hostelId, id, branchId, listRoomTypes]);
+
+  // ── Branch-aware view model ──
+  const siblingBranches = useMemo(
+    () => branches.filter((b) => String(b.hostelId) === String(id)),
+    [branches, id]
+  );
+
+  const activeBranch = useMemo(
+    () =>
+      branchId != null ? siblingBranches.find((b) => b.id === branchId) ?? null : null,
+    [siblingBranches, branchId]
+  );
+
+  const view = useMemo(() => {
+    if (!hostel) return null;
+    const hostelName = activeBranch?.hostelName || hostel.name;
+    const branchName = activeBranch?.name || "";
+    const address = activeBranch
+      ? [activeBranch.location, activeBranch.district, activeBranch.state]
+          .filter(Boolean)
+          .join(", ") || hostel.address
+      : hostel.address;
+    return {
+      hostelName,
+      branchName,
+      name: joinName(hostelName, branchName),
+      address,
+      city: activeBranch?.district || activeBranch?.location || hostel.city,
+      location: activeBranch?.location || hostel.location,
+      mapUrl: activeBranch?.mapUrl || hostel.mapUrl || null,
+    };
+  }, [hostel, activeBranch]);
+
+  // ── SEO: per-branch <title> + meta description ──
+  useEffect(() => {
+    if (!view) return;
     const prevTitle = document.title;
-    document.title = `${hostel.name} | ZayoStays`;
+    document.title = `${view.name} | ZayoStays`;
 
     let meta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
     const created = !meta;
@@ -224,8 +337,8 @@ export default function PropertyDetailPage() {
     }
     const prevDesc = meta.content;
     meta.content = (
-      hostel.description ||
-      `${hostel.name}${hostel.location ? " in " + hostel.location : ""} — view photos, room types and prices, and pre-register online.`
+      hostel?.description ||
+      `${view.name}${view.location ? " in " + view.location : ""} — view photos, room types and prices, and pre-register online.`
     ).slice(0, 155);
 
     return () => {
@@ -235,7 +348,7 @@ export default function PropertyDetailPage() {
         else meta.content = prevDesc;
       }
     };
-  }, [hostel]);
+  }, [view, hostel?.description]);
 
   const gallery = useMemo(() => {
     if (!hostel) return [DEFAULT_HOSTEL_IMAGE];
@@ -251,47 +364,74 @@ export default function PropertyDetailPage() {
   const goPrevImage = () => setActiveImage((i) => (i - 1 + gallery.length) % gallery.length);
 
   const sharingTypes = useMemo(
-    () => Array.from(new Set((hostel?.roomTypes || []).map((r) => r.sharing))),
-    [hostel]
+    () => Array.from(new Set(roomTypes.map((r) => r.sharing))),
+    [roomTypes]
   );
 
   const roomsForSharing = useMemo(
-    () => (hostel?.roomTypes || []).filter((r) => r.sharing === selectedSharing),
-    [hostel, selectedSharing]
+    () => roomTypes.filter((r) => r.sharing === selectedSharing),
+    [roomTypes, selectedSharing]
   );
 
   const totalOpenBeds = useMemo(
-    () =>
-      (hostel?.roomTypes || []).reduce(
-        (sum, rt) => sum + Math.max(0, rt.availableBeds || 0),
-        0
-      ),
-    [hostel]
+    () => roomTypes.reduce((sum, rt) => sum + Math.max(0, rt.availableBeds || 0), 0),
+    [roomTypes]
   );
 
   const displayStartingPrice = useMemo(() => {
-    if (hostel?.startingPrice) return hostel.startingPrice;
-    const prices = (hostel?.roomTypes || []).map((r) => r.price).filter((p) => p > 0);
-    return prices.length > 0 ? Math.min(...prices) : undefined;
-  }, [hostel]);
+    const prices = roomTypes.map((r) => r.price).filter((p) => p > 0);
+    if (prices.length > 0) return Math.min(...prices); // branch-accurate
+    return hostel?.startingPrice || undefined; // hostel-level fallback
+  }, [hostel, roomTypes]);
 
-  const nearbyProperties = useMemo(
-    () =>
-      allHostels
-        .filter(
-          (h) =>
-            String(h.id) !== String(id) &&
-            (h.city && hostel?.city ? h.city === hostel.city : true)
-        )
-        .slice(0, 4),
-    [allHostels, id, hostel]
-  );
+  // Other branches in the same city (falls back to other hostels if no branch data)
+  const nearbyItems = useMemo<NearbyItem[]>(() => {
+    const city = view?.city;
+    if (branches.length > 0) {
+      return branches
+        .filter((b) => (activeBranch ? b.id !== activeBranch.id : String(b.hostelId) !== String(id)))
+        .filter((b) => {
+          const area = b.district || b.location;
+          return city && area ? area === city : true;
+        })
+        .slice(0, 4)
+        .map((b) => {
+          const parent = allHostels.find((h) => String(h.id) === String(b.hostelId));
+          return {
+            key: `b-${b.id}`,
+            href: `/property/${b.hostelId}?branch=${b.id}`,
+            title: joinName(b.hostelName || parent?.name || "", b.name),
+            subtitle: b.location || b.district,
+            image: parent?.image || DEFAULT_HOSTEL_IMAGE,
+            price: parent?.startingPrice || undefined,
+          };
+        });
+    }
+    return allHostels
+      .filter(
+        (h) =>
+          String(h.id) !== String(id) && (h.city && city ? h.city === city : true)
+      )
+      .slice(0, 4)
+      .map((h) => ({
+        key: `h-${h.id}`,
+        href: `/property/${h.id}`,
+        title: h.name,
+        subtitle: h.location || h.city,
+        image: h.image || DEFAULT_HOSTEL_IMAGE,
+        price: h.startingPrice || undefined,
+      }));
+  }, [branches, allHostels, activeBranch, view, id]);
 
   const mapLink =
-    hostel?.mapUrl && /^https?:\/\//i.test(hostel.mapUrl) ? hostel.mapUrl : null;
+    view?.mapUrl && /^https?:\/\//i.test(view.mapUrl) ? view.mapUrl : null;
 
   const handleRegisterSubmit = async (formData: FormData) => {
     try {
+      // Tell the backend which branch the applicant picked (adjust the field name to your API)
+      if (activeBranch && !formData.has("unitId")) {
+        formData.append("unitId", String(activeBranch.id));
+      }
       const newTenant = await publicRegisterTenant(formData);
       const fraudCheck: FraudCheckResponse | null =
         (newTenant as { fraudCheck?: FraudCheckResponse | null })?.fraudCheck ?? null;
@@ -302,7 +442,7 @@ export default function PropertyDetailPage() {
         );
       } else {
         toast.success(
-          `Application submitted for ${hostel?.name}! Your registration is now PENDING approval.`
+          `Application submitted for ${view?.name}! Your registration is now PENDING approval.`
         );
       }
     } catch (e: unknown) {
@@ -319,7 +459,7 @@ export default function PropertyDetailPage() {
   const handleVisitSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     toast.success(
-      `Guided visit scheduled for ${hostel?.name} on ${visitDate} at ${visitTime}!`
+      `Guided visit scheduled for ${view?.name} on ${visitDate} at ${visitTime}!`
     );
     setVisitName("");
     setVisitPhone("");
@@ -344,7 +484,7 @@ export default function PropertyDetailPage() {
     );
   }
 
-  if (notFound || !hostel) {
+  if (notFound || !hostel || !view) {
     return (
       <div className="min-h-screen bg-white font-['Plus_Jakarta_Sans',sans-serif] flex flex-col">
         <Navbar />
@@ -393,7 +533,7 @@ export default function PropertyDetailPage() {
             </Link>
             <span className="text-[#808080]" aria-hidden="true">/</span>
             <span className="text-[#343434] font-bold" aria-current="page">
-              {hostel.name}
+              {view.name}
             </span>
           </nav>
 
@@ -424,15 +564,15 @@ export default function PropertyDetailPage() {
               </div>
 
               <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#343434] tracking-tight">
-                {hostel.name}
+                {view.name}
               </h1>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-sm text-[#575454]">
-                {(hostel.address || hostel.location || hostel.city) && (
+                {(view.address || view.location || view.city) && (
                   <span className="inline-flex items-center gap-1.5 font-medium">
                     <MapPin className="w-4 h-4 text-[#00AEEF] shrink-0" aria-hidden="true" />
                     <span>
-                      {hostel.address || [hostel.location, hostel.city].filter(Boolean).join(", ")}
+                      {view.address || [view.location, view.city].filter(Boolean).join(", ")}
                     </span>
                   </span>
                 )}
@@ -489,7 +629,7 @@ export default function PropertyDetailPage() {
               <div className="relative h-64 sm:h-[400px] rounded-xl overflow-hidden bg-[#343434] group">
                 <img
                   src={gallery[safeActiveImage]}
-                  alt={`${hostel.name} photo ${safeActiveImage + 1} of ${gallery.length}`}
+                  alt={`${view.name} photo ${safeActiveImage + 1} of ${gallery.length}`}
                   onClick={gallery.length > 1 ? goNextImage : undefined}
                   onError={(e) => {
                     (e.currentTarget as HTMLImageElement).src = DEFAULT_HOSTEL_IMAGE;
@@ -553,6 +693,44 @@ export default function PropertyDetailPage() {
               )}
             </div>
 
+            {/* Branch switcher (only when this hostel has 2+ branches) */}
+            {siblingBranches.length > 1 && (
+              <section
+                aria-labelledby="branches-heading"
+                className="bg-white rounded-2xl border border-[#F1F1F1] p-6 shadow-2xs space-y-3"
+              >
+                <div>
+                  <span className="inline-block text-[11px] font-extrabold tracking-wider uppercase text-[#00AEEF]">
+                    {view.hostelName}
+                  </span>
+                  <h2 id="branches-heading" className="text-lg font-extrabold text-[#343434] mt-0.5">
+                    Choose a Branch
+                  </h2>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {siblingBranches.map((b) => {
+                    const active = activeBranch?.id === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => navigate(`/property/${id}?branch=${b.id}`)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                          active
+                            ? "bg-[#00AEEF] text-white border-[#00AEEF] shadow-2xs"
+                            : "bg-[#F7F7F7] text-[#575454] border-[#F1F1F1] hover:border-[#CAF1FF] hover:text-[#0095CE]"
+                        }`}
+                      >
+                        {b.name || `Branch ${b.id}`}
+                        {b.location ? ` · ${b.location}` : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {/* About */}
             <section
               aria-labelledby="about-heading"
@@ -562,7 +740,7 @@ export default function PropertyDetailPage() {
                 Property Overview
               </span>
               <h2 id="about-heading" className="text-lg font-extrabold text-[#343434]">
-                About {hostel.name}
+                About {view.name}
               </h2>
               <p className="text-sm text-[#575454] leading-relaxed">
                 {hostel.description ||
@@ -592,9 +770,7 @@ export default function PropertyDetailPage() {
 
                 <div className="grid grid-cols-1 min-[390px]:grid-cols-2 sm:grid-cols-3 gap-3.5">
                   {sharingTypes.map((sharing) => {
-                    const matching = (hostel.roomTypes || []).filter(
-                      (r) => r.sharing === sharing
-                    );
+                    const matching = roomTypes.filter((r) => r.sharing === sharing);
                     const cheapest = Math.min(...matching.map((r) => r.price));
                     const bedsOpen = matching.reduce(
                       (sum, r) => sum + Math.max(0, r.availableBeds || 0),
@@ -672,7 +848,7 @@ export default function PropertyDetailPage() {
             )}
 
             {/* Location */}
-            {(hostel.address || mapLink) && (
+            {(view.address || mapLink) && (
               <section
                 aria-labelledby="location-heading"
                 className="bg-white rounded-2xl border border-[#F1F1F1] p-6 shadow-2xs space-y-3"
@@ -689,7 +865,11 @@ export default function PropertyDetailPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-[#DEF4FC] bg-[#F5FBFF]">
                   <p className="flex items-start gap-2.5 text-sm text-[#343434] font-medium">
                     <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#00AEEF]" aria-hidden="true" />
-                    <span>{[hostel.address, hostel.city].filter(Boolean).join(", ")}</span>
+                    <span>
+                      {[view.address, view.city]
+                        .filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i)
+                        .join(", ")}
+                    </span>
                   </p>
                   {mapLink && (
                     <a
@@ -706,8 +886,8 @@ export default function PropertyDetailPage() {
               </section>
             )}
 
-            {/* Nearby Properties */}
-            {nearbyProperties.length > 0 && (
+            {/* Nearby Properties / branches */}
+            {nearbyItems.length > 0 && (
               <section
                 aria-labelledby="nearby-heading"
                 className="bg-white rounded-2xl border border-[#F1F1F1] p-6 shadow-2xs space-y-4"
@@ -731,16 +911,16 @@ export default function PropertyDetailPage() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {nearbyProperties.map((h) => (
+                  {nearbyItems.map((n) => (
                     <button
-                      key={h.id}
+                      key={n.key}
                       type="button"
-                      onClick={() => navigate(`/property/${h.id}`)}
+                      onClick={() => navigate(n.href)}
                       className="text-left group rounded-2xl border border-[#F1F1F1] hover:border-[#CAF1FF] bg-[#F7F7F7]/50 hover:bg-white p-3 flex items-center gap-3.5 transition-all cursor-pointer"
                     >
                       <div className="w-20 h-16 rounded-xl overflow-hidden bg-[#343434] shrink-0">
                         <img
-                          src={h.image || DEFAULT_HOSTEL_IMAGE}
+                          src={n.image}
                           alt=""
                           loading="lazy"
                           onError={(e) => {
@@ -751,18 +931,16 @@ export default function PropertyDetailPage() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-extrabold text-[#343434] group-hover:text-[#00AEEF] truncate transition-colors">
-                          {h.name}
+                          {n.title}
                         </p>
-                        {(h.location || h.city) && (
-                          <p className="text-[11px] text-[#575454] truncate mt-0.5">
-                            {h.location || h.city}
-                          </p>
+                        {n.subtitle && (
+                          <p className="text-[11px] text-[#575454] truncate mt-0.5">{n.subtitle}</p>
                         )}
-                        {h.startingPrice && (
+                        {n.price ? (
                           <p className="text-xs font-bold text-[#0095CE] mt-1">
-                            ₹{h.startingPrice.toLocaleString()}/month
+                            ₹{n.price.toLocaleString()}/month
                           </p>
-                        )}
+                        ) : null}
                       </div>
                     </button>
                   ))}
@@ -785,9 +963,7 @@ export default function PropertyDetailPage() {
                     <h2 className="text-[11px] font-extrabold tracking-wider uppercase text-[#343434]">
                       Select Sharing Tier
                     </h2>
-                    <span className="text-[11px] font-bold text-[#0095CE]">
-                      0% Brokerage
-                    </span>
+                    <span className="text-[11px] font-bold text-[#0095CE]">0% Brokerage</span>
                   </div>
 
                   <div className="flex gap-2 mb-4 flex-wrap">
@@ -825,9 +1001,7 @@ export default function PropertyDetailPage() {
                           <input
                             type="checkbox"
                             checked={selectedRoom === room}
-                            onChange={() =>
-                              setSelectedRoom(selectedRoom === room ? null : room)
-                            }
+                            onChange={() => setSelectedRoom(selectedRoom === room ? null : room)}
                             className="w-4 h-4 accent-[#00AEEF]"
                           />
                           <span className="text-xs font-bold text-[#343434]">
@@ -878,8 +1052,8 @@ export default function PropertyDetailPage() {
                 <div className="p-4 sm:p-5">
                   <PublicRegisterForm
                     variant="light"
-                    hostelName={hostel.name}
-                    roomTypes={hostel.roomTypes}
+                    hostelName={view.name}
+                    roomTypes={roomTypes}
                     onSubmit={handleRegisterSubmit}
                   />
                 </div>

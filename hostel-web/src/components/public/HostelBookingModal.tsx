@@ -37,6 +37,7 @@ export default function HostelBookingModal({
 
   const handleVisitSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    // hostel.name already reads "Hostel - Branch" for branch cards
     toast.success(`Visit scheduled for ${hostel.name} on ${visitDate} at ${visitTime}!`);
     setVisitDate("");
     setFullName("");
@@ -46,6 +47,16 @@ export default function HostelBookingModal({
 
   const handleRegisterSubmit = async (formData: FormData) => {
     try {
+      // Tie the registration to the branch (unit) the visitor picked.
+      // Only added when the form hasn't already set them.
+      if (hostel.id != null && !formData.has("hostelId")) {
+        formData.append("hostelId", String(hostel.id));
+      }
+      if (hostel.branchId) {
+        if (!formData.has("unitId")) formData.append("unitId", String(hostel.branchId));
+        if (!formData.has("branchId")) formData.append("branchId", String(hostel.branchId));
+      }
+
       const newTenant = await publicRegisterTenant(formData);
       const fraudCheck: FraudCheckResponse | null =
         (newTenant as { fraudCheck?: FraudCheckResponse | null })?.fraudCheck ?? null;
@@ -78,6 +89,10 @@ export default function HostelBookingModal({
         ? [hostel.image]
         : [];
 
+  const place = [hostel.location, hostel.city && hostel.city !== hostel.location ? hostel.city : ""]
+    .filter(Boolean)
+    .join(", ");
+
   return (
     <div className="fixed inset-0 z-50 bg-[#343434]/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
       <div className="bg-white rounded-2xl max-w-5xl w-full max-h-[90vh] sm:max-h-[85vh] h-full flex flex-col shadow-2xl border border-[#F1F1F1] overflow-hidden relative text-[#343434]">
@@ -98,6 +113,15 @@ export default function HostelBookingModal({
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white leading-tight">
               {hostel.name}
             </h2>
+            {place && (
+              <p
+                className={`text-[11px] font-medium mt-1 ${
+                  isIndigo ? "text-indigo-100" : "text-[#E6F8FF]"
+                }`}
+              >
+                {place}
+              </p>
+            )}
           </div>
 
           <button

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
   getHostels,
+  getBranches,
   fetchAllPages,
   getHostelImagesBatch,
   getPublicStartingPrices,
@@ -43,9 +44,18 @@ import {
   LocateFixed,
 } from "lucide-react";
 
-export type Hostel = PublicHostel;
+// One card = one BRANCH. `id` stays the HOSTEL id so the booking modal,
+// room types and /property/:id keep working. `branchId` makes each card unique.
+export type Hostel = PublicHostel & {
+  branchId?: number;
+  branchName?: string;
+  hostelName?: string;
+};
 
 const DEFAULT_IMAGE = "/images/pathway-management.jpg";
+
+// Directory route.
+const FIND_PATH = "/find-a-stay";
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -62,13 +72,20 @@ export default function HomePage() {
   const loadHostels = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const rawList = await fetchAllPages<Hostel>(
-        (pg, size) => getHostels(pg, size),
-        10
-      );
+      // 1) Hostels + Branches in parallel (both fully paginated)
+      const [rawHostels, rawBranches] = await Promise.all([
+        fetchAllPages<Hostel>((pg, size) => getHostels(pg, size), 10),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        fetchAllPages<any>((pg, size) => getBranches(pg, size), 10).catch((err) => {
+          console.error("[HomePage] getBranches failed", err);
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          return [] as any[];
+        }),
+      ]);
 
+      // 2) Resolve hostel type
       const hList: Hostel[] = await Promise.all(
-        rawList.map(async (h) => {
+        rawHostels.map(async (h) => {
           const rawCategory = h as Hostel & {
             hostelCategory?: string;
             hostel_category?: string;
@@ -91,23 +108,29 @@ export default function HomePage() {
         })
       );
 
+      const hostelById = new Map<number, Hostel>(hList.map((h) => [Number(h.id), h]));
+      const hostelIds = hList.map((h) => Number(h.id));
+
+      // 3) Images + starting prices (per hostel)
       let imagesByHostelId: Record<number, import("@/lib/types").HostelImageDTO[]> = {};
       try {
-        imagesByHostelId = await getHostelImagesBatch(hList.map((h) => Number(h.id)));
+        imagesByHostelId = await getHostelImagesBatch(hostelIds);
       } catch (err) {
         console.error("[HomePage] getHostelImagesBatch failed", err);
       }
 
       let minPriceByHostelId: Record<number, number> = {};
       try {
-        minPriceByHostelId = await getPublicStartingPrices(hList.map((h) => Number(h.id)));
+        minPriceByHostelId = await getPublicStartingPrices(hostelIds);
       } catch (err) {
         console.error("[HomePage] Failed to fetch public starting prices.", err);
       }
 
-      const hListWithImages = hList.map((h) => {
-        const images = imagesByHostelId[Number(h.id)];
-        const minPrice = minPriceByHostelId[Number(h.id)];
+      // 4) Hostel + its images/price = base data for every branch card
+      const withMedia = (h: Hostel): Hostel => {
+        const hid = Number(h.id);
+        const images = imagesByHostelId[hid];
+        const minPrice = minPriceByHostelId[hid];
         const withPrice = minPrice != null ? { ...h, startingPrice: minPrice } : h;
 
         if (!images || images.length === 0) return withPrice;
@@ -122,12 +145,49 @@ export default function HomePage() {
           image: resolvePublicImageUrl(primary.imageUrl) || withPrice.image,
           gallery,
         };
+      };
+
+      // 5) One card per BRANCH
+      const branchCards: Hostel[] = [];
+      const hostelsWithBranch = new Set<number>();
+
+      rawBranches.forEach((b) => {
+        const hid = Number(b.hostelId);
+        const parent = hostelById.get(hid);
+        if (!parent) return; // branch of a hostel that is not public/active -> skip
+
+        hostelsWithBranch.add(hid);
+        const base = withMedia(parent);
+        const branchName: string = b.unitName ?? b.name ?? "";
+        const hostelName: string = b.hostelName ?? parent.name ?? "";
+        const area = b.location || b.district || base.location;
+
+        branchCards.push({
+          ...base,
+          // id stays = hostel id
+          branchId: Number(b.id),
+          branchName,
+          hostelName,
+          name:
+            branchName && branchName !== hostelName
+              ? `${hostelName} - ${branchName}`
+              : hostelName,
+          location: area,
+          city: b.district || b.location || base.city,
+          address:
+            [b.location, b.district, b.state].filter(Boolean).join(", ") || base.address,
+        });
       });
 
-      setHostels(hListWithImages);
+      // 6) Hostels that have no branch yet still appear as a single card
+      const hostelOnlyCards = hList
+        .filter((h) => !hostelsWithBranch.has(Number(h.id)))
+        .map(withMedia);
+
+      setHostels([...branchCards, ...hostelOnlyCards]);
     } catch (err) {
       console.error("[HomePage] loadHostels failed:", err);
-      if (!silent) toast.error("Failed to load residences");
+      if (!silent) toast.error("Failed to load branches");
     } finally {
       if (!silent) setLoading(false);
     }
@@ -159,6 +219,7 @@ export default function HomePage() {
         setSelectedHostel((prev) =>
           prev && String(prev.id) === String(hostel.id) ? { ...prev, roomTypes } : prev
         );
+        // Room types are per hostel, so update every branch card of this hostel
         setHostels((prev) =>
           prev.map((h) => (String(h.id) === String(hostel.id) ? { ...h, roomTypes } : h))
         );
@@ -179,6 +240,8 @@ export default function HomePage() {
 
       const haystack = [
         h.name,
+        h.branchName,
+        h.hostelName,
         h.location,
         h.city,
         h.address,
@@ -236,6 +299,46 @@ export default function HomePage() {
       setTimeout(() => setActiveHighlight(null), 2500);
     }
   };
+
+  // Bottom dock cards under the hero: either navigate to a route or scroll to a section
+  const dockItems: {
+    id: string;
+    path?: string;
+    targetId?: string;
+    step: string;
+    title: string;
+    subtitle: string;
+    image: string;
+    alt: string;
+  }[] = [
+    {
+      id: "find-a-stay",
+      path: FIND_PATH,
+      step: "01 · Stay Discovery",
+      title: "Find a Stay",
+      subtitle: "Verified Stays · 0% Brokerage",
+      image: "/images/dock-marketplace.jpg",
+      alt: "Find a Verified Stay on ZayoStays",
+    },
+    {
+      id: "register-hostel",
+      targetId: "register-hostel",
+      step: "02 · Free Listing",
+      title: "Register Your Hostel",
+      subtitle: "Free Setup · Direct Leads",
+      image: "/images/hero-residence.jpg",
+      alt: "Register Your Hostel Free on ZayoStays",
+    },
+    {
+      id: "explore-software",
+      path: "/for-hostel-owners",
+      step: "03 · Software",
+      title: "Explore Software",
+      subtitle: "Branches, Rent & EB Billing",
+      image: "/images/dock-software.jpg",
+      alt: "Hostel Management Software Dashboard",
+    },
+  ];
 
   return (
     <div className="min-h-screen bg-white font-['Plus_Jakarta_Sans',sans-serif] text-[#343434] flex flex-col selection:bg-[#00AEEF] selection:text-white">
@@ -356,7 +459,7 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Right Zone: All-Hostels Auto-Sliding Photo Showcase */}
+            {/* Right Zone: All-Branches Auto-Sliding Photo Showcase */}
             <div className="lg:col-span-5 relative">
               <div
                 onMouseEnter={() => setHeroSliderPaused(true)}
@@ -367,7 +470,7 @@ export default function HomePage() {
                   const isActive = idx === safeHeroSlideIndex;
                   return (
                     <img
-                      key={`${slide.hostel?.id ?? "fallback"}-${idx}`}
+                      key={`${slide.hostel?.id ?? "fallback"}-${slide.hostel?.branchId ?? ""}-${idx}`}
                       src={slide.image}
                       alt={slide.hostel?.name || "ZayoStays Managed Residences Architecture"}
                       onError={(e) => {
@@ -392,6 +495,7 @@ export default function HomePage() {
 
                 {heroSlides.length > 1 && (
                   <>
+                    {/* Slide indicator dots */}
                     <div className="absolute top-4 left-4 z-20 flex items-center gap-1.5 bg-white/85 backdrop-blur-xs px-2.5 py-1.5 rounded-full shadow-xs">
                       {heroSlides.map((_, idx) => (
                         <button
@@ -400,7 +504,9 @@ export default function HomePage() {
                           onClick={() => setHeroSlideIndex(idx)}
                           aria-label={`View featured stay ${idx + 1}`}
                           className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                            idx === heroSlideIndex ? "w-5 bg-[#00AEEF]" : "w-1.5 bg-[#00AEEF]/35 hover:bg-[#00AEEF]/65"
+                            idx === safeHeroSlideIndex
+                              ? "w-5 bg-[#00AEEF]"
+                              : "w-1.5 bg-[#00AEEF]/35 hover:bg-[#00AEEF]/65"
                           }`}
                         />
                       ))}
@@ -471,35 +577,7 @@ export default function HomePage() {
 
           {/* Bottom 3-Column Horizontal Solution Launchpad Dock */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-10 sm:mt-12">
-            {[
-              {
-                id: "find-a-stay",
-                path: "/find-a-stay",
-                step: "01 · Stay Discovery",
-                title: "Find a Stay",
-                subtitle: "Verified Stays · 0% Brokerage",
-                image: "/images/dock-marketplace.jpg",
-                alt: "Find a Verified Stay on ZayoStays",
-              },
-              {
-                id: "register-hostel",
-                targetId: "register-hostel",
-                step: "02 · Free Listing",
-                title: "Register Your Hostel",
-                subtitle: "Free Setup · Direct Leads",
-                image: "/images/hero-residence.jpg",
-                alt: "Register Your Hostel Free on ZayoStays",
-              },
-              {
-                id: "explore-software",
-                path: "/for-hostel-owners",
-                step: "03 · Software",
-                title: "Explore Software",
-                subtitle: "Branches, Rent & EB Billing",
-                image: "/images/dock-software.jpg",
-                alt: "Hostel Management Software Dashboard",
-              },
-            ].map((item, idx) => (
+            {dockItems.map((item, idx) => (
               <ScrollReveal key={item.id} delay={idx * 90}>
                 <button
                   type="button"
@@ -578,10 +656,7 @@ export default function HomePage() {
         onNavigate={navigate}
       />
 
-      <CorePlatformSection
-        onNavigate={navigate}
-        onScrollToSection={handleNavClick}
-      />
+      <CorePlatformSection onNavigate={navigate} onScrollToSection={handleNavClick} />
 
       {/* ── Our Rooms & Properties Catalog (#rooms) ── */}
       <section id="rooms" className="scroll-mt-24 py-16 sm:py-20 px-4 sm:px-8 bg-[#F7F7F7] border-t border-[#F1F1F1]">
@@ -660,12 +735,16 @@ export default function HomePage() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
               {filteredHostels.map((hostel, idx) => (
-                <ScrollReveal key={hostel.id} delay={(idx % 3) * 90}>
+                <ScrollReveal key={`${hostel.id}-${hostel.branchId ?? "h"}`} delay={(idx % 3) * 90}>
                   <PublicHostelCard
                     hostel={hostel}
                     fallbackImage={DEFAULT_IMAGE}
                     onBookVisit={handleOpenDetail}
-                    onViewDetails={(h) => navigate(`/property/${h.id}`)}
+                    onViewDetails={(h) =>
+                      navigate(
+                        `/property/${h.id}${(h as Hostel).branchId ? `?branch=${(h as Hostel).branchId}` : ""}`
+                      )
+                    }
                   />
                 </ScrollReveal>
               ))}
@@ -685,7 +764,7 @@ export default function HomePage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => navigate("/find-a-stay")}
+                  onClick={() => navigate(FIND_PATH)}
                   className="shrink-0 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#00AEEF] hover:bg-[#0095CE] text-white text-xs font-bold shadow-xs transition-all cursor-pointer group"
                 >
                   <span>View All Stays Directory</span>
@@ -693,7 +772,7 @@ export default function HomePage() {
                 </button>
               </div>
             </ScrollReveal>
-           )}
+          )}
         </div>
       </section>
 
@@ -754,7 +833,7 @@ export default function HomePage() {
               <div>
                 <h5 className="font-bold uppercase tracking-wider mb-4 text-[#343434]">Platform</h5>
                 <ul className="space-y-2.5 text-[#575454] font-medium">
-                  <li><button type="button" onClick={() => navigate("/find-a-stay")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Find a Stay</button></li>
+                  <li><button type="button" onClick={() => navigate(FIND_PATH)} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Find a Stay</button></li>
                   <li><button type="button" onClick={() => navigate("/for-hostel-owners")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Management Owners</button></li>
                   <li><button type="button" onClick={() => navigate("/contact")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Contact Support</button></li>
                 </ul>
@@ -786,7 +865,7 @@ export default function HomePage() {
           <div className="pt-8 flex flex-col sm:flex-row items-center justify-between text-xs text-[#575454]">
             <p>&copy; {new Date().getFullYear()} ZayoStays Managed Residences. All rights reserved.</p>
             <div className="flex items-center gap-6 mt-4 sm:mt-0">
-              <button type="button" onClick={() => navigate("/find-a-stay")} className="hover:text-[#00AEEF] cursor-pointer transition-colors">Find a Stay</button>
+              <button type="button" onClick={() => navigate(FIND_PATH)} className="hover:text-[#00AEEF] cursor-pointer transition-colors">Find a Stay</button>
               <button type="button" onClick={() => navigate("/contact")} className="hover:text-[#00AEEF] cursor-pointer transition-colors">Help &amp; Support</button>
             </div>
           </div>

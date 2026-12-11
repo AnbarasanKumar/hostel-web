@@ -1,6 +1,6 @@
 import { MONTHS, PaymentMode, Rent, Room } from "@/lib/types";
-import { fmtDate } from "@/lib/rentCycle";
 import type { RentBreakdown } from "@/lib/RentCalculation";
+import type { CycleRentPreview } from "@/lib/rentPreview";
 import type { RentRow } from "@/components/rent/rentTypes";
 import RentActionCell from "@/components/rent/RentActionCell";
 
@@ -17,10 +17,7 @@ interface RentTableProps {
   };
   getRoomObj: (roomNumber: string) => Room | undefined;
   getRoomById: (roomId: string | number) => Room | undefined;
-  getCyclePreview: (
-    tenantId: number,
-    room?: Room
-  ) => { start: string; end: string; days: number } | null;
+  getCyclePreview: (tenantId: number, room?: Room) => CycleRentPreview | null;
   resolveTenantRentBreakdown: (tenantId: number, room?: Room) => RentBreakdown;
   onGenerate: (bill: RentRow) => void;
   onPayment: (
@@ -33,6 +30,10 @@ interface RentTableProps {
 }
 
 const fmtInt = (val: number) => new Intl.NumberFormat("en-IN").format(Math.round(val));
+
+/** "05 Nov 2026" */
+const fmtCycleDate = (d: Date) =>
+  d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 
 /** Scrollable Rent Collection data table displaying per-tenant billing breakdown and actions. */
 export default function RentTable({
@@ -64,18 +65,19 @@ export default function RentTable({
           Rent collection for {MONTHS[month - 1]} {year}
         </caption>
         <colgroup>
-          <col style={{ width: showDueColumn ? "12%" : "14%" }} />
-          <col style={{ width: showDueColumn ? "6%" : "7%" }} />
+          <col style={{ width: showDueColumn ? "12%" : "13%" }} />
+          {/* ROOM: wider so names like "Room Transfer 1" fit on two lines */}
+          <col style={{ width: showDueColumn ? "9%" : "10%" }} />
           <col style={{ width: showDueColumn ? "8%" : "9%" }} />
           <col style={{ width: showDueColumn ? "6%" : "7%" }} />
           <col style={{ width: showDueColumn ? "6%" : "7%" }} />
           {showDueColumn && <col style={{ width: "6%" }} />}
-          <col style={{ width: showDueColumn ? "7%" : "8%" }} />
-          <col style={{ width: showDueColumn ? "7%" : "8%" }} />
           <col style={{ width: showDueColumn ? "6%" : "7%" }} />
-          <col style={{ width: showDueColumn ? "9%" : "9%" }} />
-          <col style={{ width: showDueColumn ? "7%" : "8%" }} />
-          <col style={{ width: showDueColumn ? "20%" : "16%" }} />
+          <col style={{ width: showDueColumn ? "6%" : "7%" }} />
+          <col style={{ width: showDueColumn ? "6%" : "7%" }} />
+          <col style={{ width: showDueColumn ? "8%" : "9%" }} />
+          <col style={{ width: showDueColumn ? "9%" : "10%" }} />
+          <col style={{ width: showDueColumn ? "18%" : "14%" }} />
         </colgroup>
         <thead>
           <tr>
@@ -123,6 +125,12 @@ export default function RentTable({
               const roomObj = getRoomObj(row.roomNumber) || getRoomById(row.rentRecord?.roomId ?? 0);
               const isAc = roomObj?.hostelType === "AC";
 
+              // Overpayment credit (see RentServiceImpl.settleOverpayment)
+              const creditUsed = Math.round(
+                Number(row.creditApplied ?? 0) || Number(row.creditPreview ?? 0)
+              );
+              const creditLeft = Math.round(Number(row.excessAmount ?? 0));
+
               return (
                 <tr key={`${row.tenantId}-${row.roomNumber}`}>
                   <td>
@@ -137,7 +145,12 @@ export default function RentTable({
                     </div>
                   </td>
                   <td>
-                    <div className="rt-room">{row.roomNumber}</div>
+                    <div
+                      className="rt-room whitespace-normal break-words leading-snug"
+                      title={row.roomNumber}
+                    >
+                      {row.roomNumber}
+                    </div>
                     <div
                       className={`rt-room-type ${
                         isAc ? "bg-green-100 text-green-800" : "bg-indigo-100 text-indigo-700"
@@ -159,7 +172,7 @@ export default function RentTable({
                               className="text-[10px] text-indigo-700 mt-0.5"
                               title={`Joining-date cycle · ${cyc.days} days · full monthly rent`}
                             >
-                              {fmtDate(cyc.start)} → {fmtDate(cyc.end)}
+                              {fmtCycleDate(cyc.start)} → {fmtCycleDate(cyc.end)}
                             </div>
                           );
                         }
@@ -290,8 +303,27 @@ export default function RentTable({
                   <td>
                     <div className={`rt-status ${statusClass}`}>{displayStatus}</div>
                   </td>
-                  <td>
+
+                  {/* PENDING: notes wrap inside the column (no whitespace-nowrap),
+                      so they can never run into the ACTIONS column. */}
+                  <td className="align-top">
                     <div className="rt-value">{fmtInt(Math.max(0, row.pending))}</div>
+                    {creditUsed > 0 && (
+                      <div
+                        className="text-[10px] leading-tight text-emerald-700 mt-0.5 whitespace-normal break-words"
+                        title="Extra amount paid in an earlier month, adjusted against this bill"
+                      >
+                        ₹{fmtInt(creditUsed)} credit adjusted
+                      </div>
+                    )}
+                    {creditLeft > 0 && (
+                      <div
+                        className="text-[10px] leading-tight text-indigo-700 mt-0.5 whitespace-normal break-words"
+                        title="Extra amount paid on this bill. It will be adjusted in the next month's rent"
+                      >
+                        ₹{fmtInt(creditLeft)} extra → next month
+                      </div>
+                    )}
                   </td>
                   <td className="rt-actions-cell">
                     <RentActionCell

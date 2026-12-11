@@ -758,6 +758,15 @@ export const addTenant = async (data: TenantRequest | FormData): Promise<Tenant>
   return res;
 };
 
+// export const importTenantsExcel = async (file: File): Promise<string> => {
+//   guard();
+//   const fd = new FormData();
+//   fd.append("file", file);
+//   const res = d(await api.post("/tenants/import", fd));
+//   invalidateListCache();
+//   return res;
+// };
+
 /**
  * Downloads the tenant list (.xlsx) for the given filters. The backend
  * (GET /tenants/export) applies the same role scoping and filters as the
@@ -2357,14 +2366,18 @@ export async function getPublicStartingPrices(
 
 
 export const getPublicRoomTypesForHostel = async (
-  hostelId: number | string
-): Promise<PublicRoomTypeSummary[]> =>
-  sharedCall(`public-room-types-${Number(hostelId)}`, async () => {
+  hostelId: number | string,
+  branchId?: number | string | null
+): Promise<PublicRoomTypeSummary[]> => {
+  const hid = Number(hostelId);
+  const bid = branchId ? Number(branchId) : null;
+  return sharedCall(`public-room-types-${hid}-${bid ?? "all"}`, async () => {
     const res = await api.get("/rooms/public/room-types", {
-      params: { hostelId: Number(hostelId) },
+      params: { hostelId: hid, ...(bid ? { branchId: bid } : {}) },
     });
     return res.data?.data ?? [];
   });
+};
 
 
 export const forgotPassword = async (email: string): Promise<string> => {

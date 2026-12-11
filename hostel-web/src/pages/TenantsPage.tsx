@@ -10,7 +10,10 @@ import {
   exportTenantsExcel,
 } from "@/lib/store";
 import AbscondedListButton from "@/components/AbscondedListButton";
-import { Room, Bed, Tenant, Branch, FraudCheckResponse, TenantTransferRequest, TenantTransferResponse } from "@/lib/types";
+import {
+  Room, Bed, Tenant, Branch, FraudCheckResponse,
+  TenantTransferRequest, TenantTransferResponse, TenantStay,
+} from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -27,6 +30,7 @@ import {
   Download, RefreshCw, ChevronLeft, ChevronRight, X, ClipboardCheck,
   CalendarClock, Ban, ArrowRightCircle, MoreHorizontal,
   ArrowLeftRight, History, FileSpreadsheet, RotateCcw,
+  Loader2, Phone, ShieldX,
 } from "lucide-react";
 import CheckoutReportButton from "@/components/CheckoutReportButton";
 import { usePropertyType } from "@/lib/propertyType";
@@ -34,13 +38,16 @@ import {
   ApproveFormState,
   computeDailyTotal,
   EMPTY_APPROVE_FORM,
+  EMPTY_FORM,
   EMPTY_TRANSFER_FORM,
   fetchAllPages,
   fetchAndNormalizeBranches,
   fetchBedsFresh,
   fetchRoomsFresh,
   fetchTenantsPage,
+  FormState,
   formReducer,
+  getApiOrigin,
   getBranchDisplayName,
   getBranchRawId,
   getPageNumbers,
@@ -50,13 +57,16 @@ import {
   isBedOccupied,
   isValidPhone,
   limitRef,
+  MAX_FILE_SIZE,
   PAGE_SIZE,
+  PHONE_LENGTH,
   REF_DATA_CACHE_MS,
   roomFreeBeds,
   TransferFormState,
 } from "@/components/tenants/tenantHelpers";
 import TenantForm from "@/components/tenants/TenantForm";
 import RoomFilterDropdown from "@/components/tenants/TenantRoomFilterDropdown";
+import FraudCard from "@/components/tenants/TenantFraudCard";
 import {
   ApproveAllocateDialog,
   ChangeAbscondedStatusDialog,
