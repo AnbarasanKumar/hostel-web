@@ -14,7 +14,7 @@ export default function PublicFooter() {
             <div className="max-w-sm flex flex-col items-center lg:items-start">
               <BrandLogo variant="resort" size="lg" />
               <p className="text-xs sm:text-[13px] text-[#575454] mt-4 leading-relaxed">
-                A complete platform for hostel owners and residents — management software, responsible resident verification, and a high-intent hostel marketplace.
+                A complete platform for management owners and residents — management software and a high-intent hostel marketplace.
               </p>
               <a
                 href="tel:+919884825258"
@@ -43,10 +43,10 @@ export default function PublicFooter() {
                   <li>
                     <button
                       type="button"
-                      onClick={() => navigate("/find-hostels")}
+                      onClick={() => navigate("/find-a-stay")}
                       className="hover:text-[#00AEEF] transition-colors cursor-pointer"
                     >
-                      Find Hostels
+                      Find a Stay
                     </button>
                   </li>
                   <li>
@@ -55,16 +55,7 @@ export default function PublicFooter() {
                       onClick={() => navigate("/for-hostel-owners")}
                       className="hover:text-[#00AEEF] transition-colors cursor-pointer"
                     >
-                      For Hostel Owners
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => navigate("/verification-network")}
-                      className="hover:text-[#00AEEF] transition-colors cursor-pointer"
-                    >
-                      Verification Network
+                      Management Owners
                     </button>
                   </li>
                   <li>
@@ -99,7 +90,7 @@ export default function PublicFooter() {
                       onClick={() => navigate("/login")}
                       className="hover:text-[#00AEEF] transition-colors cursor-pointer"
                     >
-                      Hostel Owner Admin
+                      Management Owner Admin
                     </button>
                   </li>
                 </ul>

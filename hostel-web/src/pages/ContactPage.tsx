@@ -30,18 +30,12 @@ const ENQUIRY_QUESTIONS_BY_TOPIC: Record<string, string[]> = {
     "Do you have vacant beds for immediate move-in?",
     "Other room booking question",
   ],
-  "Hostel Owner Partnership": [
+  "Management Owner Partnership": [
     "How can I list my hostel & rooms on ZayoStays?",
     "Can I book a live demo of ZayoStays Management Software?",
     "How do automated monthly rent & EB billing modules work?",
     "What is the partner onboarding timeline & pricing?",
-    "Other hostel owner enquiry",
-  ],
-  "Tenant Verification Inquiry": [
-    "How do hostels verify a tenant by phone or ID proof?",
-    "How can my hostel join the Verification Network?",
-    "I need help reviewing or updating a clearance record",
-    "Other verification network question",
+    "Other management owner enquiry",
   ],
   "Existing Tenant Support": [
     "Need help with monthly rent invoice or EB calculation",
@@ -104,15 +98,15 @@ const SUPPORT_HIGHLIGHTS = [
   },
   {
     icon: Building2,
-    title: "Hostel Owner Onboarding",
+    title: "Management Owner Onboarding",
     detail:
       "List your Ladies, Gents, or Co-Living residence on ZayoStays or request a live operations & billing walkthrough.",
   },
   {
     icon: ShieldCheck,
-    title: "Resident & Verification Help",
+    title: "Resident & Account Help",
     detail:
-      "Need support with digital pre-registration, pending clearance records, or verification checks? Reach our desk directly.",
+      "Need support with digital pre-registration, room bookings, or your resident account? Reach our desk directly.",
   },
 ];
 
@@ -476,7 +470,7 @@ export default function ContactPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => navigate("/find-hostels")}
+                  onClick={() => navigate("/find-a-stay")}
                   className="text-xs font-bold text-[#0095CE] hover:text-[#00AEEF] cursor-pointer"
                 >
                   View All

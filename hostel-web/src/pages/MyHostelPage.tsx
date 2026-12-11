@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertCircle, ArrowUpRight, Bath, BedDouble, Building2, CheckCircle2, Cctv, Check, Dumbbell, Fingerprint,
-  Loader2, MapPin, MapPinned, ParkingCircle, Pencil, Plus, Droplets, ShieldCheck, Sparkles, Trash2, Tv,
+  Loader2, MapPin, MapPinned, ParkingCircle, Pencil, Phone, Plus, Droplets, ShieldCheck, Sparkles, Trash2, Tv,
   UtensilsCrossed, User, Users, WashingMachine, Wifi, X as XIcon, type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -39,6 +39,7 @@ const MAP_URL_RE = /^https?:\/\/((www\.)?google\.[a-z.]+\/maps|maps\.google\.[a-
 const SHARING = [1, 2, 3, 4, 5, 6, 7, 8];
 const MAX_PHOTOS = 10;
 const MAX_PHOTO_MB = 5;
+const MAX_BRANCHES = 20;
 
 const inputCls =
   "w-full h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100";
@@ -49,18 +50,27 @@ type RoomRow = { sharingBeds: string; category: RoomCategory | ""; rentPerBed: s
 // sharingBeds and category start empty so each dropdown shows its "Select ..." placeholder first
 const newRoom = (): RoomRow => ({ sharingBeds: "", category: "", rentPerBed: "", roomCount: "", availableBeds: "" });
 
+// One branch of the hostel; id is set only for branches that are already saved
+type BranchRow = { id?: number; branchName: string; address: string; phone: string; rooms: RoomRow[] };
+const newBranch = (): BranchRow => ({ branchName: "", address: "", phone: "", rooms: [newRoom()] });
+
 type ListedRoom = {
   sharingBeds: number; category: RoomCategory; rentPerBed: number; roomCount: number; availableBeds: number;
 };
 
-type Listed = {
-  hostelId: number; hostelName: string; city?: string; address?: string; ownerName?: string; phone?: string | null;
-  description?: string | null; amenities?: string[]; totalBeds: number; availableBeds: number;
-  hostelCategory?: string | null; mapUrl?: string | null;
-  rooms?: ListedRoom[];
+type ListedBranch = {
+  branchId: number; branchName: string; address: string; phone: string;
+  totalBeds: number; availableBeds: number; rooms: ListedRoom[];
 };
 
-const EMPTY = { hostelName: "", city: "", address: "", ownerName: "", phone: "", description: "", hostelCategory: "", mapUrl: "" };
+type Listed = {
+  hostelId: number; hostelName: string; city?: string; address?: string; ownerName?: string;
+  description?: string | null; amenities?: string[]; totalBeds: number; availableBeds: number;
+  hostelCategory?: string | null; mapUrl?: string | null;
+  branches?: ListedBranch[];
+};
+
+const EMPTY = { hostelName: "", city: "", address: "", ownerName: "", description: "", hostelCategory: "", mapUrl: "" };
 
 /* ───────────────────────── Page ───────────────────────── */
 
@@ -76,7 +86,9 @@ export default function MyHostelPage() {
   const [editing, setEditing] = useState(false);
 
   const [form, setForm] = useState(EMPTY);
-  const [rooms, setRooms] = useState<RoomRow[]>([newRoom()]);
+  const [branches, setBranches] = useState<BranchRow[]>([newBranch()]);
+  // index of the branch tab that is selected
+  const [active, setActive] = useState(0);
   const [amenities, setAmenities] = useState<string[]>([]);
   const [photos, setPhotos] = useState<File[]>([]);
   const previews = useMemo(() => photos.map((f) => URL.createObjectURL(f)), [photos]);
@@ -98,9 +110,22 @@ export default function MyHostelPage() {
   const set = (k: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const setRoom = (i: number, patch: Partial<RoomRow>) =>
-    setRooms((rs) => rs.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  const setBranch = (bi: number, patch: Partial<BranchRow>) =>
+    setBranches((bs) => bs.map((b, i) => (i === bi ? { ...b, ...patch } : b)));
+  const setRoomIn = (bi: number, ri: number, patch: Partial<RoomRow>) =>
+    setBranches((bs) => bs.map((b, i) => (i !== bi ? b
+      : { ...b, rooms: b.rooms.map((r, j) => (j === ri ? { ...r, ...patch } : r)) })));
   const digits = (v: string) => v.replace(/\D/g, "");
+
+  const addBranch = () => {
+    setBranches((bs) => [...bs, newBranch()]);
+    setActive(branches.length); // jump to the tab just added
+  };
+  const removeBranch = (bi: number) => {
+    setBranches((bs) => bs.filter((_, i) => i !== bi));
+    // keep the same branch selected; if the selected one was removed, go to the previous tab
+    setActive((a) => (bi < a ? a - 1 : bi === a ? Math.max(0, bi - 1) : a));
+  };
 
   const toggleAmenity = (k: string) =>
     setAmenities((a) => (a.includes(k) ? a.filter((x) => x !== k) : [...a, k]));
@@ -125,23 +150,31 @@ export default function MyHostelPage() {
       city: listed.city ?? "",
       address: listed.address ?? "",
       ownerName: listed.ownerName ?? "",
-      phone: listed.phone ?? "",
       description: listed.description ?? "",
       hostelCategory: listed.hostelCategory ?? "",
       mapUrl: listed.mapUrl ?? "",
     });
     setAmenities(listed.amenities ?? []);
-    setRooms(
-      listed.rooms && listed.rooms.length > 0
-        ? listed.rooms.map((r) => ({
-            sharingBeds: String(r.sharingBeds),
-            category: r.category,
-            rentPerBed: String(r.rentPerBed),
-            roomCount: String(r.roomCount),
-            availableBeds: String(r.availableBeds),
+    setBranches(
+      listed.branches && listed.branches.length > 0
+        ? listed.branches.map((b) => ({
+            id: b.branchId,
+            branchName: b.branchName ?? "",
+            address: b.address ?? "",
+            phone: b.phone ?? "",
+            rooms: b.rooms && b.rooms.length > 0
+              ? b.rooms.map((r) => ({
+                  sharingBeds: String(r.sharingBeds),
+                  category: r.category,
+                  rentPerBed: String(r.rentPerBed),
+                  roomCount: String(r.roomCount),
+                  availableBeds: String(r.availableBeds),
+                }))
+              : [newRoom()],
           }))
-        : [newRoom()]
+        : [newBranch()]
     );
+    setActive(0);
     setPhotos([]);
     setError("");
     setEditing(true);
@@ -157,34 +190,51 @@ export default function MyHostelPage() {
 
   const submit = async () => {
     setError("");
+    // shows the message and, for a branch problem, switches to that branch's tab
+    const fail = (msg: string, branchIdx?: number) => {
+      setError(msg);
+      if (branchIdx !== undefined) setActive(branchIdx);
+    };
+
     if (!form.hostelName.trim() || !form.city.trim() || !form.address.trim() || !form.ownerName.trim()) {
-      setError("Please fill in the hostel name, city, address and owner name."); return;
+      fail("Please fill in the hostel name, city, address and owner name."); return;
     }
-    if (!/^[6-9]\d{9}$/.test(form.phone.trim())) { setError("Enter a valid 10-digit phone number."); return; }
-    if (!form.hostelCategory) { setError("Select the hostel type: Ladies, Gents or Co-living."); return; }
+    if (!form.hostelCategory) { fail("Select the hostel type: Ladies, Gents or Co-living."); return; }
     if (form.mapUrl.trim() && !MAP_URL_RE.test(form.mapUrl.trim())) {
-      setError("Enter a valid Google Maps link (e.g. https://maps.app.goo.gl/...)."); return;
+      fail("Enter a valid Google Maps link (e.g. https://maps.app.goo.gl/...)."); return;
     }
-    for (let i = 0; i < rooms.length; i++) {
-      const r = rooms[i]; const n = i + 1;
-      if (!r.sharingBeds) { setError(`Room type ${n}: select the sharing.`); return; }
-      if (!r.category) { setError(`Room type ${n}: select AC or Non-AC.`); return; }
-      if (!(Number(r.rentPerBed) > 0)) { setError(`Room type ${n}: enter the monthly rent.`); return; }
-      if (!(Number(r.roomCount) > 0)) { setError(`Room type ${n}: enter the number of rooms.`); return; }
-      if (r.availableBeds === "" || Number(r.availableBeds) < 0) { setError(`Room type ${n}: enter the available beds.`); return; }
-      if (Number(r.availableBeds) > totalBedsOf(r)) { setError(`Room type ${n}: available beds cannot exceed total beds (${totalBedsOf(r)}).`); return; }
+
+    for (let b = 0; b < branches.length; b++) {
+      const br = branches[b]; const bn = `Branch ${b + 1}`;
+      if (!br.branchName.trim() || !br.address.trim()) { fail(`${bn}: enter the branch name and address.`, b); return; }
+      if (!/^[6-9]\d{9}$/.test(br.phone.trim())) { fail(`${bn}: enter a valid 10-digit phone number.`, b); return; }
+      for (let i = 0; i < br.rooms.length; i++) {
+        const r = br.rooms[i]; const n = `${bn}, room type ${i + 1}`;
+        if (!r.sharingBeds) { fail(`${n}: select the sharing.`, b); return; }
+        if (!r.category) { fail(`${n}: select AC or Non-AC.`, b); return; }
+        if (!(Number(r.rentPerBed) > 0)) { fail(`${n}: enter the monthly rent.`, b); return; }
+        if (!(Number(r.roomCount) > 0)) { fail(`${n}: enter the number of rooms.`, b); return; }
+        if (r.availableBeds === "" || Number(r.availableBeds) < 0) { fail(`${n}: enter the available beds.`, b); return; }
+        if (Number(r.availableBeds) > totalBedsOf(r)) { fail(`${n}: available beds cannot exceed total beds (${totalBedsOf(r)}).`, b); return; }
+      }
+      const dupe = new Set(br.rooms.map((r) => `${r.sharingBeds}-${r.category}`));
+      if (dupe.size !== br.rooms.length) { fail(`${bn}: each sharing + AC/Non-AC combination can only be added once.`, b); return; }
     }
-    const dupe = new Set(rooms.map((r) => `${r.sharingBeds}-${r.category}`));
-    if (dupe.size !== rooms.length) { setError("Each sharing + AC/Non-AC combination can only be added once."); return; }
+    const names = new Set(branches.map((b) => b.branchName.trim().toLowerCase()));
+    if (names.size !== branches.length) { fail("Branch names must be different."); return; }
 
     const payload = {
       hostelName: form.hostelName.trim(), city: form.city.trim(), address: form.address.trim(),
-      ownerName: form.ownerName.trim(), phone: form.phone.trim(), description: form.description.trim() || null,
+      ownerName: form.ownerName.trim(), description: form.description.trim() || null,
       hostelCategory: form.hostelCategory, mapUrl: form.mapUrl.trim() || null,
       amenities,
-      rooms: rooms.map((r) => ({
-        sharingBeds: Number(r.sharingBeds), category: r.category as RoomCategory, rentPerBed: Number(r.rentPerBed),
-        roomCount: Number(r.roomCount), availableBeds: Number(r.availableBeds),
+      branches: branches.map((b) => ({
+        id: b.id ?? null,
+        branchName: b.branchName.trim(), address: b.address.trim(), phone: b.phone.trim(),
+        rooms: b.rooms.map((r) => ({
+          sharingBeds: Number(r.sharingBeds), category: r.category as RoomCategory, rentPerBed: Number(r.rentPerBed),
+          roomCount: Number(r.roomCount), availableBeds: Number(r.availableBeds),
+        })),
       })),
     };
     const fd = new FormData();
@@ -235,10 +285,11 @@ export default function MyHostelPage() {
     );
   }
 
-  /* ── already listed: success summary (hidden while editing) ── */
+  /* ── already listed: simple summary (hidden while editing) ── */
   if (listed && !editing) {
     const have = AMENITIES.filter((a) => listed.amenities?.includes(a.key));
     const categoryLabel = CATEGORIES.find((c) => c.key === listed.hostelCategory)?.label;
+    const listedBranches = listed.branches ?? [];
     return (
       <div className="mx-auto max-w-3xl space-y-5 p-4 sm:p-6">
         <div className="flex items-start gap-3 rounded-2xl border border-green-200 bg-green-50 p-4 text-green-800">
@@ -277,7 +328,7 @@ export default function MyHostelPage() {
           )}
           <p className="flex items-center gap-2 text-sm text-slate-600"><User className="h-4 w-4 shrink-0 text-indigo-600" aria-hidden="true" /><span>Owner: <b>{listed.ownerName}</b></span></p>
           <p className="flex items-center gap-2 text-sm text-slate-600"><BedDouble className="h-4 w-4 shrink-0 text-indigo-600" aria-hidden="true" />
-            <span><b>{listed.availableBeds}</b> of {listed.totalBeds} beds available</span></p>
+            <span><b>{listed.availableBeds}</b> of {listed.totalBeds} beds available{listedBranches.length > 1 ? ` across ${listedBranches.length} branches` : ""}</span></p>
           {listed.description && (
             <div className="space-y-1 border-t border-slate-100 pt-3">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Hostel description</h3>
@@ -294,19 +345,48 @@ export default function MyHostelPage() {
             </ul>
           )}
         </div>
+
+        {/* Branches: one compact row per branch */}
+        {listedBranches.length > 0 && (
+          <div className="rounded-2xl border border-slate-200 bg-white">
+            <h3 className="border-b border-slate-100 px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              {listedBranches.length > 1 ? `Branches (${listedBranches.length})` : "Branch"}
+            </h3>
+            <ul className="divide-y divide-slate-100">
+              {listedBranches.map((b) => (
+                <li key={b.branchId} className="space-y-1.5 px-5 py-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <h4 className="break-words text-sm font-semibold text-slate-900">{b.branchName}</h4>
+                    <span className="text-xs text-slate-500"><b className="text-slate-800">{b.availableBeds}</b> of {b.totalBeds} beds available</span>
+                  </div>
+                  <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
+                    <span className="inline-flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />{b.address}</span>
+                    <span className="inline-flex items-center gap-1.5"><Phone className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />{b.phone}</span>
+                  </p>
+                  {b.rooms.length > 0 && (
+                    <p className="text-xs text-slate-500">
+                      {b.rooms.map((r) => `${r.sharingBeds} Sharing ${r.category === "AC" ? "AC" : "Non-AC"} ₹${r.rentPerBed}`).join("  ·  ")}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     );
   }
 
   /* ── the form (create new, or edit existing) ── */
+  const cur = branches[Math.min(active, branches.length - 1)];
+  const ci = Math.min(active, branches.length - 1);
+
   return (
     <div className="mx-auto max-w-3xl space-y-6 p-4 sm:p-6">
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-semibold">
-          {editing
-            ? <Pencil className="h-6 w-6 text-indigo-600" aria-hidden="true" />
-            : <Sparkles className="h-6 w-6 text-amber-500" aria-hidden="true" />}
-          {editing ? "Edit hostel details" : "My hostel details"}
+          {editing && <Pencil className="h-6 w-6 text-indigo-600" aria-hidden="true" />}
+          {editing ? "Edit hostel details" : "Hostel details"}
         </h1>
         <p className="mt-1 text-sm text-slate-500">
           {editing
@@ -316,7 +396,7 @@ export default function MyHostelPage() {
       </div>
 
       <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-4 md:p-6">
-        {/* 1. Basic details */}
+        {/* 1. Hostel details + photos */}
         <section className="space-y-3">
           <h2 className="text-lg font-semibold">Hostel details</h2>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -326,13 +406,11 @@ export default function MyHostelPage() {
               <input className={inputCls} value={form.ownerName} onChange={set("ownerName")} maxLength={100} /></label>
             <label className="text-xs font-medium text-slate-600">City *
               <input className={inputCls} value={form.city} onChange={set("city")} maxLength={50} /></label>
-            <label className="text-xs font-medium text-slate-600">Phone *
-              <input className={inputCls} value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: digits(e.target.value) }))} inputMode="numeric" maxLength={10} /></label>
-            <label className="text-xs font-medium text-slate-600 sm:col-span-2">Address / location *
-              <input className={inputCls} value={form.address} onChange={set("address")} maxLength={200} /></label>
-            <label className="text-xs font-medium text-slate-600 sm:col-span-2">Google Maps link
+            <label className="text-xs font-medium text-slate-600">Google Maps link
               <input className={inputCls} type="url" value={form.mapUrl} onChange={set("mapUrl")} maxLength={500}
                 placeholder="https://maps.app.goo.gl/..." /></label>
+            <label className="text-xs font-medium text-slate-600 sm:col-span-2">Main address / location *
+              <input className={inputCls} value={form.address} onChange={set("address")} maxLength={200} /></label>
             <div className="sm:col-span-2">
               <div className="mb-1 text-xs font-medium text-slate-600" id="hostel-type-label">Hostel type *</div>
               <div role="radiogroup" aria-labelledby="hostel-type-label" className="grid grid-cols-3 gap-2">
@@ -351,99 +429,154 @@ export default function MyHostelPage() {
               </div>
             </div>
             <label className="text-xs font-medium text-slate-600 sm:col-span-2">About the hostel
-              <textarea className={`${inputCls} h-24 py-2`} value={form.description} onChange={set("description")} maxLength={2000}
+              <textarea className={`${inputCls} h-20 py-2`} value={form.description} onChange={set("description")} maxLength={2000}
                 placeholder="Tell visitors what makes your hostel special" /></label>
-          </div>
-        </section>
 
-        {/* 2. Photos */}
-        <section className="space-y-2 rounded-xl border border-slate-200 p-3">
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Hostel photos <span className="font-normal normal-case text-slate-400">
-              {editing
-                ? `(optional, add new photos up to ${MAX_PHOTOS} in total; existing photos are kept)`
-                : `(optional, up to ${MAX_PHOTOS}; the first is the main image)`}
-            </span>
-          </div>
-          <input type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Upload hostel photos"
-            className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-slate-200"
-            onChange={(e) => { addPhotos(e.target.files); e.target.value = ""; }} />
-          {photos.length > 0 && (
-            <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-              {previews.map((url, i) => (
-                <div key={url} className="relative aspect-square overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                  <img src={url} alt={`Selected photo ${i + 1}`} className="h-full w-full object-cover" />
-                  <button type="button" aria-label={`Remove photo ${i + 1}`} onClick={() => setPhotos((p) => p.filter((_, idx) => idx !== i))}
-                    className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/75 text-white">
-                    <XIcon className="h-3 w-3" aria-hidden="true" />
-                  </button>
+            <div className="space-y-2 sm:col-span-2">
+              <div className="text-xs font-medium text-slate-600">
+                Hostel photos <span className="font-normal text-slate-400">
+                  {editing
+                    ? `(optional, up to ${MAX_PHOTOS} in total; existing photos are kept)`
+                    : `(optional, up to ${MAX_PHOTOS}; the first is the main image)`}
+                </span>
+              </div>
+              <input type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Upload hostel photos"
+                className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-slate-200"
+                onChange={(e) => { addPhotos(e.target.files); e.target.value = ""; }} />
+              {photos.length > 0 && (
+                <div className="grid grid-cols-5 gap-2 sm:grid-cols-8">
+                  {previews.map((url, i) => (
+                    <div key={url} className="relative aspect-square overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                      <img src={url} alt={`Selected photo ${i + 1}`} className="h-full w-full object-cover" />
+                      <button type="button" aria-label={`Remove photo ${i + 1}`} onClick={() => setPhotos((p) => p.filter((_, idx) => idx !== i))}
+                        className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/75 text-white">
+                        <XIcon className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
-          )}
+          </div>
         </section>
 
-        {/* 3. Room types */}
+        {/* 2. Branches: one tab per branch, only the selected branch is shown */}
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold">Room sharing &amp; pricing</h2>
-            <Button type="button" variant="outline" size="sm" className="rounded-lg"
-              onClick={() => setRooms((rs) => [...rs, newRoom()])}>
-              <Plus className="mr-1 h-4 w-4" aria-hidden="true" />Add room type
-            </Button>
-          </div>
-          {rooms.map((r, i) => {
-            const total = totalBedsOf(r);
-            const avail = Number(r.availableBeds) || 0;
-            return (
-              <div key={i} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-slate-700">Room type {i + 1}</span>
-                  {rooms.length > 1 && (
-                    <button type="button" aria-label={`Remove room type ${i + 1}`} onClick={() => setRooms((rs) => rs.filter((_, idx) => idx !== i))}
-                      className="text-slate-400 hover:text-red-600"><Trash2 className="h-4 w-4" aria-hidden="true" /></button>
+          <h2 className="text-lg font-semibold">Branches &amp; room pricing</h2>
+
+          <div role="tablist" aria-label="Branches" className="flex flex-wrap items-center gap-2">
+            {branches.map((b, bi) => {
+              const label = b.branchName.trim() || `Branch ${bi + 1}`;
+              return (
+                <div key={b.id ?? `tab-${bi}`}
+                  className={`flex items-center rounded-lg border text-sm transition-colors ${
+                    bi === ci ? "border-indigo-500 bg-indigo-50 text-indigo-700"
+                              : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"}`}>
+                  <button type="button" role="tab" aria-selected={bi === ci} onClick={() => setActive(bi)}
+                    className={`max-w-[10rem] truncate py-1.5 pl-3 ${branches.length > 1 ? "pr-1" : "pr-3"} ${bi === ci ? "font-medium" : ""}`}>
+                    {label}
+                  </button>
+                  {branches.length > 1 && (
+                    <button type="button" aria-label={`Remove ${label}`} title={`Remove ${label}`}
+                      onClick={() => removeBranch(bi)}
+                      className="mr-1 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600">
+                      <XIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
                   )}
                 </div>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <label className="text-xs font-medium text-slate-600">Sharing *
-                    <select className={inputCls} value={r.sharingBeds} onChange={(e) => setRoom(i, { sharingBeds: e.target.value })}>
-                      <option value="" disabled>Select sharing</option>
-                      {SHARING.map((s) => <option key={s} value={s}>{s} Sharing</option>)}
-                    </select></label>
-                  <label className="text-xs font-medium text-slate-600">AC / Non-AC *
-                    <select className={inputCls} value={r.category} onChange={(e) => setRoom(i, { category: e.target.value as RoomCategory })}>
-                      <option value="" disabled>Select room type</option>
-                      <option value="AC">AC</option>
-                      <option value="NON_AC">Non-AC</option>
-                    </select></label>
-                  <label className="text-xs font-medium text-slate-600">Monthly rent per bed (₹) *
-                    <input className={inputCls} inputMode="numeric" value={r.rentPerBed} onChange={(e) => setRoom(i, { rentPerBed: digits(e.target.value) })} /></label>
-                  <label className="text-xs font-medium text-slate-600">Number of rooms *
-                    <input className={inputCls} inputMode="numeric" value={r.roomCount} onChange={(e) => setRoom(i, { roomCount: digits(e.target.value) })} /></label>
-                  <label className="text-xs font-medium text-slate-600">Available beds *
-                    <input className={inputCls} inputMode="numeric" value={r.availableBeds} onChange={(e) => setRoom(i, { availableBeds: digits(e.target.value) })} /></label>
-                  <div className="flex items-end text-xs text-slate-500">
-                    {total > 0 && <span>Total beds: <b className="text-slate-800">{total}</b> · Occupied: <b className="text-slate-800">{Math.max(total - avail, 0)}</b></span>}
-                  </div>
-                </div>
+              );
+            })}
+            <button type="button" onClick={addBranch} disabled={branches.length >= MAX_BRANCHES}
+              className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-50">
+              <Plus className="h-4 w-4" aria-hidden="true" />Add branch
+            </button>
+          </div>
+
+          <div role="tabpanel" className="space-y-4 rounded-xl border border-slate-200 p-3 sm:p-4">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="text-xs font-medium text-slate-600">Branch name *
+                <input className={inputCls} value={cur.branchName} maxLength={100}
+                  onChange={(e) => setBranch(ci, { branchName: e.target.value })} /></label>
+              <label className="text-xs font-medium text-slate-600">Branch phone *
+                <input className={inputCls} inputMode="numeric" maxLength={10} value={cur.phone}
+                  onChange={(e) => setBranch(ci, { phone: digits(e.target.value) })} /></label>
+              <label className="text-xs font-medium text-slate-600 sm:col-span-3">Branch address *
+                <input className={inputCls} value={cur.address} maxLength={200}
+                  onChange={(e) => setBranch(ci, { address: e.target.value })} /></label>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-slate-700">Room sharing &amp; pricing</h3>
+                <Button type="button" variant="outline" size="sm" className="rounded-lg"
+                  onClick={() => setBranch(ci, { rooms: [...cur.rooms, newRoom()] })}>
+                  <Plus className="mr-1 h-4 w-4" aria-hidden="true" />Add room type
+                </Button>
               </div>
-            );
-          })}
+
+              {cur.rooms.map((r, i) => {
+                const total = totalBedsOf(r);
+                const avail = Number(r.availableBeds) || 0;
+                return (
+                  <div key={i} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <label className="text-xs font-medium text-slate-600">Sharing *
+                        <select className={inputCls} value={r.sharingBeds} onChange={(e) => setRoomIn(ci, i, { sharingBeds: e.target.value })}>
+                          <option value="" disabled>Select</option>
+                          {SHARING.map((s) => <option key={s} value={s}>{s} Sharing</option>)}
+                        </select></label>
+                      <label className="text-xs font-medium text-slate-600">AC / Non-AC *
+                        <select className={inputCls} value={r.category} onChange={(e) => setRoomIn(ci, i, { category: e.target.value as RoomCategory })}>
+                          <option value="" disabled>Select</option>
+                          <option value="AC">AC</option>
+                          <option value="NON_AC">Non-AC</option>
+                        </select></label>
+                      <label className="text-xs font-medium text-slate-600">Rent per bed (₹) *
+                        <input className={inputCls} inputMode="numeric" value={r.rentPerBed} onChange={(e) => setRoomIn(ci, i, { rentPerBed: digits(e.target.value) })} /></label>
+                      <label className="text-xs font-medium text-slate-600">No. of rooms *
+                        <input className={inputCls} inputMode="numeric" value={r.roomCount} onChange={(e) => setRoomIn(ci, i, { roomCount: digits(e.target.value) })} /></label>
+                      <label className="text-xs font-medium text-slate-600">Available beds *
+                        <input className={inputCls} inputMode="numeric" value={r.availableBeds} onChange={(e) => setRoomIn(ci, i, { availableBeds: digits(e.target.value) })} /></label>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
+                      <span>{total > 0 ? <>Total beds: <b className="text-slate-800">{total}</b> · Occupied: <b className="text-slate-800">{Math.max(total - avail, 0)}</b></> : "\u00A0"}</span>
+                      {cur.rooms.length > 1 && (
+                        <button type="button" aria-label={`Remove room type ${i + 1}`}
+                          onClick={() => setBranch(ci, { rooms: cur.rooms.filter((_, idx) => idx !== i) })}
+                          className="inline-flex items-center gap-1 text-slate-400 hover:text-red-600">
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {branches.length > 1 && (
+              <div className="border-t border-slate-100 pt-3">
+                <button type="button" onClick={() => removeBranch(ci)}
+                  className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-red-600">
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />Remove this branch
+                </button>
+              </div>
+            )}
+          </div>
         </section>
 
-        {/* 4. Amenities */}
+        {/* 3. Amenities: compact chips */}
         <section className="space-y-3">
           <h2 className="text-lg font-semibold">Facilities &amp; amenities</h2>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="flex flex-wrap gap-2">
             {AMENITIES.map(({ key, label, icon: Icon }) => {
               const on = amenities.includes(key);
               return (
                 <button key={key} type="button" aria-pressed={on} onClick={() => toggleAmenity(key)}
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-sm transition-colors ${
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors ${
                     on ? "border-indigo-500 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"}`}>
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="flex-1">{label}</span>
-                  {on && <Check className="h-4 w-4" aria-hidden="true" />}
+                  {label}
+                  {on && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
                 </button>
               );
             })}

@@ -20,12 +20,14 @@ import Navbar from "@/components/Navbar";
 import BrandLogo from "@/components/BrandLogo";
 import PublicHostelCard from "@/components/public/PublicHostelCard";
 import HostelBookingModal from "@/components/public/HostelBookingModal";
-import SolutionPathwaysSection from "@/components/home/SolutionPathwaysSection";
-import PlatformBentoSection from "@/components/home/PlatformBentoSection";
-import CommunityShowcaseSection from "@/components/home/CommunityShowcaseSection";
-import TribeReviewsSection from "@/components/home/TribeReviewsSection";
-import EcosystemSection from "@/components/home/EcosystemSection";
+import ResidentJourneySection from "@/components/home/ResidentJourneySection";
+import CorePlatformSection from "@/components/home/CorePlatformSection";
+import LivingSpacesShowcase from "@/components/home/LivingSpacesShowcase";
+import UserReviewsSection from "@/components/home/UserReviewsSection";
+import TenantsAndOwnersSection from "@/components/home/TenantsAndOwnersSection";
+import RegisterHostelSection from "@/components/public/RegisterHostelSection";
 import FaqSection from "@/components/home/FaqSection";
+import ScrollReveal, { AnimatedCounter } from "@/components/home/ScrollReveal";
 import {
   Search,
   X,
@@ -52,6 +54,9 @@ export type Hostel = PublicHostel & {
 
 const DEFAULT_IMAGE = "/images/pathway-management.jpg";
 
+// Directory route. Change this one constant if your router uses "/find-a-stay".
+const FIND_PATH = "/find-hostels";
+
 export default function HomePage() {
   const navigate = useNavigate();
   const [hostels, setHostels] = useState<Hostel[]>([]);
@@ -70,8 +75,10 @@ export default function HomePage() {
       // 1) Hostels + Branches in parallel (both fully paginated)
       const [rawHostels, rawBranches] = await Promise.all([
         fetchAllPages<Hostel>((pg, size) => getHostels(pg, size), 10),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         fetchAllPages<any>((pg, size) => getBranches(pg, size), 10).catch((err) => {
           console.error("[HomePage] getBranches failed", err);
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           return [] as any[];
         }),
       ]);
@@ -293,6 +300,46 @@ export default function HomePage() {
     }
   };
 
+  // Bottom dock cards under the hero: either navigate to a route or scroll to a section
+  const dockItems: {
+    id: string;
+    path?: string;
+    targetId?: string;
+    step: string;
+    title: string;
+    subtitle: string;
+    image: string;
+    alt: string;
+  }[] = [
+    {
+      id: "find-a-stay",
+      path: FIND_PATH,
+      step: "01 · Stay Discovery",
+      title: "Find a Stay",
+      subtitle: "Verified Stays · 0% Brokerage",
+      image: "/images/dock-marketplace.jpg",
+      alt: "Find a Verified Stay on ZayoStays",
+    },
+    {
+      id: "register-hostel",
+      targetId: "register-hostel",
+      step: "02 · Free Listing",
+      title: "Register Your Hostel",
+      subtitle: "Free Setup · Direct Leads",
+      image: "/images/hero-residence.jpg",
+      alt: "Register Your Hostel Free on ZayoStays",
+    },
+    {
+      id: "explore-software",
+      path: "/for-hostel-owners",
+      step: "03 · Software",
+      title: "Explore Software",
+      subtitle: "Branches, Rent & EB Billing",
+      image: "/images/dock-software.jpg",
+      alt: "Hostel Management Software Dashboard",
+    },
+  ];
+
   return (
     <div className="min-h-screen bg-white font-['Plus_Jakarta_Sans',sans-serif] text-[#343434] flex flex-col selection:bg-[#00AEEF] selection:text-white">
       <Navbar onNavClick={handleNavClick} />
@@ -304,16 +351,16 @@ export default function HomePage() {
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 right-1/4 w-[420px] h-[420px] rounded-full bg-[#CAF1FF]/55 blur-3xl"
+          className="pointer-events-none absolute -top-24 right-1/4 w-[420px] h-[420px] rounded-full bg-[#CAF1FF]/55 blur-3xl animate-float-slow"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-10 -right-12 w-[260px] h-[260px] rounded-full bg-[#FFE8E8]/55 blur-3xl"
+          className="pointer-events-none absolute bottom-10 -right-12 w-[260px] h-[260px] rounded-full bg-[#FFE8E8]/55 blur-3xl animate-float-slow"
         />
 
         <div className="max-w-7xl mx-auto relative z-10">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-            <div className="lg:col-span-7 space-y-7 sm:space-y-8">
+            <div className="lg:col-span-7 space-y-7 sm:space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
               <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-[#CAF1FF] text-[11px] font-bold tracking-wide text-[#343434] uppercase shadow-2xs">
                 <span className="w-2 h-2 rounded-full bg-[#00AEEF] animate-pulse" />
                 All-in-One Hostel Platform
@@ -334,7 +381,7 @@ export default function HomePage() {
                     e.preventDefault();
                     handleNavClick("rooms");
                   }}
-                  className="bg-white rounded-2xl shadow-[0_16px_40px_rgba(0,174,239,0.12)] border border-[#DEF4FC] p-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+                  className="bg-white rounded-2xl shadow-[0_16px_40px_rgba(0,174,239,0.12)] border border-[#DEF4FC] focus-within:border-[#00AEEF] focus-within:shadow-[0_18px_48px_rgba(0,174,239,0.18)] transition-all duration-300 p-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
                 >
                   <div className="flex-1 flex items-center gap-3 px-3 py-1.5">
                     <Search className="w-4 h-4 text-[#00AEEF] shrink-0" />
@@ -448,6 +495,22 @@ export default function HomePage() {
 
                 {heroSlides.length > 1 && (
                   <>
+                    {/* Slide indicator dots */}
+                    <div className="absolute top-4 left-4 z-20 flex items-center gap-1.5 bg-white/85 backdrop-blur-xs px-2.5 py-1.5 rounded-full shadow-xs">
+                      {heroSlides.map((_, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setHeroSlideIndex(idx)}
+                          aria-label={`View featured stay ${idx + 1}`}
+                          className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                            idx === safeHeroSlideIndex
+                              ? "w-5 bg-[#00AEEF]"
+                              : "w-1.5 bg-[#00AEEF]/35 hover:bg-[#00AEEF]/65"
+                          }`}
+                        />
+                      ))}
+                    </div>
                     <button
                       type="button"
                       onClick={() =>
@@ -514,62 +577,40 @@ export default function HomePage() {
 
           {/* Bottom 3-Column Horizontal Solution Launchpad Dock */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-10 sm:mt-12">
-            {[
-              {
-                targetId: "solution-software",
-                step: "01 · Software",
-                title: "Explore Software",
-                subtitle: "Hostel Management Software",
-                image: "/images/dock-software.jpg",
-                alt: "Hostel Management Software Dashboard",
-              },
-              {
-                targetId: "solution-leads",
-                step: "02 · Marketplace",
-                title: "Get Leads",
-                subtitle: "Hostel Marketplace & Leads",
-                image: "/images/dock-marketplace.jpg",
-                alt: "Hostel Marketplace and Rooms",
-              },
-              {
-                targetId: "solution-community",
-                step: "03 · Community",
-                title: "Connect with Residents",
-                subtitle: "Friendly Roommates & Community",
-                image: "/images/login-home-students.jpg",
-                alt: "Tenant Community and Roommates",
-              },
-            ].map((item) => (
-              <button
-                key={item.targetId}
-                type="button"
-                onClick={() => handleNavClick(item.targetId)}
-                className="group relative rounded-2xl border bg-[#F2FBFF] hover:bg-[#E6F7FE] border-[#00AEEF]/60 hover:border-[#00AEEF] p-4 flex items-center justify-between gap-3 text-left shadow-md hover:shadow-lg -translate-y-0.5 hover:-translate-y-1 transition-all duration-300 cursor-pointer overflow-hidden"
-              >
-                <div className="min-w-0 flex-1 space-y-1">
-                  <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider text-[#00AEEF]">
-                    {item.step}
+            {dockItems.map((item, idx) => (
+              <ScrollReveal key={item.id} delay={idx * 90}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    item.path ? navigate(item.path) : handleNavClick(item.targetId!)
+                  }
+                  className="w-full group relative rounded-2xl border bg-[#F2FBFF] hover:bg-[#E6F7FE] border-[#00AEEF]/60 hover:border-[#00AEEF] p-4 flex items-center justify-between gap-3 text-left shadow-md hover:shadow-xl hover:-translate-y-1.5 transition-all duration-300 cursor-pointer overflow-hidden"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider text-[#00AEEF]">
+                      {item.step}
+                    </span>
+                    <h3 className="text-base font-extrabold leading-snug text-[#0095CE] group-hover:text-[#007EB0] transition-colors">
+                      {item.title}
+                    </h3>
+                    <p className="text-[11px] text-[#343434]/85 font-medium truncate">
+                      {item.subtitle}
+                    </p>
+                  </div>
+
+                  <div className="relative w-24 h-20 rounded-xl overflow-hidden bg-[#F7F7F7] border border-[#CAF1FF] shrink-0">
+                    <img
+                      src={item.image}
+                      alt={item.alt}
+                      className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                    />
+                  </div>
+
+                  <span className="w-8 h-8 rounded-full bg-[#00AEEF] group-hover:bg-[#0095CE] text-white shadow-xs flex items-center justify-center shrink-0 transition-colors">
+                    <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                   </span>
-                  <h3 className="text-base font-extrabold leading-snug text-[#0095CE] group-hover:text-[#007EB0] transition-colors">
-                    {item.title}
-                  </h3>
-                  <p className="text-[11px] text-[#343434]/85 font-medium truncate">
-                    {item.subtitle}
-                  </p>
-                </div>
-
-                <div className="relative w-24 h-20 rounded-xl overflow-hidden bg-[#F7F7F7] border border-[#CAF1FF] shrink-0">
-                  <img
-                    src={item.image}
-                    alt={item.alt}
-                    className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
-                  />
-                </div>
-
-                <span className="w-8 h-8 rounded-full bg-[#00AEEF] group-hover:bg-[#0095CE] text-white shadow-xs flex items-center justify-center shrink-0 transition-colors">
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-                </span>
-              </button>
+                </button>
+              </ScrollReveal>
             ))}
           </div>
         </div>
@@ -579,56 +620,58 @@ export default function HomePage() {
       <section id="availability" className="bg-[#F7F7F7] border-y border-[#F1F1F1] py-6 sm:py-7 px-4 sm:px-8">
         <div className="max-w-5xl mx-auto grid grid-cols-1 sm:grid-cols-3 gap-6 sm:gap-8 text-center">
           {[
-            { icon: Building2, value: "10+", label: "Hostel Partners" },
-            { icon: Users, value: "1000+", label: "Happy Residents" },
-            { icon: MapPin, value: "5+", label: "Locations (Chennai)" },
-          ].map((stat) => {
+            { icon: Building2, numeric: 10, suffix: "+", label: "Hostel Partners" },
+            { icon: Users, numeric: 1000, suffix: "+", label: "Happy Residents" },
+            { icon: MapPin, numeric: 5, suffix: "+", label: "Locations (Chennai)" },
+          ].map((stat, idx) => {
             const Icon = stat.icon;
             return (
-              <div key={stat.label} className="flex items-center justify-center gap-3.5">
-                <div className="w-11 h-11 rounded-2xl bg-[#DEF4FC] border border-[#CAF1FF] flex items-center justify-center text-[#0095CE] shrink-0">
+              <ScrollReveal
+                key={stat.label}
+                variant="scale"
+                delay={idx * 100}
+                className="flex items-center justify-center gap-3.5 group"
+              >
+                <div className="w-11 h-11 rounded-2xl bg-[#DEF4FC] border border-[#CAF1FF] flex items-center justify-center text-[#0095CE] shrink-0 group-hover:scale-105 transition-transform duration-200">
                   <Icon className="w-5 h-5" />
                 </div>
                 <div className="text-left">
-                  <div className="text-2xl font-extrabold text-[#007EB0] leading-none">
-                    {stat.value}
+                  <div className="text-2xl font-extrabold text-[#007EB0] leading-none tabular-nums">
+                    <AnimatedCounter target={stat.numeric} suffix={stat.suffix} />
                   </div>
                   <div className="text-xs text-[#343434] font-semibold mt-1">{stat.label}</div>
                 </div>
-              </div>
+              </ScrollReveal>
             );
           })}
         </div>
       </section>
 
-      <SolutionPathwaysSection
+      <ResidentJourneySection
         activeHighlight={activeHighlight}
         primaryLocation={distinctLocations[0]}
         featuredHostel={hostels[0]}
         onScrollToSection={handleNavClick}
         onOpenHostelDetail={handleOpenDetail}
-        onNavigateContact={() => navigate("/contact")}
+        onNavigate={navigate}
       />
 
-      <PlatformBentoSection
-        onNavigateLogin={() => navigate("/login")}
-        onExploreRooms={() => handleNavClick("rooms")}
-      />
+      <CorePlatformSection onNavigate={navigate} onScrollToSection={handleNavClick} />
 
       {/* ── Our Rooms & Properties Catalog (#rooms) ── */}
       <section id="rooms" className="scroll-mt-24 py-16 sm:py-20 px-4 sm:px-8 bg-[#F7F7F7] border-t border-[#F1F1F1]">
         <div className="max-w-7xl mx-auto">
-          <div className="flex flex-col md:flex-row md:items-end justify-between mb-10 pb-6 border-b border-slate-200/80 gap-6">
+          <ScrollReveal className="text-center max-w-4xl mx-auto mb-10 pb-6 border-b border-slate-200/80">
             <div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wider uppercase text-[#00AEEF] mb-1.5">
                 Hostel Marketplace
               </span>
-              <h2 className="text-2xl sm:text-4xl font-extrabold text-[#343434] tracking-tight">
-                Verified Hostels &amp; PG Residences
+              <h2 className="text-[17px] sm:text-[26px] md:text-3xl lg:text-[38px] font-extrabold text-[#343434] tracking-tight leading-tight whitespace-nowrap">
+                Verified Hostels &amp; <span className="text-[#00AEEF]">PG Residences</span>
               </h2>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
               <div className="relative flex items-center bg-white rounded-xl border border-[#F1F1F1] px-3.5 py-2.5 w-full sm:w-64 shadow-2xs focus-within:border-[#00AEEF] transition-colors">
                 <Search className="w-4 h-4 text-[#00AEEF] mr-2.5 shrink-0" />
                 <input
@@ -661,7 +704,7 @@ export default function HomePage() {
                 ))}
               </div>
             </div>
-          </div>
+          </ScrollReveal>
 
           {loading ? (
             <div className="py-24 text-center text-[#808080]">
@@ -691,54 +734,63 @@ export default function HomePage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
-              {filteredHostels.map((hostel) => (
-                <PublicHostelCard
-                  key={`${hostel.id}-${hostel.branchId ?? "h"}`}
-                  hostel={hostel}
-                  fallbackImage={DEFAULT_IMAGE}
-                  onBookVisit={handleOpenDetail}
-                  onViewDetails={(h) =>
-                    navigate(
-                      `/property/${h.id}${(h as Hostel).branchId ? `?branch=${(h as Hostel).branchId}` : ""}`
-                    )
-                  }
-                />
+              {filteredHostels.map((hostel, idx) => (
+                <ScrollReveal key={`${hostel.id}-${hostel.branchId ?? "h"}`} delay={(idx % 3) * 90}>
+                  <PublicHostelCard
+                    hostel={hostel}
+                    fallbackImage={DEFAULT_IMAGE}
+                    onBookVisit={handleOpenDetail}
+                    onViewDetails={(h) =>
+                      navigate(
+                        `/property/${h.id}${(h as Hostel).branchId ? `?branch=${(h as Hostel).branchId}` : ""}`
+                      )
+                    }
+                  />
+                </ScrollReveal>
               ))}
             </div>
           )}
 
           {!loading && filteredHostels.length > 0 && (
-            <div className="mt-10 flex flex-col sm:flex-row items-center justify-between gap-4 bg-white rounded-2xl border border-[#DEF4FC] p-5 shadow-2xs">
-              <div>
-                <div className="text-sm font-extrabold text-[#343434]">
-                  Want to compare pricing, room sharing, or area availability?
+            <ScrollReveal delay={100}>
+              <div className="mt-10 flex flex-col sm:flex-row items-center justify-between gap-4 bg-white rounded-2xl border border-[#DEF4FC] p-5 shadow-2xs hover:shadow-md transition-shadow duration-300">
+                <div>
+                  <div className="text-sm font-extrabold text-[#343434]">
+                    Want to compare pricing, room sharing, or area availability?
+                  </div>
+                  <p className="text-xs text-[#575454] mt-0.5">
+                    Open our full searchable directory to filter all ZayoStays properties and book directly with 0% brokerage.
+                  </p>
                 </div>
-                <p className="text-xs text-[#575454] mt-0.5">
-                  Open our full searchable directory to filter all ZayoStays properties and book directly with 0% brokerage.
-                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate(FIND_PATH)}
+                  className="shrink-0 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#00AEEF] hover:bg-[#0095CE] text-white text-xs font-bold shadow-xs transition-all cursor-pointer group"
+                >
+                  <span>View All Hostels Directory</span>
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => navigate("/find-hostels")}
-                className="shrink-0 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#00AEEF] hover:bg-[#0095CE] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
-              >
-                <span>View All Hostels Directory</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
+            </ScrollReveal>
           )}
         </div>
       </section>
 
-      <CommunityShowcaseSection
+      <LivingSpacesShowcase
         distinctLocations={distinctLocations}
         onFilterSelect={handleFooterLinkClick}
         onExploreRooms={() => handleNavClick("rooms")}
       />
 
-      <TribeReviewsSection />
+      <UserReviewsSection />
 
-      <EcosystemSection onNavigate={navigate} />
+      <TenantsAndOwnersSection onNavigate={navigate} />
+
+      <RegisterHostelSection
+        secondaryLabel="Explore Software"
+        onSecondaryAction={() => navigate("/for-hostel-owners")}
+        sectionBgClass="bg-[#F5FBFF] border-t border-[#DEF4FC]"
+      />
 
       <FaqSection onOpenContact={() => navigate("/contact")} />
 
@@ -781,7 +833,7 @@ export default function HomePage() {
               <div>
                 <h5 className="font-bold uppercase tracking-wider mb-4 text-[#343434]">Platform</h5>
                 <ul className="space-y-2.5 text-[#575454] font-medium">
-                  <li><button type="button" onClick={() => navigate("/find-hostels")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Find Hostels</button></li>
+                  <li><button type="button" onClick={() => navigate(FIND_PATH)} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Find Hostels</button></li>
                   <li><button type="button" onClick={() => navigate("/for-hostel-owners")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">For Hostel Owners</button></li>
                   <li><button type="button" onClick={() => navigate("/contact")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Contact Support</button></li>
                 </ul>
@@ -813,7 +865,7 @@ export default function HomePage() {
           <div className="pt-8 flex flex-col sm:flex-row items-center justify-between text-xs text-[#575454]">
             <p>&copy; {new Date().getFullYear()} ZayoStays Managed Residences. All rights reserved.</p>
             <div className="flex items-center gap-6 mt-4 sm:mt-0">
-              <button type="button" onClick={() => navigate("/find-hostels")} className="hover:text-[#00AEEF] cursor-pointer transition-colors">All Hostels</button>
+              <button type="button" onClick={() => navigate(FIND_PATH)} className="hover:text-[#00AEEF] cursor-pointer transition-colors">All Hostels</button>
               <button type="button" onClick={() => navigate("/contact")} className="hover:text-[#00AEEF] cursor-pointer transition-colors">Help &amp; Support</button>
             </div>
           </div>

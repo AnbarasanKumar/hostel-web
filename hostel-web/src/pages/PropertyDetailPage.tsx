@@ -244,10 +244,23 @@ export default function PropertyDetailPage() {
 
   // ── 2) Room types: per BRANCH when ?branch= is present, otherwise per hostel ──
   const hostelId = hostel?.id;
+  // Room types that came with the public hostel list (hostel-level fallback from the original impl).
+  // The reference stays stable across setHostel spreads, so it won't retrigger the effect below.
+  const listRoomTypes = hostel?.roomTypes;
+
   useEffect(() => {
     if (hostelId == null || String(hostelId) !== String(id)) return;
     let cancelled = false;
     setSelectedRoom(null);
+
+    // Hostel-level view: show the list's room types immediately (no empty flash),
+    // then replace them with the fresh API result.
+    if (branchId == null && listRoomTypes && listRoomTypes.length > 0) {
+      setRoomTypes(listRoomTypes);
+      const firstSharings = Array.from(new Set(listRoomTypes.map((r) => r.sharing)));
+      setSelectedSharing(firstSharings[0] ?? "");
+    }
+
     (async () => {
       try {
         const rt = (await getPublicRoomTypesForHostel(hostelId, branchId)) as RoomType[];
@@ -260,7 +273,13 @@ export default function PropertyDetailPage() {
           `[PropertyDetailPage] getPublicRoomTypesForHostel(${hostelId}, ${branchId}) failed`,
           err
         );
-        if (!cancelled) {
+        if (cancelled) return;
+        // Fall back to the hostel-level list data when no specific branch is selected
+        if (branchId == null && listRoomTypes && listRoomTypes.length > 0) {
+          setRoomTypes(listRoomTypes);
+          const sharings = Array.from(new Set(listRoomTypes.map((r) => r.sharing)));
+          setSelectedSharing(sharings[0] ?? "");
+        } else {
           setRoomTypes([]);
           setSelectedSharing("");
         }
@@ -269,7 +288,7 @@ export default function PropertyDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [hostelId, id, branchId]);
+  }, [hostelId, id, branchId, listRoomTypes]);
 
   // ── Branch-aware view model ──
   const siblingBranches = useMemo(
@@ -439,7 +458,9 @@ export default function PropertyDetailPage() {
 
   const handleVisitSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    toast.success(`Guided visit scheduled for ${view?.name} on ${visitDate} at ${visitTime}!`);
+    toast.success(
+      `Guided visit scheduled for ${view?.name} on ${visitDate} at ${visitTime}!`
+    );
     setVisitName("");
     setVisitPhone("");
     setVisitDate("");
@@ -492,11 +513,13 @@ export default function PropertyDetailPage() {
 
   return (
     <div className="min-h-screen bg-[#F7F7F7] font-['Plus_Jakarta_Sans',sans-serif] text-[#343434] flex flex-col selection:bg-[#00AEEF] selection:text-white antialiased">
+      {/* Uses global Navbar so BrandLogo preserves exact original sky-blue (#00AEEF) color */}
       <Navbar />
 
-      {/* ── Property Header Strip ── */}
+      {/* ── Clean Property Header Strip ── */}
       <section className="bg-gradient-to-b from-[#EAF8FF] via-[#F5FBFF] to-white border-b border-[#DEF4FC] pt-5 sm:pt-7 pb-7 px-4 sm:px-8">
         <div className="max-w-7xl mx-auto space-y-4">
+          {/* Breadcrumb */}
           <nav
             aria-label="Breadcrumb"
             className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#575454]"
@@ -514,6 +537,7 @@ export default function PropertyDetailPage() {
             </span>
           </nav>
 
+          {/* Title + Badges + Starting Price */}
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
@@ -862,7 +886,7 @@ export default function PropertyDetailPage() {
               </section>
             )}
 
-            {/* Nearby branches */}
+            {/* Nearby Properties / branches */}
             {nearbyItems.length > 0 && (
               <section
                 aria-labelledby="nearby-heading"
@@ -932,6 +956,7 @@ export default function PropertyDetailPage() {
             className="lg:col-span-5 lg:sticky lg:top-24 space-y-4 scroll-mt-24"
           >
             <div className="bg-white border border-[#DEF4FC] rounded-2xl shadow-[0_20px_50px_rgba(0,174,239,0.08)] overflow-hidden">
+              {/* Interactive Room Type Preview & Filter */}
               {sharingTypes.length > 0 && (
                 <div className="p-5 border-b border-[#F1F1F1] bg-white">
                   <div className="flex items-center justify-between mb-3">
@@ -995,6 +1020,7 @@ export default function PropertyDetailPage() {
                 </div>
               )}
 
+              {/* Sidebar Mode Tabs: Pre-Register vs Guided Visit */}
               <div className="flex border-b border-[#F1F1F1] px-5 pt-3 bg-[#F5FBFF]">
                 <button
                   type="button"
@@ -1100,6 +1126,7 @@ export default function PropertyDetailPage() {
                 </form>
               )}
 
+              {/* Direct Call / WhatsApp Help Strip */}
               <div className="px-5 py-3.5 bg-[#F7F7F7] border-t border-[#F1F1F1] flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-[#575454]">Need instant room info?</span>
                 <div className="flex items-center gap-2">
