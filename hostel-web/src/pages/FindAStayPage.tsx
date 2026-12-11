@@ -94,7 +94,7 @@ const BOOKING_STEPS = [
     step: "01",
     title: "Browse & Compare",
     description:
-      "Filter live ZayoStays branches by neighborhood, Ladies / Gents / Co-Living category, and monthly budget.",
+      "Filter live ZayoStays properties by neighborhood, Ladies / Gents / Co-Living category, and monthly budget.",
     card: "bg-white border-indigo-200/70",
     badge: "bg-[#4F46E5]",
   },
@@ -195,7 +195,7 @@ export default function FindAStayPage() {
       setHostels(enriched);
     } catch (err) {
       console.error("[FindAStayPage] loadAllHostels failed:", err);
-      if (!silent) toast.error("Failed to load branches directory");
+      if (!silent) toast.error("Failed to load hostels directory");
     } finally {
       if (!silent) setLoading(false);
     }
@@ -424,7 +424,7 @@ export default function FindAStayPage() {
                 </h1>
 
                 <p className="text-sm sm:text-base text-slate-600 font-medium leading-relaxed mt-3 max-w-2xl">
-                  Compare verified Ladies, Gents, and Co-Living branches across prime neighborhoods — inspect real photos, transparent monthly pricing, and book a guided tour directly with 0% brokerage.
+                  Compare verified Ladies, Gents, and Co-Living residences across prime neighborhoods — inspect real photos, transparent monthly pricing, and book a guided tour directly with 0% brokerage.
                 </p>
               </div>
 
@@ -439,7 +439,7 @@ export default function FindAStayPage() {
                       {loading ? "—" : <AnimatedCounter target={hostels.length} />}
                     </div>
                     <div className="text-[10.5px] sm:text-[11px] font-semibold text-slate-500 mt-1">
-                      {hostels.length === 1 ? "Branch" : "Branches"}
+                      {hostels.length === 1 ? "Hostel" : "Hostels"}
                     </div>
                   </div>
                 </div>
@@ -532,8 +532,8 @@ export default function FindAStayPage() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search hostel, branch, neighborhood, street, or amenity..."
-                  aria-label="Search branches"
+                  placeholder="Search hostel name, neighborhood, street, or amenity..."
+                  aria-label="Search hostels"
                   className="w-full bg-transparent text-xs sm:text-sm text-[#0F172A] placeholder-slate-400 font-medium outline-none"
                 />
                 {searchQuery && (
@@ -589,7 +589,7 @@ export default function FindAStayPage() {
                   <select
                     value={sortMode}
                     onChange={(e) => setSortMode(e.target.value as SortMode)}
-                    aria-label="Sort branches"
+                    aria-label="Sort hostels"
                     className="w-full bg-transparent text-xs font-semibold text-[#0F172A] outline-none cursor-pointer"
                   >
                     <option value="FEATURED">Sort: Featured</option>
@@ -700,7 +700,7 @@ export default function FindAStayPage() {
                   <span className="font-extrabold text-[#4F46E5]">
                     {filteredHostels.length}
                   </span>{" "}
-                  of {hostels.length} branches
+                  of {hostels.length} hostels
                 </span>
 
                 <div
@@ -739,7 +739,7 @@ export default function FindAStayPage() {
         </div>
       </section>
 
-      {/* ── Branch Results Section ── */}
+      {/* ── Hostel Results Section ── */}
       <section id="hostel-results" className="scroll-mt-20 py-12 sm:py-16 px-4 sm:px-8 bg-[#F8FAFC]">
         <div className="max-w-7xl mx-auto">
           {!loading && hostels.length > 0 && (
@@ -747,7 +747,7 @@ export default function FindAStayPage() {
               <div>
                 <h2 className="text-lg sm:text-xl font-extrabold text-[#0F172A]">
                   {filteredHostels.length > 0
-                    ? `Showing ${filteredHostels.length} Verified ${filteredHostels.length === 1 ? "Branch" : "Branches"
+                    ? `Showing ${filteredHostels.length} Verified ${filteredHostels.length === 1 ? "Hostel" : "Hostels"
                     }`
                     : "Directory Results"}
                 </h2>
@@ -792,17 +792,17 @@ export default function FindAStayPage() {
                 <Compass className="w-7 h-7" />
               </div>
               <h2 className="text-xl font-extrabold text-[#0F172A]">
-                No branches match these filters
+                No hostels match these filters
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 mt-1.5 max-w-md mx-auto">
-                Try clearing your area, budget, or stay category filter to explore all available ZayoStays branches.
+                Try clearing your area, budget, or stay category filter to explore all available ZayoStays hostels.
               </p>
               <button
                 type="button"
                 onClick={clearAllFilters}
                 className="mt-5 text-xs font-bold text-white bg-[#4F46E5] hover:bg-[#4338CA] px-6 py-2.5 rounded-xl transition-colors cursor-pointer shadow-xs"
               >
-                Show All Branches
+                Show All Hostels
               </button>
             </div>
           ) : viewMode === "GRID" ? (
@@ -989,7 +989,7 @@ export default function FindAStayPage() {
                 Find the Right Environment for Your Stay
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 mt-1.5 max-w-2xl">
-                Compare dedicated Ladies, Gents, and Co-Living branches with live branch counts, open beds, and starting monthly tariffs.
+                Compare dedicated Ladies, Gents, and Co-Living hostels with live hostel counts, open beds, and starting monthly tariffs.
               </p>
             </div>
             {selectedTypeFilter !== "ALL" && (
@@ -1028,7 +1028,7 @@ export default function FindAStayPage() {
                           {cat.title}
                         </span>
                         <span className="absolute bottom-3 right-3.5 px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-xs text-[11px] font-extrabold text-[#0F172A] shadow-xs">
-                          {loading ? "—" : `${stat.count} ${stat.count === 1 ? "Branch" : "Branches"}`}
+                          {loading ? "—" : `${stat.count} ${stat.count === 1 ? "Hostel" : "Hostels"}`}
                         </span>
                       </div>
 
