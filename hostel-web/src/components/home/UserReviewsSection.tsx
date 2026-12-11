@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, MessageCircle } from "lucide-react";
+import { ScrollReveal } from "@/components/home/ScrollReveal";
 
-interface TribeReview {
+interface UserReview {
   id: string;
   quote: string;
   author: string;
@@ -11,7 +12,7 @@ interface TribeReview {
   badgeColor: string;
 }
 
-const TRIBE_REVIEWS: TribeReview[] = [
+const USER_REVIEWS: UserReview[] = [
   {
     id: "tribe-1",
     quote:
@@ -65,7 +66,7 @@ const TRIBE_REVIEWS: TribeReview[] = [
 ];
 
 /** Horizontal sticky-note testimonial carousel for the Home page. */
-export default function TribeReviewsSection() {
+export default function UserReviewsSection() {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const scrollerRef = useRef<HTMLDivElement>(null);
 
@@ -88,10 +89,10 @@ export default function TribeReviewsSection() {
       className="bg-white border-t border-[#F1F1F1] py-16 sm:py-20 overflow-hidden"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-8">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mb-10 sm:mb-12">
+        <ScrollReveal variant="up" className="flex flex-col sm:flex-row items-center justify-between gap-4 mb-10 sm:mb-12">
           <div className="hidden sm:block w-20" />
-          <h2 className="text-3xl sm:text-4xl font-extrabold text-[#343434] tracking-tight text-center">
-            Hear from our <span className="italic text-[#00AEEF]">Users!</span>
+          <h2 className="text-[17px] sm:text-[26px] md:text-3xl lg:text-[38px] font-extrabold text-[#343434] tracking-tight leading-tight text-center whitespace-nowrap">
+            Hear from our <span className="text-[#00AEEF]">Users!</span>
           </h2>
           <div className="flex items-center gap-2">
             <button
@@ -111,27 +112,28 @@ export default function TribeReviewsSection() {
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
-        </div>
+        </ScrollReveal>
       </div>
 
       {/* Horizontal Taped Sticky-Note Row */}
-      <div
-        ref={scrollerRef}
-        className="max-w-[1380px] mx-auto px-6 sm:px-10 pt-6 pb-8 flex items-stretch gap-7 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden snap-x snap-mandatory"
-      >
-        {TRIBE_REVIEWS.map((review) => {
-          const isLong = review.quote.length > 215;
-          const isExpanded = !!expandedIds[review.id];
-          const displayQuote =
-            isLong && !isExpanded
-              ? `${review.quote.slice(0, 212).trimEnd()}...`
-              : review.quote;
+      <ScrollReveal variant="up" delay={100}>
+        <div
+          ref={scrollerRef}
+          className="max-w-[1380px] mx-auto px-6 sm:px-10 pt-6 pb-8 flex items-stretch gap-7 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden snap-x snap-mandatory"
+        >
+          {USER_REVIEWS.map((review) => {
+            const isLong = review.quote.length > 215;
+            const isExpanded = !!expandedIds[review.id];
+            const displayQuote =
+              isLong && !isExpanded
+                ? `${review.quote.slice(0, 212).trimEnd()}...`
+                : review.quote;
 
-          return (
-            <article
-              key={review.id}
-              className={`relative snap-start shrink-0 w-[280px] sm:w-[305px] lg:w-[310px] min-h-[295px] p-6 pt-8 flex flex-col justify-between shadow-[0_10px_28px_rgba(52,52,52,0.08)] transition-all duration-300 hover:-translate-y-1 ${review.cardBg} ${review.tiltClass}`}
-            >
+            return (
+              <article
+                key={review.id}
+                className={`relative snap-start shrink-0 w-[280px] sm:w-[305px] lg:w-[310px] min-h-[295px] p-6 pt-8 flex flex-col justify-between shadow-[0_10px_28px_rgba(52,52,52,0.08)] hover:shadow-[0_18px_36px_rgba(0,174,239,0.14)] transition-all duration-300 ease-out hover:-translate-y-2 ${review.cardBg} ${review.tiltClass}`}
+              >
               <div
                 aria-hidden="true"
                 className="absolute -top-3 left-1/2 -translate-x-1/2 w-16 h-6 bg-gradient-to-br from-[#F7E7AD]/90 to-[#E7CC6C]/85 shadow-2xs -rotate-1 pointer-events-none"
@@ -172,7 +174,8 @@ export default function TribeReviewsSection() {
             </article>
           );
         })}
-      </div>
+        </div>
+      </ScrollReveal>
     </section>
   );
 }

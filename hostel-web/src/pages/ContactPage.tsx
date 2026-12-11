@@ -30,12 +30,12 @@ const ENQUIRY_QUESTIONS_BY_TOPIC: Record<string, string[]> = {
     "Do you have vacant beds for immediate move-in?",
     "Other room booking question",
   ],
-  "Hostel Owner Partnership": [
+  "Management Owner Partnership": [
     "How can I list my hostel & rooms on ZayoStays?",
     "Can I book a live demo of ZayoStays Management Software?",
     "How do automated monthly rent & EB billing modules work?",
     "What is the partner onboarding timeline & pricing?",
-    "Other hostel owner enquiry",
+    "Other management owner enquiry",
   ],
   "Existing Tenant Support": [
     "Need help with monthly rent invoice or EB calculation",
@@ -98,7 +98,7 @@ const SUPPORT_HIGHLIGHTS = [
   },
   {
     icon: Building2,
-    title: "Hostel Owner Onboarding",
+    title: "Management Owner Onboarding",
     detail:
       "List your Ladies, Gents, or Co-Living residence on ZayoStays or request a live operations & billing walkthrough.",
   },
@@ -470,7 +470,7 @@ export default function ContactPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => navigate("/find-hostels")}
+                  onClick={() => navigate("/find-a-stay")}
                   className="text-xs font-bold text-[#0095CE] hover:text-[#00AEEF] cursor-pointer"
                 >
                   View All

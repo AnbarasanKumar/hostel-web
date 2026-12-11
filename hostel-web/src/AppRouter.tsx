@@ -40,8 +40,8 @@ const MyHostelPage = lazy(() => import("@/pages/MyHostelPage"));
 const TenantNoticePeriodPage = lazy(() => import("@/pages/TenantNoticePeriodPage"));
 
 import HomePage from "./pages/Home";
-import FindHostelsPage from "@/pages/FindHostelsPage";
-import ForHostelOwnersPage from "@/pages/ForHostelOwnersPage";
+import FindAStayPage from "@/pages/FindAStayPage";
+import ManagementOwnersPage from "@/pages/ManagementOwnersPage";
 import ContactPage from "@/pages/ContactPage";
 const PropertyDetailPage = lazy(() => import("@/pages/PropertyDetailPage"));
 const DamagePage = lazy(() => import("@/pages/DamagePage"));
@@ -54,8 +54,9 @@ export const router = createBrowserRouter([
 
   // ── Public ──────────────────────────────────────────────────────────────
   { path: "/",             element: <HomePage /> },
-  { path: "/find-hostels",        element: <FindHostelsPage /> },
-  { path: "/for-hostel-owners",   element: <ForHostelOwnersPage /> },
+  { path: "/find-a-stay",         element: <FindAStayPage /> },
+  { path: "/find-hostels",        element: <Navigate to="/find-a-stay" replace /> },
+  { path: "/for-hostel-owners",   element: <ManagementOwnersPage /> },
   { path: "/contact",             element: <ContactPage /> },
   { path: "/property/:id",  element: <Suspense fallback={null}><PropertyDetailPage /></Suspense> },
   { path: "/login",        element: <Login /> },

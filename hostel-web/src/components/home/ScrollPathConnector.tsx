@@ -83,14 +83,16 @@ export default function ScrollPathConnector({
       {/* Desktop Wide Curved Scroll-Animated SVG Path */}
       <div className="hidden lg:flex w-full max-w-[1160px] justify-center my-0">
         <svg viewBox="0 0 1160 136" fill="none" className="w-full h-[136px] overflow-visible">
+          {/* Continuous flowing dashed line */}
           <path
             d={pathD}
-            stroke="#CAF1FF"
+            stroke="#94E2FF"
             strokeWidth="3"
-            strokeDasharray="7 7"
             strokeLinecap="round"
+            className="animate-path-flow"
           />
 
+          {/* Scroll-driven solid highlight overlay */}
           <path
             ref={pathRef}
             d={pathD}
@@ -109,8 +111,18 @@ export default function ScrollPathConnector({
             </linearGradient>
           </defs>
 
+          {/* Continuous traveling energy bead along curve */}
+          <g>
+            <circle r="9" fill="#00AEEF" fillOpacity="0.24">
+              <animateMotion dur="3.4s" repeatCount="indefinite" path={pathD} />
+            </circle>
+            <circle r="4.5" fill="#00AEEF" stroke="#FFFFFF" strokeWidth="1.5">
+              <animateMotion dur="3.4s" repeatCount="indefinite" path={pathD} />
+            </circle>
+          </g>
+
           <circle cx={startX} cy="6" r="6" fill="#00AEEF" />
-          <circle cx={startX} cy="6" r="10" fill="#00AEEF" fillOpacity="0.22" />
+          <circle cx={startX} cy="6" r="10" fill="#00AEEF" fillOpacity="0.22" className="animate-pulse" />
 
           <g transform="translate(580, 68)">
             <rect
@@ -161,12 +173,27 @@ export default function ScrollPathConnector({
 
       {/* Mobile / Tablet Vertical Scroll-Animated Connector */}
       <div className="flex lg:hidden flex-col items-center py-2.5">
-        <div className="relative w-1 h-24 rounded-full bg-[#DEF4FC] overflow-hidden">
-          <div
-            className="w-full bg-gradient-to-b from-[#00AEEF] to-[#5CCEF9] rounded-full transition-all duration-75"
-            style={{ height: `${Math.round(progress * 100)}%` }}
+        <svg viewBox="0 0 24 88" fill="none" className="w-6 h-[88px] overflow-visible" aria-hidden="true">
+          <path
+            d="M 12 4 V 84"
+            stroke="#94E2FF"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            className="animate-path-flow"
           />
-        </div>
+          <line
+            x1="12"
+            y1="4"
+            x2="12"
+            y2={4 + Math.round(progress * 80)}
+            stroke="#00AEEF"
+            strokeWidth="3"
+            strokeLinecap="round"
+          />
+          <circle r="4" fill="#00AEEF">
+            <animateMotion dur="2s" repeatCount="indefinite" path="M 12 4 V 84" />
+          </circle>
+        </svg>
         <span
           className={`mt-1.5 px-3 py-0.5 rounded-full text-[10px] font-extrabold border transition-colors duration-300 ${
             midpointReached

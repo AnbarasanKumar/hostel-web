@@ -360,10 +360,10 @@ export default function PropertyDetailPage() {
           </p>
           <button
             type="button"
-            onClick={() => navigate("/find-hostels")}
+            onClick={() => navigate("/find-a-stay")}
             className="px-6 py-3 rounded-xl bg-[#00AEEF] hover:bg-[#0095CE] text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
           >
-            Back to Find Hostels
+            Back to Find a Stay
           </button>
         </main>
         <PublicFooter />
@@ -388,8 +388,8 @@ export default function PropertyDetailPage() {
               Home
             </Link>
             <span className="text-[#808080]" aria-hidden="true">/</span>
-            <Link to="/find-hostels" className="hover:text-[#00AEEF] transition-colors">
-              Find Hostels
+            <Link to="/find-a-stay" className="hover:text-[#00AEEF] transition-colors">
+              Find a Stay
             </Link>
             <span className="text-[#808080]" aria-hidden="true">/</span>
             <span className="text-[#343434] font-bold" aria-current="page">
@@ -722,10 +722,10 @@ export default function PropertyDetailPage() {
                     </h2>
                   </div>
                   <Link
-                    to="/find-hostels"
+                    to="/find-a-stay"
                     className="inline-flex items-center gap-1 text-xs font-bold text-[#00AEEF] hover:underline"
                   >
-                    <span>All Hostels</span>
+                    <span>Find a Stay</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
                 </div>

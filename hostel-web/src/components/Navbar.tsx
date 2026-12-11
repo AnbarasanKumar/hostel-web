@@ -57,13 +57,15 @@ export default function Navbar({ onNavClick }: NavbarProps) {
           <button
             onClick={() => {
               setMobileMenuOpen(false);
-              navigate("/find-hostels");
+              navigate("/find-a-stay");
             }}
             className={`hover:text-[#00AEEF] transition-colors py-1 cursor-pointer ${
-              location.pathname === "/find-hostels" ? "text-[#00AEEF] font-bold" : ""
+              location.pathname === "/find-a-stay" || location.pathname === "/find-hostels"
+                ? "text-[#00AEEF] font-bold"
+                : ""
             }`}
           >
-            Find Hostels
+            Find a Stay
           </button>
           <button
             onClick={() => {
@@ -74,14 +76,8 @@ export default function Navbar({ onNavClick }: NavbarProps) {
               location.pathname === "/for-hostel-owners" ? "text-[#00AEEF] font-bold" : ""
             }`}
           >
-            For Hostel Owners
+            Management Owners
           </button>
-          {/* <button
-            onClick={() => handleLinkClick("solutions")}
-            className="hover:text-[#00AEEF] transition-colors py-1"
-          >
-            Pricing
-          </button> */}
           <button
             onClick={() => {
               setMobileMenuOpen(false);
@@ -126,13 +122,15 @@ export default function Navbar({ onNavClick }: NavbarProps) {
             <button
               onClick={() => {
                 setMobileMenuOpen(false);
-                navigate("/find-hostels");
+                navigate("/find-a-stay");
               }}
               className={`py-2 hover:text-[#00AEEF] text-left ${
-                location.pathname === "/find-hostels" ? "text-[#00AEEF] font-bold" : ""
+                location.pathname === "/find-a-stay" || location.pathname === "/find-hostels"
+                  ? "text-[#00AEEF] font-bold"
+                  : ""
               }`}
             >
-              Find Hostels
+              Find a Stay
             </button>
             <button
               onClick={() => {
@@ -143,7 +141,7 @@ export default function Navbar({ onNavClick }: NavbarProps) {
                 location.pathname === "/for-hostel-owners" ? "text-[#00AEEF] font-bold" : ""
               }`}
             >
-              For Hostel Owners
+              Management Owners
             </button>
             <button
               onClick={() => {

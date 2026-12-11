@@ -24,12 +24,12 @@ import {
   Users,
   Navigation,
   ExternalLink,
-  Layers,
 } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import PublicFooter from "@/components/PublicFooter";
 import PublicHostelCard from "@/components/public/PublicHostelCard";
 import HostelBookingModal from "@/components/public/HostelBookingModal";
+import ScrollReveal, { AnimatedCounter } from "@/components/home/ScrollReveal";
 import { getPublicRoomTypesForHostel } from "@/lib/store";
 import {
   DEFAULT_HOSTEL_IMAGE,
@@ -118,6 +118,7 @@ const CATEGORY_SHOWCASE_META: {
   key: "LADIES" | "GENTS" | "CO-LIVING";
   title: string;
   subtitle: string;
+  image: string;
   highlights: string[];
   badgeClass: string;
   cardClass: string;
@@ -128,6 +129,7 @@ const CATEGORY_SHOWCASE_META: {
       key: "LADIES",
       title: "Ladies Residence",
       subtitle: "Safe, well-connected stays tailored for female students & professionals.",
+      image: "/images/pathway-management.jpg",
       highlights: ["Warden & CCTV entry control", "3-time nutritious daily meals", "Quiet study & transit access"],
       badgeClass: "bg-[#FFE8E8] text-[#D13B3B] border-[#FECACA]",
       cardClass: "bg-gradient-to-b from-[#FFF8F8] to-white border-rose-200/80 hover:border-rose-300",
@@ -138,6 +140,7 @@ const CATEGORY_SHOWCASE_META: {
       key: "GENTS",
       title: "Gents Residence",
       subtitle: "Comfortable shared and private rooms near campuses and IT hubs.",
+      image: "/images/pathway-marketplace.jpg",
       highlights: ["High-speed Wi-Fi & power backup", "Daily meals & laundry access", "Two-wheeler & car parking"],
       badgeClass: "bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]",
       cardClass: "bg-gradient-to-b from-[#FFFDF5] to-white border-amber-200/80 hover:border-amber-300",
@@ -148,6 +151,7 @@ const CATEGORY_SHOWCASE_META: {
       key: "CO-LIVING",
       title: "Co-Living Suites",
       subtitle: "Flexible studio and twin residences for young working teams & interns.",
+      image: "/images/community-lounge.jpg",
       highlights: ["Single & twin furnished suites", "All-inclusive monthly billing", "Managed housekeeping & support"],
       badgeClass: "bg-[#EEF2FF] text-[#4F46E5] border-indigo-200",
       cardClass: "bg-gradient-to-b from-[#F5F7FF] to-white border-indigo-200/80 hover:border-indigo-400",
@@ -158,7 +162,7 @@ const CATEGORY_SHOWCASE_META: {
 
 const normalize = (v?: string) => (v || "").toLowerCase().trim();
 
-export default function FindHostelsPage() {
+export default function FindAStayPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -176,7 +180,6 @@ export default function FindHostelsPage() {
   const [onlyAvailableBeds, setOnlyAvailableBeds] = useState<boolean>(false);
   const [sortMode, setSortMode] = useState<SortMode>("FEATURED");
   const [viewMode, setViewMode] = useState<ViewMode>("GRID");
-  const [matrixCategoryFilter, setMatrixCategoryFilter] = useState<string>("ALL");
   const [selectedHostel, setSelectedHostel] = useState<PublicHostel | null>(null);
 
   const loadAllHostels = useCallback(async (silent = false) => {
@@ -185,7 +188,7 @@ export default function FindHostelsPage() {
       const enriched = await fetchPublicHostels();
       setHostels(enriched);
     } catch (err) {
-      console.error("[FindHostelsPage] loadAllHostels failed:", err);
+      console.error("[FindAStayPage] loadAllHostels failed:", err);
       if (!silent) toast.error("Failed to load hostels directory");
     } finally {
       if (!silent) setLoading(false);
@@ -349,11 +352,6 @@ export default function FindHostelsPage() {
     [filteredHostels]
   );
 
-  const matrixHostels = useMemo(() => {
-    if (matrixCategoryFilter === "ALL") return hostels;
-    return hostels.filter((h) => h.type === matrixCategoryFilter);
-  }, [hostels, matrixCategoryFilter]);
-
   const hasActiveFilters =
     Boolean(searchQuery.trim()) ||
     selectedTypeFilter !== "ALL" ||
@@ -389,7 +387,7 @@ export default function FindHostelsPage() {
           prev.map((h) => (String(h.id) === String(hostel.id) ? { ...h, roomTypes } : h))
         );
       } catch (err) {
-        console.error(`[FindHostelsPage] getPublicRoomTypesForHostel(${hostel.id}) failed`, err);
+        console.error(`[FindAStayPage] getPublicRoomTypesForHostel(${hostel.id}) failed`, err);
       }
     }
   };
@@ -398,77 +396,127 @@ export default function FindHostelsPage() {
     <div className="min-h-screen bg-white font-['Plus_Jakarta_Sans',sans-serif] text-[#0F172A] flex flex-col selection:bg-[#4F46E5] selection:text-white">
       <Navbar />
 
-      {/* ── Indigo & Violet SaaS Directory Hero ── */}
+      {/* ── Modern SaaS Directory Hero + Floating Photo Collage ── */}
       <section className="relative bg-gradient-to-b from-[#EEF2FF] via-[#F5F7FF] to-white pt-10 sm:pt-14 pb-10 px-4 sm:px-8 border-b border-indigo-100 overflow-hidden">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 right-1/4 w-[420px] h-[420px] rounded-full bg-indigo-200/45 blur-3xl"
+          className="pointer-events-none absolute -top-24 right-1/4 w-[420px] h-[420px] rounded-full bg-indigo-200/45 blur-3xl animate-float-slow"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -bottom-24 left-1/4 w-[320px] h-[320px] rounded-full bg-violet-200/35 blur-3xl"
+          className="pointer-events-none absolute -bottom-24 left-1/4 w-[320px] h-[320px] rounded-full bg-violet-200/35 blur-3xl animate-float-slow"
         />
 
         <div className="max-w-7xl mx-auto relative z-10">
-          <div className="mb-7 sm:mb-9">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-indigo-200/80 text-[11px] font-bold tracking-wide text-[#0F172A] uppercase shadow-2xs mb-4 sm:mb-5">
-              <span className="w-2 h-2 rounded-full bg-[#4F46E5] animate-pulse" />
-              <span>ZayoStays Residences Directory</span>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center mb-8 sm:mb-10">
+            {/* Left Copy + Live Animated Metric Strip */}
+            <div className="lg:col-span-7 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-700">
+              <div>
+                <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-indigo-200/80 text-[11px] font-bold tracking-wide text-[#0F172A] uppercase shadow-2xs mb-4">
+                  <span className="w-2 h-2 rounded-full bg-[#4F46E5] animate-pulse" />
+                  <span>Find a Stay · ZayoStays Directory</span>
+                </div>
+
+                <h1 className="text-2xl sm:text-4xl lg:text-[44px] font-extrabold tracking-tight text-[#0F172A] leading-[1.2]">
+                  Discover Stays Built for{" "}
+                  <span className="block sm:inline bg-gradient-to-r from-[#4F46E5] to-[#7C3AED] bg-clip-text text-transparent">
+                    Effortless Living
+                  </span>
+                </h1>
+
+                <p className="text-sm sm:text-base text-slate-600 font-medium leading-relaxed mt-3 max-w-2xl">
+                  Compare verified Ladies, Gents, and Co-Living residences across prime neighborhoods — inspect real photos, transparent monthly pricing, and book a guided tour directly with 0% brokerage.
+                </p>
+              </div>
+
+              {/* Unified SaaS Metric Strip */}
+              <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-indigo-100 shadow-[0_10px_30px_rgba(79,70,229,0.08)] grid grid-cols-3 divide-x divide-indigo-100/80 max-w-lg overflow-hidden">
+                <div className="px-3.5 sm:px-5 py-3.5 flex items-center gap-2.5 sm:gap-3">
+                  <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#EEF2FF] text-[#4F46E5] flex items-center justify-center shrink-0">
+                    <Building2 className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-base sm:text-xl font-extrabold text-[#0F172A] tabular-nums leading-none">
+                      {loading ? "—" : <AnimatedCounter target={hostels.length} />}
+                    </div>
+                    <div className="text-[10.5px] sm:text-[11px] font-semibold text-slate-500 mt-1">
+                      Residences
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-3.5 sm:px-5 py-3.5 flex items-center gap-2.5 sm:gap-3">
+                  <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#F5F3FF] text-[#7C3AED] flex items-center justify-center shrink-0">
+                    <MapPin className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-base sm:text-xl font-extrabold text-[#0F172A] tabular-nums leading-none">
+                      {loading ? "—" : <AnimatedCounter target={Math.max(1, distinctLocations.length)} />}
+                    </div>
+                    <div className="text-[10.5px] sm:text-[11px] font-semibold text-slate-500 mt-1">
+                      {distinctLocations.length === 1 ? "Location" : "Locations"}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-3.5 sm:px-5 py-3.5 flex items-center gap-2.5 sm:gap-3">
+                  <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                    <Sparkles className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-base sm:text-xl font-extrabold text-[#4F46E5] tabular-nums leading-none">
+                      <AnimatedCounter target={0} suffix="%" />
+                    </div>
+                    <div className="text-[10.5px] sm:text-[11px] font-semibold text-slate-500 mt-1">
+                      Brokerage
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <h1 className="text-2xl sm:text-3xl lg:text-[42px] xl:text-[46px] font-extrabold tracking-tight text-[#0F172A] leading-[1.2] lg:whitespace-nowrap">
-              Discover Hostels Built for{" "}
-              <span className="bg-gradient-to-r from-[#4F46E5] to-[#7C3AED] bg-clip-text text-transparent">
-                Effortless Living
-              </span>
-            </h1>
-          </div>
-
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 lg:gap-12 mb-8 sm:mb-10">
-            <p className="text-sm sm:text-base text-slate-600 font-medium leading-relaxed max-w-2xl">
-              Compare verified Ladies, Gents, and Co-Living residences across prime neighborhoods — inspect real photos, transparent monthly pricing, and book a guided tour directly with 0% brokerage.
-            </p>
-
-            {/* Unified SaaS Metric Strip */}
-            <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-indigo-100 shadow-[0_10px_30px_rgba(79,70,229,0.08)] grid grid-cols-3 divide-x divide-indigo-100/80 shrink-0 overflow-hidden">
-              <div className="px-4 sm:px-5 py-3.5 flex items-center gap-3">
-                <span className="w-9 h-9 rounded-xl bg-[#EEF2FF] text-[#4F46E5] flex items-center justify-center shrink-0">
-                  <Building2 className="w-4 h-4" />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-lg sm:text-xl font-extrabold text-[#0F172A] tabular-nums leading-none">
-                    {loading ? "—" : hostels.length}
-                  </div>
-                  <div className="text-[11px] font-semibold text-slate-500 mt-1">
-                    Residences
+            {/* Right Visual 3-Photo Residence Showcase Mosaic */}
+            <div className="lg:col-span-5 relative animate-in fade-in zoom-in-95 duration-700">
+              <div className="grid grid-cols-12 gap-3 h-[250px] sm:h-[280px] overflow-hidden">
+                <div className="col-span-7 relative h-full min-h-0 rounded-2xl overflow-hidden border border-indigo-100 shadow-lg group bg-slate-100">
+                  <img
+                    src="/images/hero-residence.jpg"
+                    alt="Verified ZayoStays Residence Exterior"
+                    className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent pointer-events-none" />
+                  <div className="absolute bottom-3 left-3 right-3 text-white z-10">
+                    <span className="inline-block px-2 py-0.5 rounded-full bg-[#4F46E5] text-[9.5px] font-bold uppercase tracking-wider mb-1">
+                      Verified Stays
+                    </span>
+                    <div className="text-xs font-extrabold leading-tight">
+                      Guided Visits · 0% Fee
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="px-4 sm:px-5 py-3.5 flex items-center gap-3">
-                <span className="w-9 h-9 rounded-xl bg-[#F5F3FF] text-[#7C3AED] flex items-center justify-center shrink-0">
-                  <MapPin className="w-4 h-4" />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-lg sm:text-xl font-extrabold text-[#0F172A] tabular-nums leading-none">
-                    {loading ? "—" : Math.max(1, distinctLocations.length)}
+                <div className="col-span-5 h-full min-h-0 grid grid-rows-2 gap-3">
+                  <div className="relative h-full min-h-0 rounded-2xl overflow-hidden border border-indigo-100 shadow-md group bg-slate-100">
+                    <img
+                      src="/images/dock-marketplace.jpg"
+                      alt="Furnished Twin Sharing Room"
+                      className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent pointer-events-none" />
+                    <span className="absolute bottom-2 left-2.5 text-[10px] font-bold text-white z-10">
+                      Ready Suites
+                    </span>
                   </div>
-                  <div className="text-[11px] font-semibold text-slate-500 mt-1">
-                    {distinctLocations.length === 1 ? "Location" : "Locations"}
-                  </div>
-                </div>
-              </div>
-
-              <div className="px-4 sm:px-5 py-3.5 flex items-center gap-3">
-                <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                  <Sparkles className="w-4 h-4" />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-lg sm:text-xl font-extrabold text-[#4F46E5] tabular-nums leading-none">
-                    0%
-                  </div>
-                  <div className="text-[11px] font-semibold text-slate-500 mt-1">
-                    Brokerage
+                  <div className="relative h-full min-h-0 rounded-2xl overflow-hidden border border-indigo-100 shadow-md group bg-slate-100">
+                    <img
+                      src="/images/community-lounge.jpg"
+                      alt="Shared Co-Living Study Lounge"
+                      className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent pointer-events-none" />
+                    <span className="absolute bottom-2 left-2.5 text-[10px] font-bold text-white z-10">
+                      Social Lounges
+                    </span>
                   </div>
                 </div>
               </div>
@@ -696,7 +744,7 @@ export default function FindHostelsPage() {
       <section id="hostel-results" className="scroll-mt-20 py-12 sm:py-16 px-4 sm:px-8 bg-[#F8FAFC]">
         <div className="max-w-7xl mx-auto">
           {!loading && hostels.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+            <ScrollReveal className="flex flex-wrap items-center justify-between gap-3 mb-6">
               <div>
                 <h2 className="text-lg sm:text-xl font-extrabold text-[#0F172A]">
                   {filteredHostels.length > 0
@@ -717,7 +765,7 @@ export default function FindHostelsPage() {
                   </span>
                 </div>
               )}
-            </div>
+            </ScrollReveal>
           )}
           {loading ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -760,22 +808,23 @@ export default function FindHostelsPage() {
             </div>
           ) : viewMode === "GRID" ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredHostels.map((hostel) => (
-                <PublicHostelCard
-                  key={hostel.id}
-                  hostel={hostel}
-                  fallbackImage={DEFAULT_HOSTEL_IMAGE}
-                  showAmenities
-                  accent="indigo"
-                  compact
-                  onBookVisit={handleOpenDetail}
-                  onViewDetails={(h) => navigate(`/property/${h.id}`)}
-                />
+              {filteredHostels.map((hostel, idx) => (
+                <ScrollReveal key={hostel.id} delay={(idx % 3) * 80}>
+                  <PublicHostelCard
+                    hostel={hostel}
+                    fallbackImage={DEFAULT_HOSTEL_IMAGE}
+                    showAmenities
+                    accent="indigo"
+                    compact
+                    onBookVisit={handleOpenDetail}
+                    onViewDetails={(h) => navigate(`/property/${h.id}`)}
+                  />
+                </ScrollReveal>
               ))}
             </div>
           ) : (
             <div className="space-y-4">
-              {filteredHostels.map((hostel) => {
+              {filteredHostels.map((hostel, idx) => {
                 const thumb =
                   resolvePublicImageUrl(hostel.gallery?.[0] || hostel.image) ||
                   DEFAULT_HOSTEL_IMAGE;
@@ -785,10 +834,8 @@ export default function FindHostelsPage() {
                     : ["High-Speed Wi-Fi", "24/7 Security", "Daily Meals"];
 
                 return (
-                  <div
-                    key={hostel.id}
-                    className="group bg-white rounded-2xl border border-slate-200/80 hover:border-indigo-300 shadow-2xs hover:shadow-lg transition-all duration-300 overflow-hidden grid grid-cols-1 md:grid-cols-12"
-                  >
+                  <ScrollReveal key={hostel.id} delay={(idx % 4) * 70}>
+                    <div className="group bg-white rounded-2xl border border-slate-200/80 hover:border-indigo-300 shadow-2xs hover:shadow-lg transition-all duration-300 overflow-hidden grid grid-cols-1 md:grid-cols-12">
                     <div className="md:col-span-4 relative h-52 md:h-auto min-h-[210px] bg-slate-900 overflow-hidden">
                       <img
                         src={thumb}
@@ -921,7 +968,8 @@ export default function FindHostelsPage() {
                         </div>
                       </div>
                     </div>
-                  </div>
+                    </div>
+                  </ScrollReveal>
                 );
               })}
             </div>
@@ -929,10 +977,10 @@ export default function FindHostelsPage() {
         </div>
       </section>
 
-      {/* ── Browse by Stay Category Showcase ── */}
+      {/* ── Browse by Stay Category Showcase With Residence Photography ── */}
       <section className="py-16 px-4 sm:px-8 bg-white border-t border-slate-100">
         <div className="max-w-7xl mx-auto">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+          <ScrollReveal className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
             <div>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EEF2FF] text-[#4F46E5] text-[11px] font-bold tracking-wider uppercase mb-2.5">
                 <Users className="w-3.5 h-3.5" />
@@ -954,128 +1002,182 @@ export default function FindHostelsPage() {
                 Clear Category Filter
               </button>
             )}
-          </div>
+          </ScrollReveal>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {CATEGORY_SHOWCASE_META.map((cat) => {
+            {CATEGORY_SHOWCASE_META.map((cat, idx) => {
               const stat = categoryStats[cat.key];
               const isSelected = selectedTypeFilter === cat.key;
               return (
-                <div
-                  key={cat.key}
-                  className={`rounded-3xl border p-6 flex flex-col justify-between gap-5 transition-all duration-200 shadow-2xs hover:shadow-md ${cat.cardClass
-                    } ${isSelected ? "ring-2 ring-[#4F46E5] border-[#4F46E5]" : ""}`}
-                >
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`inline-flex items-center px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider border ${cat.badgeClass}`}
-                      >
-                        {cat.title}
-                      </span>
-                      <span className="text-xs font-extrabold text-[#0F172A]">
-                        {loading ? "—" : `${stat.count} ${stat.count === 1 ? "Hostel" : "Hostels"}`}
-                      </span>
-                    </div>
-
-                    <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
-                      {cat.subtitle}
-                    </p>
-
-                    <div className="grid grid-cols-2 gap-2.5 bg-white/90 rounded-2xl border border-slate-200/70 p-3">
-                      <div>
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Starting From
-                        </div>
-                        <div className="text-sm font-extrabold text-[#0F172A] mt-0.5">
-                          {stat.minPrice != null
-                            ? `₹${stat.minPrice.toLocaleString()}/mo`
-                            : "Inquire"}
-                        </div>
-                      </div>
-                      <div className="border-l border-slate-200/70 pl-3">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Beds Open
-                        </div>
-                        <div
-                          className={`text-sm font-extrabold mt-0.5 ${stat.openBeds > 0 ? "text-emerald-600" : "text-slate-500"
-                            }`}
-                        >
-                          {loading ? "—" : stat.openBeds > 0 ? `${stat.openBeds} beds` : "Check live"}
-                        </div>
-                      </div>
-                    </div>
-
-                    <ul className="space-y-2">
-                      {cat.highlights.map((item) => (
-                        <li
-                          key={item}
-                          className="flex items-center gap-2 text-xs font-medium text-slate-700"
-                        >
-                          <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${cat.accentText}`} />
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleSelectCategoryCard(cat.key)}
-                    className={`w-full py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${isSelected
-                      ? "bg-[#4F46E5] text-white border-[#4F46E5]"
-                      : cat.buttonClass
-                      }`}
+                <ScrollReveal key={cat.key} delay={idx * 90}>
+                  <div
+                    className={`group h-full rounded-3xl border overflow-hidden flex flex-col justify-between transition-all duration-300 shadow-2xs hover:shadow-xl hover:-translate-y-1 ${cat.cardClass
+                      } ${isSelected ? "ring-2 ring-[#4F46E5] border-[#4F46E5]" : ""}`}
                   >
-                    <span>
-                      {isSelected
-                        ? `Showing ${cat.title} (Click to Show All)`
-                        : `Browse ${cat.title}`}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                    <div>
+                      {/* Visual Cover Image Header */}
+                      <div className="relative h-40 overflow-hidden bg-slate-100">
+                        <img
+                          src={cat.image}
+                          alt={cat.title}
+                          className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-transparent to-transparent" />
+                        <span
+                          className={`absolute top-3.5 left-3.5 inline-flex items-center px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider border backdrop-blur-xs shadow-2xs ${cat.badgeClass}`}
+                        >
+                          {cat.title}
+                        </span>
+                        <span className="absolute bottom-3 right-3.5 px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-xs text-[11px] font-extrabold text-[#0F172A] shadow-xs">
+                          {loading ? "—" : `${stat.count} ${stat.count === 1 ? "Stay" : "Stays"}`}
+                        </span>
+                      </div>
+
+                      <div className="p-6 pb-4 space-y-4">
+                        <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
+                          {cat.subtitle}
+                        </p>
+
+                        <div className="grid grid-cols-2 gap-2.5 bg-white/95 rounded-2xl border border-slate-200/70 p-3">
+                          <div>
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Starting From
+                            </div>
+                            <div className="text-sm font-extrabold text-[#0F172A] mt-0.5">
+                              {stat.minPrice != null
+                                ? `₹${stat.minPrice.toLocaleString()}/mo`
+                                : "Inquire"}
+                            </div>
+                          </div>
+                          <div className="border-l border-slate-200/70 pl-3">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Beds Open
+                            </div>
+                            <div
+                              className={`text-sm font-extrabold mt-0.5 ${stat.openBeds > 0 ? "text-emerald-600" : "text-slate-500"
+                                }`}
+                            >
+                              {loading ? "—" : stat.openBeds > 0 ? `${stat.openBeds} beds` : "Check live"}
+                            </div>
+                          </div>
+                        </div>
+
+                        <ul className="space-y-2">
+                          {cat.highlights.map((item) => (
+                            <li
+                              key={item}
+                              className="flex items-center gap-2 text-xs font-medium text-slate-700"
+                            >
+                              <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${cat.accentText}`} />
+                              <span>{item}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div className="px-6 pb-6 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectCategoryCard(cat.key)}
+                        className={`w-full py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${isSelected
+                          ? "bg-[#4F46E5] text-white border-[#4F46E5]"
+                          : cat.buttonClass
+                          }`}
+                      >
+                        <span>
+                          {isSelected
+                            ? `Showing ${cat.title} (Click to Show All)`
+                            : `Browse ${cat.title}`}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </ScrollReveal>
               );
             })}
           </div>
         </div>
       </section>
 
-      {/* ── Standard Amenities Included ── */}
+      {/* ── Lifestyle Showcase + Standard Amenities Included ── */}
       <section className="py-16 px-4 sm:px-8 bg-white border-t border-slate-100">
         <div className="max-w-7xl mx-auto">
-          <div className="text-center max-w-2xl mx-auto mb-12">
+          <ScrollReveal className="text-center max-w-2xl mx-auto mb-10">
             <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#EEF2FF] text-[#4F46E5] text-[11px] font-bold tracking-wider uppercase mb-3">
               <Sparkles className="w-3.5 h-3.5" />
               <span>Standard Comfort</span>
             </span>
             <h2 className="text-2xl sm:text-4xl font-extrabold text-[#0F172A] tracking-tight">
               What You Get With{" "}
-              <span className="text-[#4F46E5]">Every ZayoStays Hostel</span>
+              <span className="text-[#4F46E5]">Every ZayoStays Stay</span>
             </h2>
             <p className="text-sm text-slate-600 mt-3 leading-relaxed">
               Every residence follows consistent hygiene, comfort, and resident care standards so you can move in seamlessly from day one.
             </p>
+          </ScrollReveal>
+
+          {/* 2-Card Lifestyle Visual Banner */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-8">
+            <ScrollReveal variant="left">
+              <div className="relative h-56 sm:h-64 rounded-3xl overflow-hidden border border-indigo-100 shadow-sm group">
+                <img
+                  src="/images/community-dining.jpg"
+                  alt="Nutritious Home-Style Daily Dining"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-900/20 to-transparent" />
+                <div className="absolute bottom-5 left-5 right-5 text-white transition-transform duration-300 group-hover:-translate-y-1">
+                  <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#4F46E5] text-[10px] font-bold uppercase tracking-wider mb-1.5">
+                    Daily Dining
+                  </span>
+                  <h3 className="text-lg sm:text-xl font-extrabold leading-snug">
+                    Fresh Home-Style 3-Time Meals &amp; Sunday Specials
+                  </h3>
+                </div>
+              </div>
+            </ScrollReveal>
+
+            <ScrollReveal variant="right" delay={90}>
+              <div className="relative h-56 sm:h-64 rounded-3xl overflow-hidden border border-indigo-100 shadow-sm group">
+                <img
+                  src="/images/login-home-students.jpg"
+                  alt="Vibrant Resident Study & Community Spaces"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-900/20 to-transparent" />
+                <div className="absolute bottom-5 left-5 right-5 text-white transition-transform duration-300 group-hover:-translate-y-1">
+                  <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#7C3AED] text-[10px] font-bold uppercase tracking-wider mb-1.5">
+                    Community Living
+                  </span>
+                  <h3 className="text-lg sm:text-xl font-extrabold leading-snug">
+                    Peaceful Study Corners, Fast Fiber Wi-Fi &amp; Safe Support
+                  </h3>
+                </div>
+              </div>
+            </ScrollReveal>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {INCLUSION_HIGHLIGHTS.map((item) => {
+            {INCLUSION_HIGHLIGHTS.map((item, idx) => {
               const Icon = item.icon;
               return (
-                <div
-                  key={item.title}
-                  className={`rounded-2xl border p-6 space-y-3 transition-transform duration-200 hover:-translate-y-0.5 ${item.cardBg}`}
-                >
-                  <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shadow-2xs ${item.iconBg}`}>
-                    <Icon className="w-5 h-5" />
+                <ScrollReveal key={item.title} delay={idx * 80}>
+                  <div
+                    className={`h-full rounded-2xl border p-6 space-y-3 transition-all duration-300 hover:-translate-y-1 hover:shadow-md ${item.cardBg}`}
+                  >
+                    <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shadow-2xs ${item.iconBg}`}>
+                      <Icon className="w-5 h-5" />
+                    </div>
+                    <h3 className="text-base font-extrabold text-[#0F172A]">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
+                      {item.description}
+                    </p>
                   </div>
-                  <h3 className="text-base font-extrabold text-[#0F172A]">
-                    {item.title}
-                  </h3>
-                  <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
-                    {item.description}
-                  </p>
-                </div>
+                </ScrollReveal>
               );
             })}
           </div>
@@ -1085,14 +1187,14 @@ export default function FindHostelsPage() {
       {/* ── How Finding & Booking Works + Direct Help Banner ── */}
       <section className="py-16 px-4 sm:px-8 bg-[#EEF2FF]/65 border-t border-indigo-100">
         <div className="max-w-7xl mx-auto space-y-10">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <ScrollReveal className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#4F46E5] mb-1.5">
                 <Clock className="w-3.5 h-3.5" />
                 <span>Simple Booking Flow</span>
               </span>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0F172A]">
-                How Finding &amp; Booking Your Hostel Works
+                How Finding &amp; Booking Your Stay Works
               </h2>
             </div>
             <button
@@ -1103,60 +1205,77 @@ export default function FindHostelsPage() {
               <span>Back to Homepage Overview</span>
               <ArrowRight className="w-4 h-4" />
             </button>
-          </div>
+          </ScrollReveal>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {BOOKING_STEPS.map((step) => (
-              <div
-                key={step.step}
-                className={`rounded-2xl border p-6 shadow-2xs space-y-3 ${step.card}`}
-              >
-                <span
-                  className={`inline-flex w-9 h-9 rounded-xl text-white font-extrabold text-xs items-center justify-center ${step.badge}`}
+            {BOOKING_STEPS.map((step, idx) => (
+              <ScrollReveal key={step.step} delay={idx * 90}>
+                <div
+                  className={`h-full rounded-2xl border p-6 shadow-2xs hover:-translate-y-1 hover:shadow-md transition-all duration-300 space-y-3 ${step.card}`}
                 >
-                  {step.step}
-                </span>
-                <h3 className="text-lg font-extrabold text-[#0F172A]">{step.title}</h3>
-                <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
-                  {step.description}
-                </p>
-              </div>
+                  <span
+                    className={`inline-flex w-9 h-9 rounded-xl text-white font-extrabold text-xs items-center justify-center ${step.badge}`}
+                  >
+                    {step.step}
+                  </span>
+                  <h3 className="text-lg font-extrabold text-[#0F172A]">{step.title}</h3>
+                  <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
+                    {step.description}
+                  </p>
+                </div>
+              </ScrollReveal>
             ))}
           </div>
 
-          {/* Direct Room Assistance Dark Navy SaaS Banner */}
-          <div className="bg-[#0F172A] rounded-3xl border border-slate-800 p-6 sm:p-8 shadow-lg flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 text-white">
-            <div className="space-y-1.5 max-w-2xl">
-              <div className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-300">
-                Need Help Choosing?
+          {/* Direct Room Assistance Light Pastel Banner With Preview Thumbnails */}
+          <ScrollReveal delay={80}>
+            <div className="bg-gradient-to-r from-[#E0E7FF]/85 via-[#F3E8FF]/85 to-[#E0F2FE]/90 rounded-3xl border border-indigo-200/90 p-6 sm:p-8 shadow-[0_14px_38px_rgba(79,70,229,0.09)] flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 text-[#0F172A]">
+              <div className="flex items-center gap-5">
+                <div className="hidden sm:flex -space-x-3 shrink-0">
+                  <img
+                    src="/images/hero-residence.jpg"
+                    alt="Verified ZayoStays Stay"
+                    className="w-14 h-14 rounded-2xl object-cover ring-2 ring-white border border-indigo-100 shadow-sm"
+                  />
+                  <img
+                    src="/images/dock-marketplace.jpg"
+                    alt="Cozy Room Preview"
+                    className="w-14 h-14 rounded-2xl object-cover ring-2 ring-white border border-indigo-100 shadow-sm"
+                  />
+                </div>
+                <div className="space-y-1.5 max-w-xl">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#4F46E5]">
+                    Need Help Choosing?
+                  </div>
+                  <h3 className="text-xl sm:text-2xl font-extrabold text-[#0F172A]">
+                    Talk directly with our Chennai residence desk
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                    Tell us your college or workplace neighborhood and preferred sharing type — we&apos;ll help shortlist available rooms and schedule a guided visit today.
+                  </p>
+                </div>
               </div>
-              <h3 className="text-xl sm:text-2xl font-extrabold text-white">
-                Talk directly with our Chennai residence desk
-              </h3>
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                Tell us your college or workplace neighborhood and preferred sharing type — we&apos;ll help shortlist available rooms and schedule a guided visit today.
-              </p>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
-              <a
-                href="tel:+919884825258"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-bold shadow-xs transition-colors"
-              >
-                <Phone className="w-4 h-4" />
-                <span>Call +91 98848 25258</span>
-              </a>
-              <a
-                href="https://wa.me/919884825258"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 text-white border border-white/20 text-xs font-bold transition-colors"
-              >
-                <MessageCircle className="w-4 h-4 text-indigo-300" />
-                <span>WhatsApp Support</span>
-              </a>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <a
+                  href="tel:+919884825258"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-bold shadow-sm transition-colors"
+                >
+                  <Phone className="w-4 h-4" />
+                  <span>Call +91 98848 25258</span>
+                </a>
+                <a
+                  href="https://wa.me/919884825258"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white hover:bg-emerald-50 text-[#0F172A] hover:text-emerald-700 border border-indigo-200/80 hover:border-emerald-300 text-xs font-bold transition-colors shadow-2xs"
+                >
+                  <MessageCircle className="w-4 h-4 text-emerald-600" />
+                  <span>WhatsApp Support</span>
+                </a>
+              </div>
             </div>
-          </div>
+          </ScrollReveal>
         </div>
       </section>
 
