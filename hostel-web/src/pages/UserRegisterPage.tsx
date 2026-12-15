@@ -1,3 +1,4 @@
+import PermissionChecklist, { getPermissionModuleOrder } from "@/components/users/PermissionChecklist";
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { useLocation } from "react-router-dom";
 import {
@@ -37,9 +38,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import {
-  Users,
   Search, Plus, Pencil, Trash2, RefreshCw, ChevronLeft, ChevronRight,
-  Loader2, Building2, IndianRupee, Zap, FileText, Settings,
 } from "lucide-react";
 
 /* ================= TYPES ================= */
@@ -117,22 +116,11 @@ const COLORS = [
 
 const getInitials = (name?: string) => name ? name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase() : 'U';
 
-// Same module → icon/color/order mapping used in PermissionManagementPage,
-// so the permission checklist here looks consistent with that page.
-const MODULE_META: Record<string, { icon: any; color: string; bg: string; order: number }> = {
-  Property:   { icon: Building2,   color: '#3b82f6', bg: '#eff6ff', order: 0 },
-  People:     { icon: Users,       color: '#f97316', bg: '#ffedd5', order: 1 },
-  Finance:    { icon: IndianRupee, color: '#22c55e', bg: '#dcfce7', order: 2 },
-  Operations: { icon: Zap,         color: '#eab308', bg: '#fef9c3', order: 3 },
-  Reporting:  { icon: FileText,    color: '#a855f7', bg: '#f3e8ff', order: 4 },
-};
-const DEFAULT_MODULE_META = { icon: Settings, color: '#64748b', bg: '#f1f5f9', order: 99 };
-
 const groupByModule = (list: PermissionCatalogItem[]) => {
   const map: Record<string, PermissionCatalogItem[]> = {};
   list.forEach(item => { (map[item.module] ||= []).push(item); });
   return Object.entries(map).sort(
-    (a, b) => (MODULE_META[a[0]]?.order ?? 99) - (MODULE_META[b[0]]?.order ?? 99)
+    (a, b) => getPermissionModuleOrder(a[0]) - getPermissionModuleOrder(b[0])
   );
 };
 
@@ -454,100 +442,6 @@ const UserRegisterPage = () => {
 
   /* ================= PERMISSION CHECKLIST (shared markup) ================= */
 
-  const renderPermChecklist = (
-    grouped: [string, PermissionCatalogItem[]][],
-    isLoading: boolean,
-    selected: Set<string>,
-    onToggle: (name: string) => void,
-    onSelectAll: () => void,
-    onClearAll: () => void,
-  ) => (
-    <div className="bg-slate-50/50 rounded-2xl border border-slate-100 p-4 space-y-4">
-      <div className="flex items-center justify-between pb-3 border-b border-slate-100/80">
-        <div>
-          <h4 className="text-sm font-bold text-slate-800 tracking-tight">Access Permissions</h4>
-          <p className="text-[11px] text-slate-600 mt-0.5 font-medium">Configure module access capabilities</p>
-        </div>
-        <div className="flex gap-2">
-          <button type="button" className="px-3 py-1.5 text-[11px] font-semibold text-[#5200FF] bg-[#5200FF]/10 hover:bg-[#5200FF]/20 rounded-lg transition-colors" onClick={onSelectAll} disabled={isLoading}>
-            Select All
-          </button>
-          <button type="button" className="px-3 py-1.5 text-[11px] font-semibold text-slate-600 bg-slate-200/60 hover:bg-slate-300/60 rounded-lg transition-colors" onClick={onClearAll} disabled={isLoading}>
-            Clear
-          </button>
-        </div>
-      </div>
-
-      {isLoading ? (
-        <div role="status" className="flex flex-col items-center justify-center gap-3 py-8 text-slate-600">
-          <Loader2 className="h-6 w-6 animate-spin text-[#5200FF]/40" aria-hidden="true" />
-          <span className="text-xs font-medium">Loading modules...</span>
-        </div>
-      ) : grouped.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-8 text-slate-600">
-          <Settings className="h-8 w-8 mb-2 opacity-20" aria-hidden="true" />
-          <span className="text-xs font-medium">No permissions available.</span>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {grouped.map(([moduleName, items]) => {
-            const meta = MODULE_META[moduleName] || DEFAULT_MODULE_META;
-            const Icon = meta.icon;
-
-            return (
-              <div key={moduleName} className="bg-white border border-slate-100 rounded-xl overflow-hidden shadow-sm shadow-slate-100/50 transition-all hover:shadow-md hover:border-slate-200/60">
-                <div className="flex items-center gap-3 px-4 py-3 bg-slate-50/40 border-b border-slate-50">
-                  <div className="flex items-center justify-center h-8 w-8 rounded-lg" style={{ backgroundColor: meta.bg, color: meta.color }} aria-hidden="true">
-                    <Icon className="h-4 w-4 shrink-0" />
-                  </div>
-                  <span className="text-[13px] font-bold text-slate-800">{moduleName}</span>
-                </div>
-
-                <div className="p-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                  {items.map(item => {
-                    const isSelected = selected.has(item.name);
-                    return (
-                      <label
-                        key={item.name}
-                        className={`group flex items-center justify-between p-2.5 rounded-lg border transition-all cursor-pointer select-none ${
-                          isSelected
-                            ? 'bg-[#5200FF]/5 border-[#5200FF]/30 ring-1 ring-[#5200FF]/10'
-                            : 'bg-transparent border-transparent hover:bg-slate-50'
-                        }`}
-                      >
-                        <span className={`text-[12px] font-medium transition-colors ${isSelected ? 'text-[#5200FF]' : 'text-slate-600 group-hover:text-slate-900'}`}>
-                          {item.label}
-                        </span>
-
-                        <div className={`relative flex items-center justify-center w-[18px] h-[18px] rounded transition-all ${
-                          isSelected
-                            ? 'bg-[#5200FF]'
-                            : 'bg-white border border-slate-300 group-hover:border-slate-400'
-                        }`}>
-                          {isSelected && (
-                            <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3.5} aria-hidden="true">
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                            </svg>
-                          )}
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => onToggle(item.name)}
-                            className="absolute inset-0 opacity-0 cursor-pointer"
-                          />
-                        </div>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-
   /* ================= DERIVED ================= */
 
   const filteredUsers = users.filter(u =>
@@ -712,14 +606,7 @@ const UserRegisterPage = () => {
 
                   {form.role && (
                     <div className="mt-3">
-                      {renderPermChecklist(
-                        groupedCreateCatalog,
-                        permLoading,
-                        selectedPerms,
-                        toggleCreatePerm,
-                        () => setSelectedPerms(new Set(permCatalog.map(c => c.name))),
-                        () => setSelectedPerms(new Set()),
-                      )}
+                      <PermissionChecklist grouped={groupedCreateCatalog} isLoading={permLoading} selected={selectedPerms} onToggle={toggleCreatePerm} onSelectAll={() => setSelectedPerms(new Set(permCatalog.map(c => c.name)))} onClearAll={() => setSelectedPerms(new Set())} />
                     </div>
                   )}
                 </div>
@@ -951,14 +838,7 @@ const UserRegisterPage = () => {
 
                 {editUser.role && (
                   <div className="mt-3">
-                    {renderPermChecklist(
-                      groupedEditCatalog,
-                      editPermLoading,
-                      editSelectedPerms,
-                      toggleEditPerm,
-                      () => setEditSelectedPerms(new Set(editPermCatalog.map(c => c.name))),
-                      () => setEditSelectedPerms(new Set()),
-                    )}
+                    <PermissionChecklist grouped={groupedEditCatalog} isLoading={editPermLoading} selected={editSelectedPerms} onToggle={toggleEditPerm} onSelectAll={() => setEditSelectedPerms(new Set(editPermCatalog.map(c => c.name)))} onClearAll={() => setEditSelectedPerms(new Set())} />
                   </div>
                 )}
               </div>

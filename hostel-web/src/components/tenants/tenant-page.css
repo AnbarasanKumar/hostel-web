@@ -1,0 +1,214 @@
+
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        .tn-wrap { font-family: 'Inter', sans-serif; padding: 24px 32px; max-width: 1600px; margin: 0 auto; }
+
+        /* Mobile-only layout refinements; desktop styling stays unchanged. */
+        @media (max-width: 640px) {
+          .tn-wrap { padding: 16px 12px; width: 100%; min-width: 0; }
+          .tn-main-header { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+          .tn-main-title { font-size: 17px; }
+          .tn-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+          .tn-controls > button { min-width: 0; width: 100%; justify-content: center; padding: 0 7px; font-size: 12px; white-space: nowrap; }
+          .tn-filters-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; align-items: stretch; }
+          .tn-search-main { width: 100%; min-width: 0; padding: 0 8px; }
+          .tn-search-main input { min-width: 0; font-size: 12px; }
+          .tn-filters-row > button.tn-clear-btn { grid-column: 1 / -1; justify-self: end; justify-content: flex-end; }
+          .tn-filters-row > button[data-state], .tn-filters-row > [role=combobox] { width: 100% !important; min-width: 0; }
+          .tn-room-dd { width: 100%; min-width: 0; flex: 1 1 auto; }
+          .tn-room-menu { width: 100%; min-width: 0; }
+          .tn-table-container { width: 100%; min-width: 0; }
+          .tn-table-container > .overflow-x-auto { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+          .tn-table { min-width: 1000px; }
+          .tn-pagination { flex-direction: column; align-items: center; padding: 12px 8px; gap: 10px; }
+          .tn-page-info { text-align: center; font-size: 12px; }
+          .tn-page-controls { max-width: 100%; overflow-x: auto; justify-content: flex-start; }
+          .tn-page-btn, .tn-page-ellipsis { flex-shrink: 0; }
+          .mobile-form-dialog { width: calc(100vw - 20px) !important; max-width: calc(100vw - 20px) !important; max-height: 90dvh; }
+          .mobile-form-dialog > div { max-height: 90dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 16px; }
+          .mobile-form-dialog .grid { min-width: 0; gap: 10px; }
+          .mobile-form-dialog .grid > div { min-width: 0; }
+          .mobile-form-dialog input, .mobile-form-dialog button[role=combobox] { min-width: 0; max-width: 100%; }
+          .mobile-form-dialog input[type=file] { font-size: 11px; }
+        }
+        .tn-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 24px; }
+        .tn-stat-card { background: #fff; border-radius: 16px; padding: 20px 24px; border: 1px solid #f1f5f9; box-shadow: 0 1px 2px rgba(0,0,0,0.02); display: flex; align-items: center; justify-content: space-between; gap: 16px; transition: all 0.2s; }
+        .tn-stat-card:hover { box-shadow: 0 4px 12px rgba(16,24,40,0.06); transform: translateY(-1px); }
+        .tn-stat-icon-wrapper { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; }
+        .tn-stat-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .tn-stat-value { font-size: 26px; font-weight: 700; color: #0f172a; line-height: 1.1; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .tn-stat-subtext { font-size: 12px; font-weight: 500; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
+
+        .tn-main-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px; }
+        .tn-main-title { font-size: 18px; font-weight: 700; color: #0f172a; }
+
+        .tn-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .tn-btn-outline { display: flex; align-items: center; gap: 8px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0 16px; height: 38px; font-size: 13px; font-weight: 500; color: #475569; background: #fff; cursor: pointer; transition: all 0.2s; }
+        .tn-btn-outline:hover { background: #f8fafc; }
+        .tn-btn-outline:disabled { opacity: 0.6; cursor: not-allowed; }
+        .tn-btn-primary { display: flex; align-items: center; gap: 8px; background: #5200FF; border: none; border-radius: 8px; padding: 0 16px; height: 38px; font-size: 13px; font-weight: 600; color: #fff; cursor: pointer; transition: background 0.2s; }
+        .tn-btn-primary:hover { background: #4200cc; }
+
+        /* ── Filter row: Search | Branch | Room | Status | Sort | Clear Filters
+           all on ONE line. The search box is flexible (takes the leftover
+           width), the dropdowns are a fixed 140px, and nothing wraps.
+           Below 1100px (small laptops / tablets) it is allowed to wrap again
+           so nothing is cut off; phones use the grid layout above. ── */
+        .tn-filters-row { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; flex-wrap: nowrap; }
+        @media (min-width: 641px) and (max-width: 1100px) {
+          .tn-filters-row { flex-wrap: wrap; }
+        }
+        .tn-search-main { display: flex; align-items: center; gap: 8px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0 12px; height: 38px; background: #fff; flex: 1 1 180px; min-width: 150px; }
+        .tn-search-main input { border: none; outline: none; width: 100%; min-width: 0; font-size: 13px; background: transparent; }
+        .tn-search-main input::placeholder { color: #64748b; }
+        .tn-clear-btn { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: #475569; cursor: pointer; background: transparent; border: none; padding: 6px 8px; white-space: nowrap; flex-shrink: 0; }
+
+        /* ── Searchable room filter dropdown ── */
+        .tn-room-dd { position: relative; width: 140px; flex: 0 0 140px; }
+        .tn-room-trigger {
+          display: flex; align-items: center; justify-content: space-between; gap: 8px;
+          width: 100%; height: 38px; padding: 0 12px;
+          border: 1px solid #e2e8f0; border-radius: 8px; background: #fff;
+          font-size: 14px; color: #0f172a; cursor: pointer; text-align: left;
+        }
+        .tn-room-trigger:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(82,0,255,0.12); border-color: #5200FF; }
+        .tn-room-trigger-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tn-room-chevron { color: #64748b; flex-shrink: 0; transition: transform 0.15s; }
+        .tn-room-chevron.open { transform: rotate(180deg); }
+        .tn-room-menu {
+          position: absolute; top: calc(100% + 4px); left: 0; z-index: 50;
+          width: 220px; min-width: 100%;
+          background: #fff; border: 1px solid #e2e8f0; border-radius: 10px;
+          box-shadow: 0 8px 24px rgba(15,23,42,0.12); padding: 6px;
+        }
+        .tn-room-search {
+          display: flex; align-items: center; gap: 8px;
+          border: 1px solid #e2e8f0; border-radius: 8px; padding: 0 10px; height: 34px;
+          margin-bottom: 6px; background: #fafafa;
+        }
+        .tn-room-search:focus-within { border-color: #5200FF; box-shadow: 0 0 0 3px rgba(82,0,255,0.12); background: #fff; }
+        .tn-room-search input { border: none; outline: none; width: 100%; font-size: 13px; background: transparent; min-width: 0; }
+        .tn-room-search input::placeholder { color: #64748b; }
+        .tn-room-search-clear { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: none; background: transparent; border-radius: 4px; color: #64748b; cursor: pointer; flex-shrink: 0; }
+        .tn-room-search-clear:hover { background: #e2e8f0; }
+        .tn-room-list { max-height: 260px; overflow-y: auto; }
+        .tn-room-item {
+          display: flex; align-items: center; gap: 8px; width: 100%;
+          padding: 8px 10px; border: none; background: transparent; border-radius: 8px;
+          font-size: 13.5px; font-weight: 500; color: #334155; cursor: pointer; text-align: left;
+        }
+        .tn-room-item.active { background: #f8fafc; }
+        .tn-room-item.selected { background: #f3e8ff; color: #5200FF; font-weight: 600; }
+        .tn-room-check { width: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .tn-room-empty { padding: 12px 10px; font-size: 12.5px; color: #64748b; text-align: center; }
+
+        .tn-table-container { background: #fff; border-radius: 16px; border: 1px solid #f1f5f9; box-shadow: 0 1px 3px rgba(0,0,0,0.02); overflow: hidden; }
+        .tn-table { width: 100%; border-collapse: collapse; min-width: 1000px; }
+        .tn-table th { font-size: 10px; font-weight: 700; color: #475569; text-transform: uppercase; padding: 16px 20px; text-align: left; border-bottom: 1px solid #f1f5f9; background: #fafafa; letter-spacing: 0.5px; white-space: nowrap; }
+        .tn-table td { padding: 16px 20px; border-bottom: 1px solid #f8fafc; vertical-align: middle; white-space: nowrap; }
+        .tn-table tr:last-child td { border-bottom: none; }
+        .tn-table tr:hover { background: #fdfcff; }
+
+        /* ── Compact main tenants table (5 columns: Tenant, Phone, Room & Bed, Status, Actions) ──
+           ALIGNMENT: every header cell and every data cell of a column share exactly the same
+           horizontal padding and text-align, so the header text starts on the same vertical
+           line as the data below it. The old per-column nth-child padding overrides (which
+           pushed some columns' left edge out of line) have been removed; widths are set once
+           in the <colgroup>. Higher specificity (.tn-table.tn-table-compact) beats the base
+           and mobile min-width rules. */
+        .tn-table.tn-table-compact { min-width: 0; table-layout: fixed; width: 100%; }
+        .tn-table.tn-table-compact th,
+        .tn-table.tn-table-compact td { padding: 14px 12px; text-align: left; vertical-align: middle; white-space: nowrap; box-sizing: border-box; }
+        .tn-table.tn-table-compact th:first-child,
+        .tn-table.tn-table-compact td:first-child { padding-left: 20px; }
+        .tn-table.tn-table-compact th:last-child,
+        .tn-table.tn-table-compact td:last-child { padding-right: 20px; text-align: center; }
+        /* Single-line, ellipsised text so rows never wrap and stay the same height */
+        .tn-table.tn-table-compact .tn-room-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        /* Tenant name and email also wrap instead of being cut with "…" (emails have no
+           spaces, so overflow-wrap:anywhere lets them break at any character if needed). */
+        .tn-table.tn-table-compact .tn-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.35; }
+        /* Email stays on ONE line. The Tenant column is wide enough for normal emails; an
+           unusually long one is cut with "…" and the full email shows on hover (title). */
+        .tn-table.tn-table-compact .tn-email { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        /* Branch names can be long (e.g. "Brindhavanam Hi-Tech Gents Hostel - VPL (Unit-1)"),
+           so let them wrap onto multiple lines and show in full instead of being cut with "…".
+           (Used by the Notice Period table; the main table no longer has a Branch column.) */
+        .tn-table.tn-table-compact .tn-branch-name { white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word; line-height: 1.35; }
+        .tn-table.tn-table-compact td .flex > div:last-child { min-width: 0; flex: 1; }
+        .tn-table.tn-table-compact .tn-contact { white-space: nowrap; }
+        .tn-table.tn-table-compact .tn-status-badge { white-space: nowrap; }
+        .tn-table.tn-table-compact .tn-notice-tag { white-space: nowrap; }
+        .tn-table.tn-table-compact .tn-type-badge { white-space: nowrap; }
+        .tn-table.tn-table-compact .tn-action-btn { width: 30px; height: 30px; flex-shrink: 0; }
+        /* The Status badge is inline-flex; keep it (and the notice tag under it) flush-left
+           so it lines up with the STATUS header. */
+        .tn-table.tn-table-compact td .tn-status-badge { display: inline-flex; }
+        .tn-table.tn-table-compact td .tn-notice-tag { justify-content: flex-start; }
+        /* ACTIONS: header text and the icon row are both centred in the same column. */
+        .tn-actions-cell { display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 4px; width: 100%; }
+        @media (max-width: 640px) {
+          .tn-table.tn-table-compact { min-width: 700px; }
+        }
+
+        .tn-avatar { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; flex-shrink: 0; overflow: hidden; }
+        .tn-avatar img { width: 100%; height: 100%; object-fit: cover; }
+        .tn-name { font-size: 14px; font-weight: 600; color: #0f172a; }
+        .tn-email { font-size: 12px; color: #475569; margin-top: 2px; }
+
+        .tn-room-name { font-size: 13px; font-weight: 600; color: #0f172a; }
+        .tn-type-badge { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; margin-top: 6px; }
+
+        .tn-branch-name { font-size: 13px; font-weight: 600; color: #0f172a; }
+
+        .tn-contact { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: #475569; }
+
+        .tn-date { font-size: 13px; font-weight: 500; color: #0f172a; }
+        .tn-rent { font-size: 13px; font-weight: 600; color: #0f172a; }
+
+        .tn-status-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; }
+        .tn-status-badge.active { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; }
+        .tn-status-badge.absconded { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; }
+        .tn-status-badge.checkedout { color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; }
+        .tn-status-badge.pending { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; }
+        .tn-status-badge.other { color: #475569; background: #f1f5f9; border: 1px solid #e2e8f0; }
+        .tn-status-badge.notice { color: #4338ca; background: #eef2ff; border: 1px solid #c7d2fe; }
+
+        .tn-stay-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 6px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px; margin-top: 6px; }
+        .tn-stay-badge.daily { color: #854d0e; background: #fef9c3; border: 1px solid #fde68a; }
+        .tn-stay-badge.monthly { color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; }
+
+        .tn-notice-tag { font-size: 11px; font-weight: 600; margin-top: 6px; display: flex; align-items: center; gap: 4px; }
+
+        .tn-action-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; color: #64748b; background: #fff; cursor: pointer; transition: all 0.2s; }
+        .tn-action-btn:hover { background: #f8fafc; color: #0f172a; }
+
+        .tn-action-btn svg { width: 16px !important; height: 16px !important; flex-shrink: 0; display: inline-block; }
+        .tn-contact svg { width: 14px !important; height: 14px !important; flex-shrink: 0; display: inline-block; }
+
+        .tn-pagination { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-top: 1px solid #f1f5f9; background: #fff; flex-wrap: wrap; gap: 12px; }
+        .tn-page-info { font-size: 13px; color: #475569; }
+        .tn-page-controls { display: flex; align-items: center; gap: 6px; }
+        .tn-page-btn { min-width: 32px; height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid #e2e8f0; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 500; color: #475569; background: #fff; cursor: pointer; }
+        .tn-page-btn:hover:not(:disabled) { background: #f8fafc; }
+        .tn-page-btn.active { background: #5200FF; color: #fff; border-color: #5200FF; }
+        .tn-page-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .tn-page-ellipsis { min-width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; color: #64748b; }
+
+        .tn-delete-confirm-btn {
+          background: #ef4444;
+          color: #ffffff;
+          border: 1px solid #ef4444;
+          box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+          transition: all 0.25s ease;
+        }
+          
+        .tn-delete-confirm-btn:hover {
+          background: linear-gradient(to right, #ef4444, #dc2626);
+          color: #ffffff;
+          border-color: #dc2626;
+        }
+
+        .tn-pending-header { display: flex; align-items: center; gap: 8px; padding: 16px 20px 4px; }
+        .tn-pending-title { font-size: 15px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 8px; }
+        .tn-pending-count { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 20px; padding: 1px 10px; font-size: 12px; font-weight: 700; }
+        .tn-notice-count { color: #4338ca; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 20px; padding: 1px 10px; font-size: 12px; font-weight: 700; }
