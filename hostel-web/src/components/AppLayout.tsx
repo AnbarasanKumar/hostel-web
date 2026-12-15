@@ -14,7 +14,8 @@ import {
   Menu, X, GitBranch, BedDouble, BookUser,
   Megaphone, MessageSquareWarning, UtensilsCrossed, Drumstick,
   ShieldCheck, ShieldAlert, ChevronRight, ChevronDown, User, Building, CreditCard,
-  ScrollText, Search, Ticket, Wrench, Receipt, CalendarClock, Lock, UserX, ClipboardCheck
+  ScrollText, Search, Ticket, Wrench, Receipt, CalendarClock, Lock, UserX, ClipboardCheck,
+  PhoneCall
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -68,6 +69,16 @@ const navGroups: NavGroup[] = [
     color: "text-emerald-400",
     allow: ["CUSTOMER"],
   },
+  {
+    // Leads from the public "Book Tour / Pre-Register" popup.
+    // Super Admin: all · Admin: own hostel · Warden: own branch · Customer: own reservations.
+    id: "leads",
+    to: "/leads",
+    label: "Leads",
+    icon: PhoneCall,
+    color: "text-sky-400",
+    allow: ["SUPER_ADMIN", "ADMIN", "WARDEN", "CUSTOMER"],
+  },
   { 
     id: "dashboard-user",
     to: "/dashboard", 
@@ -85,6 +96,7 @@ const navGroups: NavGroup[] = [
     color: "text-blue-400", 
     allow: ["SUPER_ADMIN"] 
   },
+
 
   {
     id: "staff-register",
@@ -218,6 +230,10 @@ const roleDashboardTitles: Record<string, string> = {
 // instead of inside the scrollable main navigation list.
 const PINNED_BOTTOM_GROUP_IDS = ["raise-ticket"];
 
+// Paths a CUSTOMER can always open, whatever their plan (no lock icon, no upgrade popup).
+// NOTE: keep isPathAllowedForCustomer() in "@/lib/modules" in sync so CustomerRouteGuard lets these through too.
+const FREE_CUSTOMER_PATHS = ["/leads"];
+
 // Event name dispatched by ProfilePage after a successful profile update,
 // so this layout can refresh the displayed name/initials immediately.
 const PROFILE_UPDATED_EVENT = "hms:profile-updated";
@@ -316,8 +332,12 @@ export default function AppLayout() {
     return true;
   };
 
+  // Leads (FREE_CUSTOMER_PATHS) is always open for a customer: no lock icon, no upgrade dialog.
   const isLocked = (to: string) =>
-    isCustomer && !ent.hasModule(moduleForPath(to)) && !isPathAllowedForCustomer(to, ent.modules);
+    isCustomer &&
+    !FREE_CUSTOMER_PATHS.includes(to) &&
+    !ent.hasModule(moduleForPath(to)) &&
+    !isPathAllowedForCustomer(to, ent.modules);
 
   const applyPropertyType = (item: SubNavItem): SubNavItem =>
     item.to === "/rooms" && propertyType === "FLAT"

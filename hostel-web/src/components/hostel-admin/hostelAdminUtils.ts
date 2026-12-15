@@ -1,6 +1,5 @@
 import { Ban, CheckCircle2, PauseCircle } from "lucide-react";
 import api from "@/lib/api";
-import { emptyProfile, HostelProfileForm } from "@/components/HostelProfileFields";
 import type { RentBillingMode } from "@/lib/rentCycle";
 import {
   BusinessModel,
@@ -26,8 +25,8 @@ export const MIN_HOSTEL_PHOTOS = 5;
 
 export type FormStep = 1 | 2;
 export const FORM_STEPS: { id: FormStep; label: string; hint: string }[] = [
-  { id: 1, label: "Hostel & Admin", hint: "Details, admin, images, profile" },
-  { id: 2, label: "Amenities & Business", hint: "Facilities and business model" },
+  { id: 1, label: "Hostel & Admin", hint: "Details, admin and images" },
+  { id: 2, label: "Business Model", hint: "Rent, EB and due settings" },
 ];
 
 export interface BusinessModelForm {
@@ -181,7 +180,6 @@ export interface CombinedForm {
   adminEmail: string;
   photos: File[];
   bm: BusinessModelForm;
-  profile: HostelProfileForm;
 }
 
 export const EMPTY_FORM: CombinedForm = {
@@ -197,7 +195,6 @@ export const EMPTY_FORM: CombinedForm = {
   adminEmail: "",
   photos: [],
   bm: { ...EMPTY_BM },
-  profile: emptyProfile(),
 };
 
 export interface EditCombinedForm extends CombinedForm {

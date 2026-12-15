@@ -1,4 +1,4 @@
-import { FileText, MapPinned } from "lucide-react";
+import { FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -9,7 +9,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { categoryLabel, HOSTEL_AMENITIES } from "@/components/HostelProfileFields";
 import { StatusBadge } from "@/components/hostel-admin/HostelAdminBadges";
 import {
   EnrichedHostel,
@@ -23,7 +22,7 @@ interface ViewHostelDialogProps {
   hostel: EnrichedHostel | null;
 }
 
-/** Read-only summary modal showing hostel capacity, billing projection, admin, amenities, and document link. */
+/** Read-only summary modal showing hostel capacity, billing projection, admin and document link. */
 export default function ViewHostelDialog({
   open,
   onOpenChange,
@@ -77,66 +76,6 @@ export default function ViewHostelDialog({
                 {hostel.adminName || "None"} ({hostel.adminEmail || "N/A"})
               </span>
             </div>
-            {hostel.hostelCategory && (
-              <div className="h-view-row">
-                <span className="h-view-label">Hostel Type</span>
-                <span className="h-view-value">{categoryLabel(hostel.hostelCategory)}</span>
-              </div>
-            )}
-            {hostel.mapUrl && /^https?:\/\//i.test(hostel.mapUrl) && (
-              <div className="h-view-row">
-                <span className="h-view-label">Location</span>
-                <a
-                  href={hostel.mapUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-view-doc-link"
-                >
-                  <MapPinned size={14} aria-hidden="true" /> View on Google Maps
-                </a>
-              </div>
-            )}
-            {hostel.description && (
-              <div
-                className="h-view-row"
-                style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}
-              >
-                <span className="h-view-label">Description</span>
-                <span className="h-view-value" style={{ whiteSpace: "pre-line" }}>
-                  {hostel.description}
-                </span>
-              </div>
-            )}
-            {(hostel.amenities?.length ?? 0) > 0 && (
-              <div
-                className="h-view-row"
-                style={{ flexDirection: "column", alignItems: "flex-start", gap: 6 }}
-              >
-                <span className="h-view-label">Amenities</span>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {HOSTEL_AMENITIES.filter((a) => hostel.amenities!.includes(a.key)).map(
-                    ({ key, label, icon: Icon }) => (
-                      <span
-                        key={key}
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 4,
-                          fontSize: 11.5,
-                          fontWeight: 600,
-                          color: "#1d4ed8",
-                          background: "#eff6ff",
-                          padding: "3px 10px",
-                          borderRadius: 999,
-                        }}
-                      >
-                        <Icon size={12} aria-hidden="true" /> {label}
-                      </span>
-                    )
-                  )}
-                </div>
-              </div>
-            )}
             {hostel.documentUrl && (
               <div className="h-view-row">
                 <span className="h-view-label">Registration Document</span>

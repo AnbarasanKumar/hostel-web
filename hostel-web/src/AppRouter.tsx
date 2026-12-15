@@ -38,6 +38,7 @@ const SubscriptionPage = lazy(() => import("@/pages/SubscriptionPage"));
 const PlansPage = lazy(() => import("@/pages/PlansPage"));
 const MyHostelPage = lazy(() => import("@/pages/MyHostelPage"));
 const TenantNoticePeriodPage = lazy(() => import("@/pages/TenantNoticePeriodPage"));
+const LeadsPage = lazy(() => import("@/pages/LeadsPage"));
 
 import HomePage from "./pages/Home";
 import FindAStayPage from "@/pages/FindAStayPage";
@@ -131,6 +132,16 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allow={["ADMIN", "WARDEN"]}>
             <Suspense fallback={null}><PermissionManagementPage /></Suspense>
+          </ProtectedRoute>
+        ),
+      },
+
+
+      {
+        path: "/leads",
+        element: (
+          <ProtectedRoute allow={["SUPER_ADMIN", "ADMIN", "WARDEN", "CUSTOMER"]}>
+            <Suspense fallback={null}><LeadsPage /></Suspense>
           </ProtectedRoute>
         ),
       },

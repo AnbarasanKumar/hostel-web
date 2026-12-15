@@ -67,6 +67,13 @@ export const normalizeHostelType = (v?: string | null): PublicHostel["type"] | u
   return t === "GENTS" || t === "LADIES" || t === "CO-LIVING" ? t : undefined;
 };
 
+/** Amenities arrive as ["CCTV","WIFI"] or as "CCTV,WIFI". Returns display labels. */
+export const amenityLabels = (raw: unknown): string[] =>
+  (Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : [])
+    .map((s) => String(s).trim())
+    .filter(Boolean)
+    .map((k) => AMENITY_LABEL[k] ?? k);
+
 const FALLBACK_KIND: Record<string, string> = {
   LADIES: "ladies residence",
   GENTS: "gents residence",
@@ -100,9 +107,10 @@ export const resolvePublicImageUrl = (url?: string | null): string | null => {
 export const getPublicCardKey = (h: PublicHostel): string =>
   `${h.id}-${h.branchId ?? "hostel"}`;
 
-/** Details page URL for a card; carries the branch when the card is a branch. */
+/** Details page URL for a card; carries the branch when the card is a branch.
+ *  The details page reads `?branch=`. */
 export const getPublicPropertyPath = (h: PublicHostel): string =>
-  h.branchId ? `/property/${h.id}?branchId=${h.branchId}` : `/property/${h.id}`;
+  h.branchId ? `/property/${h.id}?branch=${h.branchId}` : `/property/${h.id}`;
 
 /** Fetch all public hostels enriched with category profile, amenities, room types, gallery URLs, and starting prices. */
 export async function fetchPublicHostels(): Promise<PublicHostel[]> {
@@ -132,9 +140,8 @@ export async function fetchPublicHostels(): Promise<PublicHostel[]> {
         if (prof) {
           type = type || normalizeHostelType(prof.hostelCategory);
           description = prof.description || description;
-          if (Array.isArray(prof.amenities) && prof.amenities.length > 0) {
-            amenities = (prof.amenities as string[]).map((k) => AMENITY_LABEL[k] ?? k);
-          }
+          const labels = amenityLabels(prof.amenities);
+          if (labels.length > 0) amenities = labels;
           mapUrl = prof.mapUrl || mapUrl;
         }
       } catch {
@@ -206,9 +213,10 @@ export async function fetchPublicHostels(): Promise<PublicHostel[]> {
  * One card PER BRANCH (unit), like the home page.
  *
  * Each hostel is expanded into its branches. A branch card keeps the hostel's
- * type, description, amenities and images, but gets its own name, location,
- * room types, bed counts and starting price (from
- * getPublicRoomTypesForHostel(hostelId, branchId)).
+ * images, but uses the BRANCH's own profile (type, description, amenities,
+ * map link) when it has one, and falls back to the hostel's otherwise. It also
+ * gets its own name, location, room types and starting price
+ * (from getPublicRoomTypesForHostel(hostelId, branchId)).
  *
  * A hostel with no branches stays as a single hostel-level card. If the
  * branches request fails (e.g. /units needs a login), the hostel-level list is
@@ -217,6 +225,7 @@ export async function fetchPublicHostels(): Promise<PublicHostel[]> {
 export async function fetchPublicBranchHostels(): Promise<PublicHostel[]> {
   const hostels = await fetchPublicHostels();
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let branches: any[] = [];
   try {
     branches = await getAllBranches();
@@ -225,6 +234,7 @@ export async function fetchPublicBranchHostels(): Promise<PublicHostel[]> {
     return hostels;
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const branchesByHostel = new Map<string, any[]>();
   branches.forEach((b) => {
     const hid = String(b?.hostelId ?? "");
@@ -260,6 +270,8 @@ export async function fetchPublicBranchHostels(): Promise<PublicHostel[]> {
               ? `${h.name} - ${unitName}`
               : unitName || h.name;
 
+          const branchAmenities = amenityLabels(b.amenities);
+
           return {
             ...h,
             branchId: Number(b.id),
@@ -268,6 +280,10 @@ export async function fetchPublicBranchHostels(): Promise<PublicHostel[]> {
             location: b.location || b.area || b.address || h.location,
             city: b.city || h.city,
             address: b.address || h.address,
+            // Branch profile first, hostel profile as the fallback
+            type: normalizeHostelType(b.hostelCategory) || h.type,
+            description: b.description || h.description,
+            amenities: branchAmenities.length > 0 ? branchAmenities : h.amenities,
             mapUrl: b.mapUrl || h.mapUrl,
             roomTypes,
             startingPrice,

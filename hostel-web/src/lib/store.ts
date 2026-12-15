@@ -20,7 +20,7 @@ import {
   HostelImageDTO,PublicRoomTypeSummary,
   RentCalculation,
   BusinessModel, BusinessModelRequest, RentDueConfig,OcrExtractResult,
-  IdProofType,
+  IdProofType,Lead, LeadPage, LeadStatus, CreateLeadRequest,
 } from "./types";
 
 
@@ -2420,3 +2420,34 @@ export const checkImportDuplicates = async (file: File): Promise<string[]> => {
   fd.append("file", file);
   return d(await api.post("/tenants/import/check", fd)) ?? [];
 };
+
+
+// ── Leads (Book Tour / Pre-Register) ────────────────────────────────────
+/** Public popup submit. No login needed. */
+export const createLead = async (
+  data: CreateLeadRequest
+): Promise<{ leadId: number; status: LeadStatus; message: string }> =>
+  d(await api.post("/public/leads", data));
+
+// NOTE: read the role from sessionStorage, not getUserRole(): that helper
+// turns CUSTOMER into "WARDEN".
+const leadBase = (): string => {
+  switch (sessionStorage.getItem("role")) {
+    case "SUPER_ADMIN": return "/super-admin/leads";
+    case "CUSTOMER":    return "/customer/leads";
+    default:            return "/leads";            // ADMIN, WARDEN
+  }
+};
+
+export const fetchLeads = async (params: {
+  page?: number; size?: number; status?: string; search?: string;
+  from?: string; to?: string; hostelId?: number;
+}): Promise<LeadPage> => {
+  const clean = Object.fromEntries(
+    Object.entries(params).filter(([, v]) => v !== undefined && v !== "")
+  );
+  return d(await api.get(leadBase(), { params: clean }));
+};
+
+export const updateLeadStatus = async (id: number, status: LeadStatus): Promise<Lead> =>
+  d(await api.put(`${leadBase()}/${id}/status`, { status }));

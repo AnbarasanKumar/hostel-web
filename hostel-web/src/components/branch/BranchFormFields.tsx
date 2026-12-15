@@ -1,6 +1,7 @@
 import { STATES, TN_DISTRICTS } from "@/lib/tnLocations";
 import { LocationAreaSelect } from "@/components/LocationAreaSelect";
 import { SearchableSelect } from "@/components/SearchableSelect";
+import HostelProfileFields, { HostelAmenitiesFields } from "@/components/HostelProfileFields";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -12,17 +13,21 @@ import {
 } from "@/components/ui/select";
 import type { BranchForm } from "@/components/branch/branchHelpers";
 
-/** Reusable Add / Edit Branch form fields with State -> District -> Area location cascading. */
+/** Add / Edit Branch fields: location cascade + contact + profile (type, map, about) + amenities. */
 export default function BranchFormFields({
   form,
   hostelName,
   onChange,
   idPrefix,
+  requireCategory = false,
+  disabled,
 }: {
   form: BranchForm;
   hostelName: string;
   onChange: (f: BranchForm) => void;
   idPrefix: string;
+  requireCategory?: boolean;
+  disabled?: boolean;
 }) {
   const handleStateChange = (value: string) => {
     onChange({ ...form, state: value, district: "", area: "", location: "" });
@@ -145,6 +150,21 @@ export default function BranchFormFields({
           />
         </div>
       </div>
+
+      {/* Moved here from the Hostel form */}
+      <HostelProfileFields
+        idPrefix={`${idPrefix}-profile`}
+        value={form.profile}
+        onChange={(profile) => onChange({ ...form, profile })}
+        disabled={disabled}
+        requireCategory={requireCategory}
+      />
+
+      <HostelAmenitiesFields
+        value={form.profile}
+        onChange={(profile) => onChange({ ...form, profile })}
+        disabled={disabled}
+      />
     </div>
   );
 }

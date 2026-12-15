@@ -7,7 +7,6 @@ import {
 import { HostelAdmin } from "@/lib/types";
 import AdminPermissionsDrawer from "@/components/AdminPermissionsDrawer";
 import { usePendingUpgradeRequests, PendingRequestRow } from "@/components/HostelUpgradeRequests";
-import { toProfileForm, validateProfile, profilePayload ,emptyProfile, categoryLabel,} from "@/components/HostelProfileFields";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,7 +29,7 @@ import {
   FormStep,
   CombinedForm,
   EMPTY_FORM,
-  EMPTY_BM,  
+  EMPTY_BM,
   EditCombinedForm,
   EMPTY_EDIT_FORM,
   STATUS_ACTIONS,
@@ -69,7 +68,7 @@ const HostelAdminPage = () => {
   const [editForm, setEditForm] = useState<EditCombinedForm>(EMPTY_EDIT_FORM);
   const [submitting, setSubmitting] = useState(false);
 
-  // Two-page form state (1 = hostel/admin/profile, 2 = amenities + business model).
+  // Two-page form state (1 = hostel/admin/images, 2 = business model).
   const [addStep, setAddStep] = useState<FormStep>(1);
   const [editStep, setEditStep] = useState<FormStep>(1);
   const addDialogRef = useRef<HTMLDivElement>(null);
@@ -181,7 +180,7 @@ const HostelAdminPage = () => {
       return;
     }
     const headers = [
-      "Hostel Name", "Address", "City", "Hostel Type", "Price/Bed", "Duration (Months)", "Bed Capacity", "Total Beds", "Total Price",
+      "Hostel Name", "Address", "City", "Price/Bed", "Duration (Months)", "Bed Capacity", "Total Beds", "Total Price",
       "Admin Name", "Admin Email", "Admin Phone", "Admin Active",
       "Status", "Branches", "Tenants", "Rooms", "Occupied Beds",
     ];
@@ -189,7 +188,6 @@ const HostelAdminPage = () => {
       h.name,
       h.address || "",
       h.city === "—" ? "" : h.city,
-      categoryLabel(h.hostelCategory),
       h.bedPrice,
       h.durationMonths,
       h.capacityBeds,
@@ -214,12 +212,12 @@ const HostelAdminPage = () => {
   /* ADD                                                               */
   /* ---------------------------------------------------------------- */
   const openAdd = () => {
-    setForm({ ...EMPTY_FORM, bm: { ...EMPTY_BM }, profile: emptyProfile() });
+    setForm({ ...EMPTY_FORM, bm: { ...EMPTY_BM } });
     setAddStep(1);
     setAddOpen(true);
   };
 
-  // Page 1 validation: hostel details, admin, images, hostel profile (type / map link / description).
+  // Page 1 validation: hostel details, admin, images.
   const validateAddPage1 = (): string | null => {
     if (!form.name.trim())         return "Hostel name required";
     if (!form.address.trim())      return "Address required";
@@ -234,8 +232,7 @@ const HostelAdminPage = () => {
     if (form.photos.length < MIN_HOSTEL_PHOTOS) {
       return `Please add at least ${MIN_HOSTEL_PHOTOS} hostel photos`;
     }
-    // Hostel type is required for new hostels; map link + description are validated if given.
-    return validateProfile(form.profile, true);
+    return null;
   };
 
   const handleAddNext = () => {
@@ -259,7 +256,6 @@ const HostelAdminPage = () => {
         bedPrice: Number(form.bedPrice),
         adminName: form.adminName, adminPhone: form.adminPhone,
         adminEmail: form.adminEmail,
-        ...profilePayload(form.profile),
       }, form.document);
       const created = await createHostelWithAdmin(payload);
       const createdId = (created as any).id as number;
@@ -278,7 +274,7 @@ const HostelAdminPage = () => {
       }
 
       toast.success("Hostel created — login details emailed to the admin");
-      setForm({ ...EMPTY_FORM, bm: { ...EMPTY_BM }, profile: emptyProfile() });
+      setForm({ ...EMPTY_FORM, bm: { ...EMPTY_BM } });
       setAddStep(1);
       setAddOpen(false);
       loadData();
@@ -301,7 +297,6 @@ const HostelAdminPage = () => {
       adminPassword: "",
       photos: [],
       bm: { ...EMPTY_BM },
-      profile: toProfileForm(h),
     });
     setEditStep(1);
     setEditOpen(true);
@@ -343,8 +338,7 @@ const HostelAdminPage = () => {
       return `Cannot reduce the bed limit to ${editForm.totalBeds} because ${existingBedFloor} beds have already been created. The bed limit must be at least ${existingBedFloor}.`;
     }
 
-    // Hostel type is optional on edit (older hostels have none).
-    return validateProfile(editForm.profile, false);
+    return null;
   };
 
   const handleEditNext = () => {
@@ -374,7 +368,6 @@ const HostelAdminPage = () => {
         adminName: editForm.adminName, adminPhone: editForm.adminPhone,
         adminEmail: editForm.adminEmail,
         adminPassword: editForm.adminPassword || undefined,
-        ...profilePayload(editForm.profile),
       }, editForm.document);
       await updateHostelWithAdmin(editHostel.id, payload);
 
@@ -880,7 +873,6 @@ const HostelAdminPage = () => {
                               <div className="h-cell-name">{h.name}</div>
                               <div className="h-cell-sub">
                                 {h.city} • {h.address}
-                                {h.hostelCategory ? ` • ${categoryLabel(h.hostelCategory)}` : ""}
                               </div>
                             </div>
                           </div>

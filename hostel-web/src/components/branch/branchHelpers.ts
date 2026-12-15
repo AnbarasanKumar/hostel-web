@@ -1,3 +1,6 @@
+import { emptyProfile, HostelProfileForm } from "@/components/HostelProfileFields";
+import type { Branch } from "@/lib/types";
+
 export interface BranchForm {
   unitName: string;
   state: string;
@@ -6,6 +9,7 @@ export interface BranchForm {
   location: string;
   phone: string;
   capacityBeds: string;
+  profile: HostelProfileForm; // hostel type, maps link, about, amenities
 }
 
 export const EMPTY_FORM: BranchForm = {
@@ -16,6 +20,7 @@ export const EMPTY_FORM: BranchForm = {
   location: "",
   phone: "",
   capacityBeds: "",
+  profile: emptyProfile(),
 };
 
 export const COLORS = [
@@ -27,10 +32,40 @@ export const COLORS = [
   { color: "#64748b", bg: "#f1f5f9" },
 ];
 
+const MAP_URL_RE =
+  /^https?:\/\/((www\.)?google\.[a-z.]+\/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl\/maps)\S*$/i;
+
+/** Builds the Branch edit form from a Branch returned by the API. */
+export const branchToForm = (b: Branch): BranchForm => ({
+  unitName: b.unitName,
+  state: b.state ?? "",
+  district: b.district ?? "",
+  area: b.location?.split(",")[0]?.trim() ?? "",
+  location: b.location ?? "",
+  phone: b.phone ?? "",
+  capacityBeds: b.capacityBeds != null ? String(b.capacityBeds) : "",
+  profile: {
+    ...emptyProfile(),
+    hostelCategory: (b.hostelCategory ?? "") as HostelProfileForm["hostelCategory"],
+    mapUrl: b.mapUrl ?? "",
+    description: b.description ?? "",
+    amenities: b.amenities ?? [],
+  },
+});
+
+/** Profile part of the create/update request body. */
+export const buildProfilePayload = (p: HostelProfileForm) => ({
+  hostelCategory: p.hostelCategory || undefined,
+  mapUrl: p.mapUrl?.trim() || undefined,
+  description: p.description?.trim() || undefined,
+  amenities: p.amenities ?? [],
+});
+
 export const validateBranchForm = (
   f: BranchForm,
   hostelId: number | null | undefined,
-  requireCapacity: boolean = true
+  requireCapacity: boolean = true,
+  requireCategory: boolean = true
 ): string | null => {
   const name = f.unitName.trim();
   if (!name) return "Branch name required";
@@ -58,6 +93,18 @@ export const validateBranchForm = (
   if (requireCapacity && capacity === "") return "Bed capacity is required";
   if (capacity !== "" && Number(capacity) < 0) {
     return "Capacity beds cannot be negative";
+  }
+
+  // ── Profile ──
+  if (requireCategory && !f.profile.hostelCategory) {
+    return "Select the hostel type (Ladies / Gents / Co-living)";
+  }
+  const mapUrl = f.profile.mapUrl?.trim() ?? "";
+  if (mapUrl && !MAP_URL_RE.test(mapUrl)) {
+    return "Enter a valid Google Maps link";
+  }
+  if ((f.profile.description?.length ?? 0) > 2000) {
+    return "Description must be at most 2000 characters";
   }
 
   return null;

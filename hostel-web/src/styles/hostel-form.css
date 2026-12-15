@@ -1,0 +1,58 @@
+/* Shared "card" form styling used by the Hostel dialog and the Branch dialog
+   (HostelProfileFields / HostelAmenitiesFields). */
+
+.h-form-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.h-form-card-compact { padding: 10px; gap: 6px; }
+
+.h-card-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #334155;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #e2e8f0;
+}
+.h-form-card-compact .h-card-header { padding-bottom: 5px; }
+
+.h-card-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+.h-form-card-compact .h-card-inputs { gap: 6px; }
+.h-card-inputs .h-full { grid-column: span 2; }
+
+.h-card-inputs input,
+.h-card-inputs button[role="combobox"] {
+  border-radius: 999px !important;
+  background: #ffffff !important;
+  height: 34px !important;
+  font-size: 12.5px !important;
+}
+
+.h-bm-card { margin-top: 12px; }
+
+.h-bm-field { display: flex; flex-direction: column; gap: 3px; }
+.h-bm-field-hint { font-size: 10.5px; color: #64748b; padding-left: 4px; }
+
+.h-bm-select-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #475569;
+  padding-left: 2px;
+}
+.h-bm-req { color: #dc2626; }

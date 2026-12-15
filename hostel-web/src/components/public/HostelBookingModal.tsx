@@ -1,16 +1,22 @@
-import { useState } from "react";
+// src/components/public/HostelBookingModal.tsx
+// Shared Schedule Visit & Pre-Register modal used on public hostel discovery pages.
+//  - Book Tour tab  -> saves a lead via createLead (POST /api/public/leads)
+//  - Pre-Register   -> full PublicRegisterForm -> publicRegisterTenant
+import { useEffect, useState } from "react";
 import { Lock, X } from "lucide-react";
 import { toast } from "sonner";
 import HostelCardImage from "@/components/HostelCardImage";
 import PublicRegisterForm from "@/components/PublicRegistrationForm";
-import { publicRegisterTenant } from "@/lib/store";
-import { FraudCheckResponse } from "@/lib/types";
+import { createLead, publicRegisterTenant } from "@/lib/store";
+import type { FraudCheckResponse } from "@/lib/types";
 import {
   DEFAULT_HOSTEL_IMAGE,
   getHostelBlurb,
   HOSTEL_TYPE_LABELS,
   PublicHostel,
 } from "@/lib/publicHostels";
+
+const TIME_SLOTS = ["10:00 AM", "11:00 AM", "12:00 PM", "02:00 PM", "04:00 PM", "06:00 PM"];
 
 interface HostelBookingModalProps {
   hostel: PublicHostel | null;
@@ -19,7 +25,13 @@ interface HostelBookingModalProps {
   onClose: () => void;
 }
 
-/** Shared Schedule Visit & Pre-Register modal used on public hostel discovery pages. */
+const todayISO = () => {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+};
+
 export default function HostelBookingModal({
   hostel,
   fallbackImage = DEFAULT_HOSTEL_IMAGE,
@@ -29,20 +41,70 @@ export default function HostelBookingModal({
   const isIndigo = accent === "indigo";
   const [activeTab, setActiveTab] = useState<"VISIT" | "REGISTER">("VISIT");
   const [visitDate, setVisitDate] = useState("");
-  const [visitTime, setVisitTime] = useState("10:00 AM");
+  const [visitTime, setVisitTime] = useState(TIME_SLOTS[0]);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  // reset the form whenever a different hostel/branch is opened
+  useEffect(() => {
+    setActiveTab("VISIT");
+    setFullName("");
+    setPhone("");
+    setVisitDate("");
+    setVisitTime(TIME_SLOTS[0]);
+    setError("");
+    setBusy(false);
+  }, [hostel?.id, hostel?.branchId]);
+
+  // close on Escape
+  useEffect(() => {
+    if (!hostel) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [hostel, onClose]);
 
   if (!hostel) return null;
 
-  const handleVisitSubmit = (e: React.FormEvent) => {
+  const handleVisitSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // hostel.name already reads "Hostel - Branch" for branch cards
-    toast.success(`Visit scheduled for ${hostel.name} on ${visitDate} at ${visitTime}!`);
-    setVisitDate("");
-    setFullName("");
-    setPhone("");
-    onClose();
+    setError("");
+
+    if (fullName.trim().length < 2) return setError("Please enter your full name");
+    if (!/^[6-9]\d{9}$/.test(phone.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, ""))) {
+      return setError("Enter a valid 10-digit mobile number");
+    }
+    if (!visitDate) return setError("Please choose a visit date");
+
+    setBusy(true);
+    try {
+      const res = await createLead({
+        hostelId: Number(hostel.id),
+        branchId: hostel.branchId ?? null,
+        name: fullName.trim(),
+        phone,
+        visitDate,
+        timeSlot: visitTime,
+        leadType: "BOOK_TOUR",
+      });
+      // hostel.name already reads "Hostel - Branch" for branch cards
+      toast.success(
+        res?.message || `Visit scheduled for ${hostel.name} on ${visitDate} at ${visitTime}!`
+      );
+      setVisitDate("");
+      setFullName("");
+      setPhone("");
+      onClose();
+    } catch (err: unknown) {
+      const ex = err as { response?: { data?: { message?: string } }; message?: string };
+      setError(
+        ex?.response?.data?.message ?? ex?.message ?? "Something went wrong. Please try again."
+      );
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleRegisterSubmit = async (formData: FormData) => {
@@ -75,8 +137,8 @@ export default function HostelBookingModal({
       const err = e as { response?: { data?: { message?: string } }; message?: string };
       toast.error(
         err?.response?.data?.message ||
-        err?.message ||
-        "Reservation submission failed. Please try again."
+          err?.message ||
+          "Reservation submission failed. Please try again."
       );
       throw e;
     }
@@ -93,9 +155,25 @@ export default function HostelBookingModal({
     .filter(Boolean)
     .join(", ");
 
+  const accentText = isIndigo ? "text-[#4F46E5]" : "text-[#00AEEF]";
+  const accentBg = isIndigo ? "bg-[#4F46E5]" : "bg-[#00AEEF]";
+
+  const inputCls =
+    "w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors";
+  const labelCls = "block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5";
+
   return (
-    <div className="fixed inset-0 z-50 bg-[#343434]/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl max-w-5xl w-full max-h-[90vh] sm:max-h-[85vh] h-full flex flex-col shadow-2xl border border-[#F1F1F1] overflow-hidden relative text-[#343434]">
+    <div
+      className="fixed inset-0 z-50 bg-[#343434]/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Private reservation"
+    >
+      <div
+        className="bg-white rounded-2xl max-w-5xl w-full max-h-[90vh] sm:max-h-[85vh] h-full flex flex-col shadow-2xl border border-[#F1F1F1] overflow-hidden relative text-[#343434]"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Modal Header */}
         <div
           className={`text-white px-6 sm:px-8 py-5 flex items-center justify-between shrink-0 ${
@@ -143,11 +221,7 @@ export default function HostelBookingModal({
             </div>
 
             <div>
-              <h3
-                className={`text-[11px] font-bold uppercase tracking-wider mb-1.5 ${
-                  isIndigo ? "text-[#4F46E5]" : "text-[#00AEEF]"
-                }`}
-              >
+              <h3 className={`text-[11px] font-bold uppercase tracking-wider mb-1.5 ${accentText}`}>
                 Residence Overview
               </h3>
               <p className="text-xs sm:text-[13px] text-[#575454] leading-relaxed font-normal">
@@ -160,117 +234,114 @@ export default function HostelBookingModal({
           <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between">
             <div>
               <div className="flex border-b border-[#F1F1F1] pb-3 mb-6 gap-6">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("VISIT")}
-                  className={`text-xs font-bold uppercase tracking-wider transition-all pb-1 relative cursor-pointer ${
-                    activeTab === "VISIT"
-                      ? isIndigo
-                        ? "text-[#4F46E5]"
-                        : "text-[#00AEEF]"
-                      : "text-[#808080] hover:text-[#343434]"
-                  }`}
-                >
-                  Book Tour
-                  {activeTab === "VISIT" && (
-                    <span
-                      className={`absolute bottom-[-13px] left-0 right-0 h-0.5 ${
-                        isIndigo ? "bg-[#4F46E5]" : "bg-[#00AEEF]"
-                      }`}
-                    />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("REGISTER")}
-                  className={`text-xs font-bold uppercase tracking-wider transition-all pb-1 relative cursor-pointer ${
-                    activeTab === "REGISTER"
-                      ? isIndigo
-                        ? "text-[#4F46E5]"
-                        : "text-[#00AEEF]"
-                      : "text-[#808080] hover:text-[#343434]"
-                  }`}
-                >
-                  Pre-Register
-                  {activeTab === "REGISTER" && (
-                    <span
-                      className={`absolute bottom-[-13px] left-0 right-0 h-0.5 ${
-                        isIndigo ? "bg-[#4F46E5]" : "bg-[#00AEEF]"
-                      }`}
-                    />
-                  )}
-                </button>
+                {(
+                  [
+                    ["VISIT", "Book Tour"],
+                    ["REGISTER", "Pre-Register"],
+                  ] as ["VISIT" | "REGISTER", string][]
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(key);
+                      setError("");
+                    }}
+                    className={`text-xs font-bold uppercase tracking-wider transition-all pb-1 relative cursor-pointer ${
+                      activeTab === key ? accentText : "text-[#808080] hover:text-[#343434]"
+                    }`}
+                  >
+                    {label}
+                    {activeTab === key && (
+                      <span className={`absolute bottom-[-13px] left-0 right-0 h-0.5 ${accentBg}`} />
+                    )}
+                  </button>
+                ))}
               </div>
 
               {activeTab === "VISIT" ? (
-                <form onSubmit={handleVisitSubmit} className="space-y-4">
+                <form onSubmit={handleVisitSubmit} className="space-y-4" noValidate>
                   <div>
-                    <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
+                    <label className={labelCls} htmlFor="lead-name">
                       Full Name
                     </label>
                     <input
+                      id="lead-name"
                       type="text"
                       required
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Your full name"
-                      className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
+                      maxLength={100}
+                      className={inputCls}
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
+                    <label className={labelCls} htmlFor="lead-phone">
                       Contact Number
                     </label>
                     <input
+                      id="lead-phone"
                       type="tel"
+                      inputMode="tel"
                       required
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="+91 98848 25258"
-                      className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
+                      maxLength={20}
+                      className={inputCls}
                     />
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
+                      <label className={labelCls} htmlFor="lead-date">
                         Visit Date
                       </label>
                       <input
+                        id="lead-date"
                         type="date"
                         required
+                        min={todayISO()}
                         value={visitDate}
                         onChange={(e) => setVisitDate(e.target.value)}
-                        className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
+                        className={inputCls}
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
+                      <label className={labelCls} htmlFor="lead-slot">
                         Time Slot
                       </label>
                       <select
+                        id="lead-slot"
                         value={visitTime}
                         onChange={(e) => setVisitTime(e.target.value)}
-                        className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
+                        className={inputCls}
                       >
-                        <option>10:00 AM</option>
-                        <option>01:00 PM</option>
-                        <option>04:00 PM</option>
-                        <option>06:00 PM</option>
+                        {TIME_SLOTS.map((t) => (
+                          <option key={t}>{t}</option>
+                        ))}
                       </select>
                     </div>
                   </div>
 
+                  {error && (
+                    <p role="alert" className="text-sm font-medium text-red-600">
+                      {error}
+                    </p>
+                  )}
+
                   <button
                     type="submit"
-                    className={`w-full mt-2 text-white font-semibold text-xs sm:text-sm tracking-wide py-3.5 rounded-xl transition-all active:scale-[0.99] shadow-sm cursor-pointer ${
+                    disabled={busy}
+                    className={`w-full mt-2 text-white font-semibold text-xs sm:text-sm tracking-wide py-3.5 rounded-xl transition-all active:scale-[0.99] shadow-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
                       isIndigo
                         ? "bg-[#4F46E5] hover:bg-[#4338CA]"
                         : "bg-[#00AEEF] hover:bg-[#0095CE]"
                     }`}
                   >
-                    Confirm Tour Reservation
+                    {busy ? "Saving..." : "Confirm Tour Reservation"}
                   </button>
                 </form>
               ) : (
