@@ -50,6 +50,9 @@ const Dashboard = () => {
           const data = res.data?.data ?? res.data ?? null;
           if (!data) throw new Error("Empty response");
           setTenantData(data);
+          // Render the dashboard cards as soon as the primary summary arrives.
+          // Rent history is an optional enrichment and can finish afterward.
+          setLoading(false);
 
           const tenantExtra = Math.max(0, Number(data.tenantPendingAmount ?? 0));
           const tenantId =
@@ -120,6 +123,7 @@ const Dashboard = () => {
             branches: bd ? [bd] : [],
             unitName: bd?.branchName ?? "",
           });
+          setLoading(false);
 
           try {
             const fin = await computeWardenFinancials(Number(branchId));
@@ -137,19 +141,19 @@ const Dashboard = () => {
           return;
         }
 
-        let tenantPendingTotal = 0;
-        try {
-          const allTenants = await fetchAll("/tenants");
-          tenantPendingTotal = sumTenantPending(allTenants);
-        } catch {
-          tenantPendingTotal = 0;
-        }
+        setGlobalData(res);
+        setLoading(false);
 
-        setGlobalData({
-          ...res,
-          pendingDues: (res.pendingDues ?? 0) + tenantPendingTotal,
-          overallPending: (res.overallPending ?? 0) + tenantPendingTotal,
-        });
+        // This extra list is only used to refine pending totals. Keep it out
+        // of the critical path so the main dashboard appears immediately.
+        void fetchAll("/tenants").then((allTenants) => {
+          const tenantPendingTotal = sumTenantPending(allTenants);
+          setGlobalData((current) => current && ({
+            ...current,
+            pendingDues: (res.pendingDues ?? 0) + tenantPendingTotal,
+            overallPending: (res.overallPending ?? 0) + tenantPendingTotal,
+          }));
+        }).catch(() => { /* dashboard summary already contains usable totals */ });
       } catch (err: any) {
         const status = err?.response?.status;
         setError(

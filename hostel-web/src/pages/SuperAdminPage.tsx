@@ -128,10 +128,10 @@ export default function SuperAdminPage() {
   }, [adminPage]);
 
   useEffect(() => {
-    (async () => {
-      await loadStats();   // 3 parallel requests finish first
-      await loadAdmins();  // then this 4th one starts
-    })();
+    // Admin activity is independent of the dashboard cards; load both groups
+    // together so the slower stats request does not hold up the page's list.
+    void loadStats();
+    void loadAdmins();
   }, [loadStats, loadAdmins]);
   useEffect(() => { if (!dialogOpen) setHostelSearch(""); }, [dialogOpen]);
 

@@ -113,7 +113,27 @@ export const getPublicPropertyPath = (h: PublicHostel): string =>
   h.branchId ? `/property/${h.id}?branch=${h.branchId}` : `/property/${h.id}`;
 
 /** Fetch all public hostels enriched with category profile, amenities, room types, gallery URLs, and starting prices. */
+const PUBLIC_DIRECTORY_CACHE_MS = 30_000;
+let publicDirectoryCache: { expiresAt: number; data: PublicHostel[] } | undefined;
+let publicDirectoryRequest: Promise<PublicHostel[]> | undefined;
+
 export async function fetchPublicHostels(): Promise<PublicHostel[]> {
+  if (publicDirectoryCache && publicDirectoryCache.expiresAt > Date.now()) {
+    return publicDirectoryCache.data;
+  }
+  if (publicDirectoryRequest) return publicDirectoryRequest;
+
+  publicDirectoryRequest = loadPublicHostels();
+  try {
+    const data = await publicDirectoryRequest;
+    publicDirectoryCache = { data, expiresAt: Date.now() + PUBLIC_DIRECTORY_CACHE_MS };
+    return data;
+  } finally {
+    publicDirectoryRequest = undefined;
+  }
+}
+
+async function loadPublicHostels(): Promise<PublicHostel[]> {
   const rawList = await fetchAllPages<PublicHostel>(
     (pg, size) => getHostels(pg, size),
     10
@@ -222,7 +242,26 @@ export async function fetchPublicHostels(): Promise<PublicHostel[]> {
  * branches request fails (e.g. /units needs a login), the hostel-level list is
  * returned, so the page never ends up empty.
  */
+let publicBranchDirectoryCache: { expiresAt: number; data: PublicHostel[] } | undefined;
+let publicBranchDirectoryRequest: Promise<PublicHostel[]> | undefined;
+
 export async function fetchPublicBranchHostels(): Promise<PublicHostel[]> {
+  if (publicBranchDirectoryCache && publicBranchDirectoryCache.expiresAt > Date.now()) {
+    return publicBranchDirectoryCache.data;
+  }
+  if (publicBranchDirectoryRequest) return publicBranchDirectoryRequest;
+
+  publicBranchDirectoryRequest = loadPublicBranchHostels();
+  try {
+    const data = await publicBranchDirectoryRequest;
+    publicBranchDirectoryCache = { data, expiresAt: Date.now() + PUBLIC_DIRECTORY_CACHE_MS };
+    return data;
+  } finally {
+    publicBranchDirectoryRequest = undefined;
+  }
+}
+
+async function loadPublicBranchHostels(): Promise<PublicHostel[]> {
   const hostels = await fetchPublicHostels();
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

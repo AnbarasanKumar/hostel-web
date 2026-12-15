@@ -2,7 +2,7 @@ import axios from "axios";
 import { getToken, getRefreshToken, setToken, logout } from "./auth";
 
 const api = axios.create({
-  baseURL: "https://hostel-service-jgls.onrender.com/api",
+  baseURL: "http://localhost:8080/api",
   headers: { Accept: "application/json" },
 });
 
@@ -67,7 +67,7 @@ api.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const { data } = await axios.post("https://hostel-service-jgls.onrender.com/api/auth/refresh", {
+        const { data } = await axios.post("http://localhost:8080/api/auth/refresh", {
           refreshToken: getRefreshToken(),
         });
         const token = data.data.token;

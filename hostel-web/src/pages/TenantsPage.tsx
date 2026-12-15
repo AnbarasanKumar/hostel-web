@@ -1432,7 +1432,7 @@ const handleAdd = async () => {
                         {addResultFraud ? "Close" : "Cancel"}
                       </Button>
                     </DialogClose>
-                    {!addResultFraud && <Button className="rounded-lg" onClick={handleAdd}>Check-In</Button>}
+                    {!addResultFraud && <Button className="rounded-lg bg-[#5200FF] hover:bg-[#4200cc]" onClick={handleAdd}>Check-In</Button>}
                   </DialogFooter>
                 </div>
               </DialogContent>
