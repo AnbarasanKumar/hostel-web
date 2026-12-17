@@ -54,8 +54,8 @@ export type Hostel = PublicHostel & {
 
 const DEFAULT_IMAGE = "/images/pathway-management.jpg";
 
-// Directory route. Change this one constant if your router uses "/find-a-stay".
-const FIND_PATH = "/find-hostels";
+// Directory route.
+const FIND_PATH = "/find-a-stay";
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -168,14 +168,12 @@ export default function HomePage() {
           branchId: Number(b.id),
           branchName,
           hostelName,
-          name:
-            branchName && branchName !== hostelName
-              ? `${hostelName} - ${branchName}`
-              : hostelName,
+          name: branchName || hostelName,
           location: area,
           city: b.district || b.location || base.city,
           address:
             [b.location, b.district, b.state].filter(Boolean).join(", ") || base.address,
+          phone: b.phone || b.contactNumber || b.mobile || base.phone || base.adminPhone,
         });
       });
 
@@ -316,7 +314,7 @@ export default function HomePage() {
       path: FIND_PATH,
       step: "01 · Stay Discovery",
       title: "Find a Stay",
-      subtitle: "Verified Stays · 0% Brokerage",
+      subtitle: "Verified Stays · Direct Contact",
       image: "/images/dock-marketplace.jpg",
       alt: "Find a Verified Stay on ZayoStays",
     },
@@ -372,7 +370,7 @@ export default function HomePage() {
               </h1>
 
               <p className="text-sm sm:text-base text-[#575454] font-medium leading-[1.9] max-w-2xl">
-                A complete platform for hostel owners and residents — management software and a high-intent hostel marketplace with admission leads.
+                A complete platform for management owners and residents — management software and a high-intent hostel marketplace with admission leads.
               </p>
 
               <div className="pt-2 space-y-4 max-w-2xl">
@@ -419,7 +417,7 @@ export default function HomePage() {
                       type="submit"
                       className="flex-1 sm:flex-initial bg-[#00AEEF] hover:bg-[#0095CE] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold px-5 py-3 rounded-xl transition-all duration-200 flex items-center justify-center gap-2 shadow-xs cursor-pointer group"
                     >
-                      <span>Explore Hostels</span>
+                      <span>Find a Stay</span>
                       <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform duration-200" />
                     </button>
                   </div>
@@ -495,22 +493,6 @@ export default function HomePage() {
 
                 {heroSlides.length > 1 && (
                   <>
-                    {/* Slide indicator dots */}
-                    <div className="absolute top-4 left-4 z-20 flex items-center gap-1.5 bg-white/85 backdrop-blur-xs px-2.5 py-1.5 rounded-full shadow-xs">
-                      {heroSlides.map((_, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => setHeroSlideIndex(idx)}
-                          aria-label={`View featured stay ${idx + 1}`}
-                          className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                            idx === safeHeroSlideIndex
-                              ? "w-5 bg-[#00AEEF]"
-                              : "w-1.5 bg-[#00AEEF]/35 hover:bg-[#00AEEF]/65"
-                          }`}
-                        />
-                      ))}
-                    </div>
                     <button
                       type="button"
                       onClick={() =>
@@ -561,12 +543,18 @@ export default function HomePage() {
                       type="button"
                       onClick={() =>
                         activeHeroSlide?.hostel
-                          ? handleOpenDetail(activeHeroSlide.hostel)
+                          ? navigate(
+                              `/property/${activeHeroSlide.hostel.id}${
+                                activeHeroSlide.hostel.branchId
+                                  ? `?branch=${activeHeroSlide.hostel.branchId}`
+                                  : ""
+                              }`
+                            )
                           : handleNavClick("rooms")
                       }
                       className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#00AEEF] hover:bg-[#0095CE] text-white text-[11px] font-bold shadow-xs transition-colors cursor-pointer"
                     >
-                      <span>{activeHeroSlide?.hostel ? "Book Visit" : "Explore"}</span>
+                      <span>{activeHeroSlide?.hostel ? "View Details" : "Explore"}</span>
                       <ArrowRight className="w-3 h-3" />
                     </button>
                   </div>
@@ -733,13 +721,13 @@ export default function HomePage() {
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7 items-stretch">
               {filteredHostels.map((hostel, idx) => (
-                <ScrollReveal key={`${hostel.id}-${hostel.branchId ?? "h"}`} delay={(idx % 3) * 90}>
+                <ScrollReveal key={`${hostel.id}-${hostel.branchId ?? "h"}`} delay={(idx % 3) * 90} className="h-full">
                   <PublicHostelCard
                     hostel={hostel}
                     fallbackImage={DEFAULT_IMAGE}
-                    onBookVisit={handleOpenDetail}
+                    onContact={handleOpenDetail}
                     onViewDetails={(h) =>
                       navigate(
                         `/property/${h.id}${(h as Hostel).branchId ? `?branch=${(h as Hostel).branchId}` : ""}`
@@ -759,7 +747,7 @@ export default function HomePage() {
                     Want to compare pricing, room sharing, or area availability?
                   </div>
                   <p className="text-xs text-[#575454] mt-0.5">
-                    Open our full searchable directory to filter all ZayoStays properties and book directly with 0% brokerage.
+                    Open our full searchable directory to filter all ZayoStays properties and connect directly with verified hostel owners.
                   </p>
                 </div>
                 <button
@@ -767,7 +755,7 @@ export default function HomePage() {
                   onClick={() => navigate(FIND_PATH)}
                   className="shrink-0 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#00AEEF] hover:bg-[#0095CE] text-white text-xs font-bold shadow-xs transition-all cursor-pointer group"
                 >
-                  <span>View All Hostels Directory</span>
+                  <span>View All Stays Directory</span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                 </button>
               </div>
@@ -807,7 +795,7 @@ export default function HomePage() {
             <div className="max-w-sm flex flex-col items-center lg:items-start">
               <BrandLogo variant="resort" size="lg" />
               <p className="text-xs sm:text-[13px] text-[#575454] mt-4 leading-relaxed font-normal">
-                A complete platform for hostel owners and residents — management software and a high-intent hostel marketplace with admission leads.
+                A complete platform for management owners and residents — management software and a high-intent hostel marketplace with admission leads.
               </p>
               <div className="mt-4 flex flex-wrap justify-center lg:justify-start gap-2.5">
                 <a
@@ -833,8 +821,8 @@ export default function HomePage() {
               <div>
                 <h5 className="font-bold uppercase tracking-wider mb-4 text-[#343434]">Platform</h5>
                 <ul className="space-y-2.5 text-[#575454] font-medium">
-                  <li><button type="button" onClick={() => navigate(FIND_PATH)} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Find Hostels</button></li>
-                  <li><button type="button" onClick={() => navigate("/for-hostel-owners")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">For Hostel Owners</button></li>
+                  <li><button type="button" onClick={() => navigate(FIND_PATH)} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Find a Stay</button></li>
+                  <li><button type="button" onClick={() => navigate("/for-hostel-owners")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Management Owners</button></li>
                   <li><button type="button" onClick={() => navigate("/contact")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Contact Support</button></li>
                 </ul>
               </div>
@@ -856,7 +844,7 @@ export default function HomePage() {
                 <h5 className="font-bold uppercase tracking-wider mb-4 text-[#343434]">Portals</h5>
                 <ul className="space-y-2.5 text-[#575454] font-medium">
                   <li><button type="button" onClick={() => navigate("/login")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Resident Portal</button></li>
-                  <li><button type="button" onClick={() => navigate("/login")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Hostel Owner Admin</button></li>
+                  <li><button type="button" onClick={() => navigate("/login")} className="hover:text-[#00AEEF] transition-colors cursor-pointer">Management Owner Admin</button></li>
                 </ul>
               </div>
             </div>
@@ -865,7 +853,7 @@ export default function HomePage() {
           <div className="pt-8 flex flex-col sm:flex-row items-center justify-between text-xs text-[#575454]">
             <p>&copy; {new Date().getFullYear()} ZayoStays Managed Residences. All rights reserved.</p>
             <div className="flex items-center gap-6 mt-4 sm:mt-0">
-              <button type="button" onClick={() => navigate(FIND_PATH)} className="hover:text-[#00AEEF] cursor-pointer transition-colors">All Hostels</button>
+              <button type="button" onClick={() => navigate(FIND_PATH)} className="hover:text-[#00AEEF] cursor-pointer transition-colors">Find a Stay</button>
               <button type="button" onClick={() => navigate("/contact")} className="hover:text-[#00AEEF] cursor-pointer transition-colors">Help &amp; Support</button>
             </div>
           </div>

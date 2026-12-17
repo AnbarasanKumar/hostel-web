@@ -8,16 +8,16 @@ interface FaqSectionProps {
 
 const FAQS = [
   {
-    q: "Are there any brokerage or middleman fees on ZayoStays?",
-    a: "No. ZayoStays charges 0% brokerage to tenants and working professionals. You browse verified hostels, book guided tours, or pre-register directly with the residence.",
+    q: "How do I connect directly with a hostel on ZayoStays?",
+    a: "Browse verified Ladies, Gents, and Co-Living hostels on ZayoStays, compare sharing options and monthly tariffs, and reach the residence team directly by phone, WhatsApp, or online pre-registration.",
   },
   {
     q: "Which Chennai areas and stay categories do you cover?",
     a: "We currently partner with verified Ladies, Gents, and Co-Living residences across 5+ Chennai neighborhoods including Guindy, OMR, Velachery, Adyar, and Anna Nagar.",
   },
   {
-    q: "How quickly can I schedule a hostel visit or reserve a bed?",
-    a: "Click Book Visit on any residence card to pick a date and time slot in seconds, or message our support team directly on WhatsApp (+91 98848 25258) for immediate guidance.",
+    q: "How quickly can I enquire or reserve a room?",
+    a: "Click Contact or View Details on any residence card to reach the hostel coordinator directly, or message our support team on WhatsApp (+91 98848 25258) for immediate guidance.",
   },
   {
     q: "How can management owners list rooms and use the management software?",

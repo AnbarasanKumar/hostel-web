@@ -1,19 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Building2 } from "lucide-react";
+import { ArrowRight, Building2, ShieldCheck } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import PublicFooter from "@/components/PublicFooter";
-import BookingSidebar, { type SidebarTab } from "@/components/property/BookingSidebar";
 import PropertyGallery from "@/components/property/PropertyGallery";
 import PropertyHeader from "@/components/property/PropertyHeader";
+import ContactLeadForm from "@/components/public/ContactLeadForm";
 
 import {
-  
   AboutSection, AmenitiesSection, BranchSwitcher, LocationSection, NearbySection, RoomTiers,
 } from "@/components/property/PropertyInfoSections";
-import { buildNearby, joinName, type RoomType } from "@/components/property/propertyHelpers";
+import { buildNearby } from "@/components/property/propertyHelpers";
 import { usePropertyData, useDocumentMeta } from "@/hooks/usePropertyData";
-import { AMENITY_LABEL, normalizeHostelType } from "@/lib/publicHostels";
+import { AMENITY_LABEL, buildHostelContactLinks, normalizeHostelType } from "@/lib/publicHostels";
 
 const PAGE = "min-h-screen bg-white font-['Plus_Jakarta_Sans',sans-serif] flex flex-col";
 
@@ -30,14 +29,13 @@ const Shell = ({ children, busy }: { children: React.ReactNode; busy?: boolean }
 export default function PropertyDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const branchParam = useSearchParams()[0].get("branch");
+  const [searchParams] = useSearchParams();
+  const branchParam = searchParams.get("branch") ?? searchParams.get("branchId");
   const branchId = branchParam && !Number.isNaN(Number(branchParam)) ? Number(branchParam) : undefined;
 
   const { hostel, allHostels, branches, roomTypes, loading, notFound } = usePropertyData(id, branchId);
 
   const [pickedSharing, setPickedSharing] = useState("");
-  const [pickedRoom, setPickedRoom] = useState<RoomType | null>(null);
-  const [tab, setTab] = useState<SidebarTab>("REGISTER");
 
   useEffect(() => { window.scrollTo({ top: 0, behavior: "auto" }); }, [id]);
 
@@ -64,10 +62,12 @@ export default function PropertyDetailPage() {
 
     return {
       hostelName,
-      name: joinName(hostelName, branchName),
+      branchName,
+      name: branchName || hostelName,
       address,
       city: own?.district || own?.location || hostel.city,
       location: own?.location || hostel.location,
+      phone: own?.phone || hostel.phone || hostel.adminPhone,
       mapUrl: own?.mapUrl || hostel.mapUrl || fb?.mapUrl || null,
       description: own?.description || hostel.description || fb?.description || "",
       type: normalizeHostelType(own?.hostelCategory) || hostel.type || normalizeHostelType(fb?.hostelCategory) || "",
@@ -78,14 +78,12 @@ export default function PropertyDetailPage() {
   useDocumentMeta(
     view && `${view.name} | ZayoStays`,
     view && (view.description ||
-      `${view.name}${view.location ? " in " + view.location : ""} — view photos, room types and prices, and pre-register online.`)
+      `${view.name}${view.location ? " in " + view.location : ""} — view photos, room types and prices, and contact the residence directly.`)
   );
 
   const sharingTypes = useMemo(() => Array.from(new Set(roomTypes.map((r) => r.sharing))), [roomTypes]);
   const activeSharing = sharingTypes.includes(pickedSharing) ? pickedSharing : sharingTypes[0] ?? "";
   const roomsForSharing = useMemo(() => roomTypes.filter((r) => r.sharing === activeSharing), [roomTypes, activeSharing]);
-  const selectedRoom = pickedRoom && roomsForSharing.includes(pickedRoom) ? pickedRoom : null;
-  const pickSharing = (s: string) => { setPickedSharing(s); setPickedRoom(null); };
 
   const openBeds = useMemo(() => roomTypes.reduce((s, r) => s + Math.max(0, r.availableBeds || 0), 0), [roomTypes]);
   const startingPrice = useMemo(() => {
@@ -119,9 +117,9 @@ export default function PropertyDetailPage() {
         </div>
         <h1 className="text-xl font-extrabold text-[#343434] mb-2">We couldn&apos;t find that property.</h1>
         <p className="text-sm text-[#575454] mb-6 max-w-md">It may have been removed or the link is out of date.</p>
-        <button type="button" onClick={() => navigate("/find-hostels")}
+        <button type="button" onClick={() => navigate("/find-a-stay")}
           className="px-6 py-3 rounded-xl bg-[#00AEEF] hover:bg-[#0095CE] text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer">
-          Back to Find Hostels
+          Back to Find a Stay
         </button>
       </Shell>
     );
@@ -129,6 +127,11 @@ export default function PropertyDetailPage() {
 
   const mapLink = view.mapUrl && /^https?:\/\//i.test(view.mapUrl) ? view.mapUrl : null;
   const fullAddress = [view.address, view.city].filter((v, i, a) => v && a.indexOf(v) === i).join(", ");
+  const { displayPhone, telHref, waHref } = buildHostelContactLinks({
+    name: view.name,
+    location: view.location,
+    phone: view.phone,
+  });
 
   return (
     <div className={`${PAGE.replace("bg-white", "bg-[#F7F7F7]")} text-[#343434] selection:bg-[#00AEEF] selection:text-white antialiased`}>
@@ -142,7 +145,6 @@ export default function PropertyDetailPage() {
         openBeds={openBeds}
         startingPrice={startingPrice}
         onBookVisit={() => {
-          setTab("VISIT");
           document.getElementById("booking-sidebar")?.scrollIntoView({ behavior: "smooth" });
         }}
       />
@@ -156,26 +158,100 @@ export default function PropertyDetailPage() {
             )}
             <AboutSection name={view.name} description={view.description} />
             {sharingTypes.length > 0 && (
-              <RoomTiers roomTypes={roomTypes} sharingTypes={sharingTypes} active={activeSharing} onSelect={pickSharing} />
+              <RoomTiers roomTypes={roomTypes} sharingTypes={sharingTypes} active={activeSharing} onSelect={setPickedSharing} />
             )}
             {view.amenities.length > 0 && <AmenitiesSection amenities={view.amenities} />}
             {(view.address || mapLink) && <LocationSection address={fullAddress} mapLink={mapLink} />}
             {nearby.length > 0 && <NearbySection items={nearby} />}
           </div>
 
-          <BookingSidebar
-            propertyName={view.name}
-            branchId={activeBranch?.id}
-            roomTypes={roomTypes}
-            sharingTypes={sharingTypes}
-            activeSharing={activeSharing}
-            onSharing={pickSharing}
-            roomsForSharing={roomsForSharing}
-            selectedRoom={selectedRoom}
-            onSelectRoom={setPickedRoom}
-            tab={tab}
-            onTab={setTab}
-          />
+          {/* Right sticky sidebar: room tariffs + direct contact */}
+          <aside
+            id="booking-sidebar"
+            aria-label="Contact"
+            className="lg:col-span-5 lg:sticky lg:top-24 space-y-4 scroll-mt-24"
+          >
+            <div className="bg-white border border-[#DEF4FC] rounded-2xl shadow-[0_20px_50px_rgba(0,174,239,0.08)] overflow-hidden">
+              {sharingTypes.length > 0 && (
+                <div className="p-5 border-b border-[#F1F1F1] bg-white">
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="text-[11px] font-extrabold tracking-wider uppercase text-[#343434]">
+                      Room Tariffs
+                    </h2>
+                    <span className="text-[11px] font-bold text-[#0095CE]">Transparent Tariff</span>
+                  </div>
+
+                  <div className="flex gap-2 mb-4 flex-wrap">
+                    {sharingTypes.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        aria-pressed={activeSharing === s}
+                        onClick={() => setPickedSharing(s)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                          activeSharing === s
+                            ? "bg-[#00AEEF] text-white border-[#00AEEF] shadow-2xs"
+                            : "bg-[#F7F7F7] text-[#575454] border-[#F1F1F1] hover:border-[#CAF1FF] hover:text-[#0095CE]"
+                        }`}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-2">
+                    {roomsForSharing.map((room, i) => (
+                      <div
+                        key={i}
+                        className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-slate-200/80 bg-[#F7F7F7]/40"
+                      >
+                        <span className="text-xs font-bold text-[#343434]">
+                          {room.sharing}
+                          {room.label && room.label !== room.sharing && (
+                            <span className="block text-[10px] font-semibold text-[#575454]">
+                              {room.label}
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-xs font-extrabold text-[#0095CE]">
+                          ₹{room.price.toLocaleString()}/month
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="p-5 sm:p-6 space-y-4">
+                <ContactLeadForm
+                  hostelId={hostel.id}
+                  hostelName={view.hostelName}
+                  branchId={activeBranch?.id ?? branchId ?? null}
+                  branchName={view.branchName || view.hostelName}
+                  displayName={view.name}
+                  location={view.location}
+                  displayPhone={displayPhone}
+                  telHref={telHref}
+                  waHref={waHref}
+                  accent="sky"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => navigate("/contact")}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#F7F7F7] hover:bg-slate-100 text-[#343434] border border-slate-200 text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+                >
+                  <span>Open Help &amp; Contact Desk</span>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#00AEEF]" />
+                </button>
+              </div>
+            </div>
+
+            <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#575454] text-center">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#00AEEF]" aria-hidden="true" />
+              Verified Residence · Direct Owner Connect via ZayoStays.
+            </p>
+          </aside>
         </div>
       </main>
 

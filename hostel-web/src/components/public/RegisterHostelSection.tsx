@@ -36,7 +36,7 @@ const REGISTRATION_STEPS = [
     step: "03",
     title: "Go Live for Enquiries & Branch Control",
     description:
-      "Appear on ZayoStays Find a Stay for 0% brokerage tours and pre-registrations while managing branches, rent, and EB splits in one portal.",
+      "Appear on ZayoStays Find a Stay for direct resident enquiries and pre-registrations while managing branches, rent, and EB splits in one portal.",
   },
 ];
 
@@ -95,7 +95,7 @@ export default function RegisterHostelSection({
             <span className="text-[#00AEEF]">ZayoStays</span>
           </h2>
           <p className="text-xs sm:text-[15px] text-[#575454] mt-3 leading-relaxed max-w-2xl mx-auto">
-            Publish your hostel rooms, tariffs, and real photos to receive direct guided tour enquiries with 0% brokerage while managing branches, rent, and EB billing cleanly.
+            Publish your hostel rooms, tariffs, and real photos to receive direct resident enquiries and pre-registrations while managing branches, rent, and EB billing cleanly.
           </p>
         </ScrollReveal>
 
@@ -152,7 +152,7 @@ export default function RegisterHostelSection({
               </button>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#0095CE] ml-auto">
                 <ShieldCheck className="w-4 h-4 text-[#00AEEF]" />
-                <span>Free to Register · 0% Brokerage</span>
+                <span>Free to Register · Direct Leads</span>
               </span>
             </div>
           </div>

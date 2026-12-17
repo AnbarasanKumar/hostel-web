@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
   ChevronLeft, ChevronRight, ChevronDown, Search, X, Phone, Building2,
-  UserCog, ShieldCheck, User, CalendarDays, Clock, MapPin,
+  UserCog, ShieldCheck, User, CalendarDays, Clock, MapPin, Info,
 } from "lucide-react";
 import { fetchLeads, updateLeadStatus } from "@/lib/store";
 import type { Lead, LeadStatus, LeadUser } from "@/lib/types";
@@ -31,6 +31,9 @@ const statusLabel = (s: string) =>
   s.charAt(0) + s.slice(1).toLowerCase().replace("_", " ");
 
 const PAGE_SIZES = [10, 20, 50, 100];
+
+// Website name shown at the start of the lead message.
+const SITE_NAME = "ZayoStays";
 
 /* ───────────────────────── date helpers ───────────────────────── */
 
@@ -156,6 +159,21 @@ export default function LeadsPage() {
   const role = sessionStorage.getItem("role") ?? "";
   const canEdit = role === "SUPER_ADMIN" || role === "ADMIN" || role === "WARDEN";
   const isCustomer = role === "CUSTOMER";
+  const isSuperAdmin = role === "SUPER_ADMIN";
+
+  // Message shown to admin / warden / customer (not to the super admin).
+  const contactMessage = (hostelName: string, customerName: string) =>
+    isCustomer ? (
+      <>
+        <strong>{SITE_NAME}:</strong> Your lead has been registered with {hostelName}.
+        Please contact the details below.
+      </>
+    ) : (
+      <>
+        <strong>{SITE_NAME}:</strong> {customerName} has registered a lead on your hostel {hostelName}.
+        Please contact them using the details below.
+      </>
+    );
 
   const [rows, setRows] = useState<Lead[]>([]);
   const [page, setPage] = useState(0);
@@ -376,8 +394,20 @@ export default function LeadsPage() {
               {/* details */}
               {open && (
                 <div className="border-t border-slate-100 bg-slate-50 px-4 py-5 sm:px-5">
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-                    <InfoCard icon={User} title="Customer">
+                  {/* message for admin / warden / customer */}
+                  {!isSuperAdmin && (
+                    <div className="mb-4 flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
+                      <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                      <div className="min-w-0 flex-1">
+                        <p>{contactMessage(l.hostel.name, l.customer.name)}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {!isCustomer && (
+                  <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${isSuperAdmin ? "xl:grid-cols-4" : "xl:grid-cols-3"}`}>
+                    {isSuperAdmin && (
+                    <InfoCard icon={User} title="Lead">
                       <Field label="Name">
                         <span className="font-semibold text-slate-900">{l.customer.name}</span>
                       </Field>
@@ -391,7 +421,7 @@ export default function LeadsPage() {
                         </a>
                       </Field>
                       <Field label="Request">
-                        {l.customer.leadType === "BOOK_TOUR" ? "Lead Registrated" : "Pre-registration"}
+                        {l.customer.leadType === "BOOK_TOUR" ? "Tour booking" : "Pre-registration"}
                       </Field>
                       <Field label="Visit">
                         {fmtDay(l.customer.visitDate)}{l.customer.timeSlot ? `, ${l.customer.timeSlot}` : ""}
@@ -403,6 +433,7 @@ export default function LeadsPage() {
                         </Field>
                       )}
                     </InfoCard>
+                    )}
 
                     <InfoCard icon={Building2} title="Hostel">
                       <Field label="Name">
@@ -435,6 +466,7 @@ export default function LeadsPage() {
                     <PeopleCard title="Admin" icon={UserCog} users={l.admins} />
                     <PeopleCard title="Warden" icon={ShieldCheck} users={l.wardens} />
                   </div>
+                  )}
                 </div>
               )}
             </article>

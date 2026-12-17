@@ -576,9 +576,6 @@ export default function PublicRegisterForm({
                               }`}
                             >
                               {opt.label}
-                              {typeof opt.availableBeds === "number" && opt.availableBeds > 0
-                                ? ` · ${opt.availableBeds} beds open`
-                                : ""}
                             </span>
                           </div>
                         </span>

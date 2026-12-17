@@ -28,6 +28,7 @@ export const parseAmenities = (v: unknown): string[] =>
 
 /** One physical branch (unit) of a hostel, including its own public profile. */
 export interface BranchInfo {
+  phone: string;
   id: number;
   hostelId: number;
   name: string;

@@ -29,6 +29,8 @@ import {
   buildProfilePayload,
 } from "@/components/branch/branchHelpers";
 import BranchFormFields from "@/components/branch/BranchFormFields";
+import ContactEnquiriesPanel from "@/components/ContactEnquiriesPanel";
+import { CONTACT_ENQUIRIES_UPDATED_EVENT, fetchContactEnquiries } from "@/lib/contactEnquiries";
 
 const BranchPage = () => {
   const navigate = useNavigate();
@@ -48,6 +50,10 @@ const BranchPage = () => {
   const [form, setForm] = useState<BranchForm>(EMPTY_FORM);
   const [editBranch, setEditBranch] = useState<Branch | null>(null);
   const [editForm, setEditForm] = useState<BranchForm | null>(null);
+
+  // Contact enquiries (leads) per branch
+  const [leadsBranch, setLeadsBranch] = useState<Branch | null>(null);
+  const [leadCountsByBranch, setLeadCountsByBranch] = useState<Record<number, number>>({});
 
   const myHostelId = getUserHostelId();
   const myHostelName = getUserHostelName();
@@ -75,6 +81,28 @@ const BranchPage = () => {
   }, [page, pageSize, debouncedSearch]);
 
   useEffect(() => { loadBranches(); }, [loadBranches]);
+
+  const loadLeadCounts = useCallback(async () => {
+    try {
+      const items = await fetchContactEnquiries({ scope: "BRANCH", hostelId: myHostelId });
+      const counts: Record<number, number> = {};
+      items.forEach((item) => {
+        if (item.branchId != null) {
+          counts[item.branchId] = (counts[item.branchId] ?? 0) + 1;
+        }
+      });
+      setLeadCountsByBranch(counts);
+    } catch {
+      /* lead counts are optional; keep the page usable */
+    }
+  }, [myHostelId]);
+
+  useEffect(() => {
+    void loadLeadCounts();
+    const onUpdated = () => void loadLeadCounts();
+    window.addEventListener(CONTACT_ENQUIRIES_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(CONTACT_ENQUIRIES_UPDATED_EVENT, onUpdated);
+  }, [loadLeadCounts]);
 
   const err = (e: any, fallback: string) => toast.error(extractApiError(e, fallback));
 
@@ -361,7 +389,16 @@ const BranchPage = () => {
                           <div className="branch-beds-sub">via Rooms &amp; Beds</div>
                         </td>
                         <td>
-                          <div className="flex gap-2">
+                          <div className="flex items-center gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setLeadsBranch(branch)}
+                              className="h-8 rounded-lg bg-indigo-50/70 border-indigo-200 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold px-2.5"
+                            >
+                              Leads ({leadCountsByBranch[branch.id] ?? 0})
+                            </Button>
                             <Button
                               type="button"
                               size="icon"
@@ -483,6 +520,28 @@ const BranchPage = () => {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        <Dialog open={leadsBranch !== null} onOpenChange={(open) => { if (!open) setLeadsBranch(null); }}>
+          <DialogContent className="sm:max-w-[780px] rounded-2xl overflow-hidden max-h-[85vh] flex flex-col p-0 gap-0">
+            <DialogHeader className="px-6 pt-5 pb-3 border-b border-slate-100 shrink-0">
+              <DialogTitle>Branch Contact Enquiries · {leadsBranch?.unitName}</DialogTitle>
+              <DialogDescription>
+                Visitors who submitted their Name &amp; Mobile Number before contacting this branch
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex-1 overflow-y-auto p-5">
+              {leadsBranch && (
+                <ContactEnquiriesPanel
+                  scope="BRANCH"
+                  hostelId={myHostelId}
+                  branchId={leadsBranch.id}
+                  title={`${leadsBranch.unitName} Enquiries`}
+                />
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+
       </div>
     </div>
   );
