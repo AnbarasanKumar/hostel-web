@@ -28,7 +28,7 @@ const PLATFORM_ROWS: PillarRow[] = [
   {
     title: "Find a\nStay",
     description:
-      "Search verified Ladies, Gents, and Co-Living hostels by neighborhood, monthly rent, and sharing type with 0% brokerage.",
+      "Search verified Ladies, Gents, and Co-Living hostels by neighborhood, monthly rent, and sharing type with direct owner contact.",
     icon: Search,
     path: "/find-a-stay",
     rowClass:

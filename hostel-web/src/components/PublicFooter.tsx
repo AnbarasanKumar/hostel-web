@@ -102,7 +102,7 @@ export default function PublicFooter() {
             <p>&copy; {new Date().getFullYear()} ZayoStays Managed Residences. All rights reserved.</p>
             <div className="flex items-center gap-6 mt-4 sm:mt-0">
               <span>Verified Properties</span>
-              <span>Zero Brokerage</span>
+              <span>Direct Owner Connect</span>
               <span>24/7 Support</span>
             </div>
           </div>

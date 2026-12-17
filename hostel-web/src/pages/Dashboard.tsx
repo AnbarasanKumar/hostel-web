@@ -224,7 +224,13 @@ const Dashboard = () => {
     );
   }
 
-  return <AdminDashboard data={globalData} userName={userName} />;
+  return (
+    <AdminDashboard
+      data={globalData}
+      userName={userName}
+      branchId={branchId ? Number(branchId) : null}
+    />
+  );
 };
 
 export default Dashboard;

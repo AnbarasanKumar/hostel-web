@@ -1,8 +1,7 @@
-import { ArrowRight, CheckCircle2, MapPin } from "lucide-react";
+import { ArrowRight, CheckCircle2, MapPin, Phone } from "lucide-react";
 import HostelCardImage from "@/components/HostelCardImage";
 import {
   DEFAULT_HOSTEL_IMAGE,
-  getHostelBlurb,
   HOSTEL_TYPE_BADGE_CLASSES,
   HOSTEL_TYPE_LABELS,
   PublicHostel,
@@ -14,18 +13,18 @@ interface PublicHostelCardProps {
   showAmenities?: boolean;
   accent?: "sky" | "indigo";
   compact?: boolean;
-  onBookVisit: (hostel: PublicHostel) => void;
+  onContact: (hostel: PublicHostel) => void;
   onViewDetails: (hostel: PublicHostel) => void;
 }
 
-/** Reusable public hostel card with carousel, category badge, pricing, and visit/details actions. */
+/** Reusable public hostel card with carousel, category badge, pricing, and contact/details actions. */
 export default function PublicHostelCard({
   hostel,
   fallbackImage = DEFAULT_HOSTEL_IMAGE,
   showAmenities = false,
   accent = "sky",
   compact = false,
-  onBookVisit,
+  onContact,
   onViewDetails,
 }: PublicHostelCardProps) {
   const isIndigo = accent === "indigo";
@@ -41,18 +40,13 @@ export default function PublicHostelCard({
       ? hostel.amenities.slice(0, 3)
       : ["High-Speed Wi-Fi", "24/7 Security", "Daily Dining"];
 
-  const openBedsCount = (hostel.roomTypes ?? []).reduce(
-    (sum, r) => sum + Math.max(0, r.availableBeds || 0),
-    0
-  );
-
   return (
     <div
-      className={`bg-white rounded-2xl border border-[#F1F1F1] shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col group overflow-hidden ${isIndigo ? "hover:border-indigo-300" : "hover:border-[#00AEEF]/60"
+      className={`h-full bg-white rounded-2xl border border-[#F1F1F1] shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col group overflow-hidden ${isIndigo ? "hover:border-indigo-300" : "hover:border-[#00AEEF]/60"
         }`}
     >
       {/* Photo Carousel */}
-      <div className={`relative overflow-hidden bg-[#343434] ${compact ? "h-44" : "h-60"}`}>
+      <div className={`relative shrink-0 overflow-hidden bg-[#343434] ${compact ? "h-44" : "h-60"}`}>
         <HostelCardImage images={images} alt={hostel.name} fallback={fallbackImage} />
 
         {hostel.type && (
@@ -64,32 +58,31 @@ export default function PublicHostelCard({
             {HOSTEL_TYPE_LABELS[hostel.type] || hostel.type}
           </span>
         )}
-
-        {openBedsCount > 0 && (
-          <span className="absolute top-3.5 right-3.5 backdrop-blur-md bg-emerald-50/95 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2.5 py-1 rounded-full pointer-events-none shadow-2xs">
-            {openBedsCount} {openBedsCount === 1 ? "bed" : "beds"} open
-          </span>
-        )}
       </div>
 
       {/* Card Body */}
       <div className={`${compact ? "p-4" : "p-6"} flex-1 flex flex-col justify-between`}>
         <div>
-          {(hostel.location || hostel.city) && (
-            <div
-              className={`text-[11px] font-semibold ${compact ? "mb-1" : "mb-1.5"} flex items-center gap-1.5 ${isIndigo ? "text-[#4F46E5]" : "text-[#00AEEF]"
-                }`}
-            >
-              <MapPin className={`w-3.5 h-3.5 ${isIndigo ? "text-[#4F46E5]" : "text-[#00AEEF]"}`} />
-              <span>{hostel.location || hostel.city}</span>
-              {hostel.location && hostel.city && hostel.city !== hostel.location && (
-                <span className="text-[#808080]">, {hostel.city}</span>
-              )}
-            </div>
-          )}
+          <div
+            className={`h-[18px] text-[11px] font-semibold ${compact ? "mb-1.5" : "mb-2"} flex items-center gap-1.5 min-w-0 ${isIndigo ? "text-[#4F46E5]" : "text-[#00AEEF]"
+              }`}
+          >
+            {(hostel.location || hostel.city) && (
+              <>
+                <MapPin className={`w-3.5 h-3.5 shrink-0 ${isIndigo ? "text-[#4F46E5]" : "text-[#00AEEF]"}`} />
+                <span className="truncate">
+                  {hostel.location || hostel.city}
+                  {hostel.location && hostel.city && hostel.city !== hostel.location && (
+                    <span className="text-[#808080]">, {hostel.city}</span>
+                  )}
+                </span>
+              </>
+            )}
+          </div>
 
           <h3
-            className={`${compact ? "text-lg mb-1.5" : "text-xl mb-2"} font-bold leading-snug transition-colors ${isIndigo
+            title={hostel.name}
+            className={`${compact ? "text-lg h-[46px] mb-2" : "text-xl h-[54px] mb-3"} font-bold leading-snug line-clamp-2 overflow-hidden transition-colors ${isIndigo
               ? "text-[#0F172A] group-hover:text-[#4F46E5]"
               : "text-[#343434] group-hover:text-[#00AEEF]"
               }`}
@@ -97,22 +90,15 @@ export default function PublicHostelCard({
             {hostel.name}
           </h3>
 
-          <p
-            className={`text-xs sm:text-[13px] text-[#575454] line-clamp-2 font-normal leading-relaxed ${showAmenities ? (compact ? "mb-3" : "mb-4") : compact ? "min-h-[38px] mb-3.5" : "min-h-[42px] mb-5"
-              }`}
-          >
-            {getHostelBlurb(hostel)}
-          </p>
-
           {showAmenities && (
-            <div className={`flex flex-wrap gap-1.5 ${compact ? "mb-3.5" : "mb-5"}`}>
+            <div className={`flex flex-wrap gap-1.5 content-start overflow-hidden ${compact ? "h-[52px] mb-3" : "h-[58px] mb-4"}`}>
               {amenitiesList.map((amenity) => (
                 <span
                   key={amenity}
-                  className={`inline-flex items-center gap-1 rounded-lg bg-[#F7F7F7] border border-[#F1F1F1] text-[10px] font-semibold text-[#575454] ${compact ? "px-2 py-0.5" : "px-2.5 py-1"
+                  className={`inline-flex items-center gap-1 rounded-lg bg-[#F7F7F7] border border-[#F1F1F1] text-[10px] font-semibold text-[#575454] h-fit ${compact ? "px-2 py-0.5" : "px-2.5 py-1"
                     }`}
                 >
-                  <CheckCircle2 className={`w-3 h-3 ${isIndigo ? "text-[#4F46E5]" : "text-[#00AEEF]"}`} />
+                  <CheckCircle2 className={`w-3 h-3 shrink-0 ${isIndigo ? "text-[#4F46E5]" : "text-[#00AEEF]"}`} />
                   <span>{amenity}</span>
                 </span>
               ))}
@@ -121,7 +107,7 @@ export default function PublicHostelCard({
         </div>
 
         {/* Bottom Pricing & Actions */}
-        <div className={`${compact ? "pt-3" : "pt-4"} border-t border-[#F1F1F1] flex items-center justify-between gap-2.5`}>
+        <div className={`mt-auto ${compact ? "pt-3" : "pt-4"} border-t border-[#F1F1F1] flex items-center justify-between gap-2.5`}>
           <div>
             <span className="block text-[10px] text-[#808080] uppercase tracking-wider font-bold">
               {hostel.startingPrice ? "Starting from" : "Inquire"}
@@ -139,13 +125,14 @@ export default function PublicHostelCard({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => onBookVisit(hostel)}
-              className={`${compact ? "px-3 py-1.5" : "px-3.5 py-2"} text-xs font-semibold text-[#343434] border border-slate-200 rounded-xl transition-colors cursor-pointer whitespace-nowrap ${isIndigo
+              onClick={() => onContact(hostel)}
+              className={`${compact ? "px-3 py-1.5" : "px-3.5 py-2"} inline-flex items-center gap-1.5 text-xs font-semibold text-[#343434] border border-slate-200 rounded-xl transition-colors cursor-pointer whitespace-nowrap ${isIndigo
                 ? "hover:text-[#4F46E5] hover:border-indigo-300"
                 : "hover:text-[#00AEEF] hover:border-[#00AEEF]"
                 }`}
             >
-              Book Visit
+              <Phone className="w-3 h-3" />
+              <span>Contact</span>
             </button>
             <button
               type="button"

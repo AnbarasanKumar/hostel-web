@@ -7,6 +7,7 @@ import {
   getSuperAdminDashboard,
 } from "@/lib/store";
 import { Admin, HostelAdmin, Branch, SuperAdminDashboard } from "@/lib/types";
+import ContactEnquiriesPanel from "@/components/ContactEnquiriesPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -597,6 +598,15 @@ export default function SuperAdminPage() {
                 </table>
                 </div>
               )}
+            </div>
+
+            <div style={{ marginTop: 20 }}>
+              <ContactEnquiriesPanel
+                scope="SUPER_ADMIN"
+                title="Branch Contact & WhatsApp Enquiries"
+                subtitle="Users who submitted their Name & Mobile Number before contacting or messaging a hostel branch"
+                branches={branches}
+              />
             </div>
           </>
         )}

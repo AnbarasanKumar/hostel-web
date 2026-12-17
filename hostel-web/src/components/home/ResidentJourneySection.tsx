@@ -93,7 +93,7 @@ export default function ResidentJourneySection({
               Easy to Find a Stay
             </h3>
             <p className="text-sm sm:text-base text-[#575454] leading-relaxed">
-              Find verified Ladies, Gents, and Co-Living hostels near your college or workplace — compare room types, real photos, and monthly tariffs with 0% brokerage.
+              Find verified Ladies, Gents, and Co-Living hostels near your college or workplace — compare room types, real photos, and monthly tariffs and connect directly with the residence team.
             </p>
 
             <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -101,7 +101,7 @@ export default function ResidentJourneySection({
                 "Filter by Location & Area",
                 "Ladies, Gents & Co-Living",
                 "Transparent Monthly Pricing",
-                "0% Brokerage · Direct Visits",
+                "Direct Owner Contact",
               ].map((item) => (
                 <li
                   key={item}

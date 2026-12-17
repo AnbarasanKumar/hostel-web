@@ -432,7 +432,7 @@ import axios from "axios";
 import { getToken, getRefreshToken, setToken, logout } from "./auth";
 
 const api = axios.create({
-  baseURL: "http://localhost:8080/api",
+  baseURL: "http://localhost:8081/api",
   headers: { Accept: "application/json" },
 });
 
@@ -478,10 +478,12 @@ api.interceptors.response.use(
     }
 
     // Login / refresh calls answer 401 for a wrong password or a dead refresh token;
-    // those must reach the caller as-is, not trigger another refresh attempt.
+    // unauthenticated /public calls also must never kick visitors to /login.
     const isAuthCall = typeof orig?.url === "string" && orig.url.includes("/auth/");
+    const isPublicCall = typeof orig?.url === "string" && orig.url.includes("/public/");
+    const hasSession = Boolean(getToken() || getRefreshToken());
 
-    if (err.response?.status === 401 && !orig._retry && !isAuthCall) {
+    if (err.response?.status === 401 && !orig._retry && !isAuthCall && !isPublicCall && hasSession) {
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject });
@@ -497,7 +499,7 @@ api.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const { data } = await axios.post("http://localhost:8080/api/auth/refresh", {
+        const { data } = await axios.post("http://localhost:8081/api/auth/refresh", {
           refreshToken: getRefreshToken(),
         });
         const token = data.data.token;

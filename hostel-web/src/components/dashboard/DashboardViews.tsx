@@ -32,8 +32,17 @@ import {
   StatCardProps,
 } from "./DashboardWidgets";
 import { AdminDetailModal, TenantDetailModal } from "./DashboardDetailModals";
+import ContactEnquiriesPanel from "@/components/ContactEnquiriesPanel";
+import { getUserHostelId } from "@/lib/auth";
 
-export const AdminDashboard = ({ data }: { data: GlobalDashboard; userName?: string }) => {
+export const AdminDashboard = ({
+  data,
+  branchId = null,
+}: {
+  data: GlobalDashboard;
+  userName?: string;
+  branchId?: number | null;
+}) => {
   const [detailMode, setDetailMode] = useState<DetailMode>(null);
 
   const stats: StatCardProps[] = [
@@ -107,6 +116,17 @@ export const AdminDashboard = ({ data }: { data: GlobalDashboard; userName?: str
             View All Payments
           </Link>
         </div>
+      </div>
+
+      <div className="mt-2">
+        <ContactEnquiriesPanel
+          scope="BRANCH"
+          branchId={branchId}
+          hostelId={getUserHostelId()}
+          title="Branch Contact Enquiries"
+          subtitle="Users who submitted their Name & Mobile Number before contacting this branch"
+          compact
+        />
       </div>
     </div>
   );
@@ -209,6 +229,17 @@ export const WardenDashboard = ({ data, branchId, financials }: WardenDashboardP
             View All Payments
           </Link>
         </div>
+      </div>
+
+      <div className="mt-2">
+        <ContactEnquiriesPanel
+          scope="BRANCH"
+          branchId={branchId}
+          hostelId={getUserHostelId()}
+          title="Branch Contact Enquiries"
+          subtitle="Users who submitted their Name & Mobile Number before contacting this branch"
+          compact
+        />
       </div>
     </div>
   );

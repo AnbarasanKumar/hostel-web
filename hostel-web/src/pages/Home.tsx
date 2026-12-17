@@ -168,14 +168,12 @@ export default function HomePage() {
           branchId: Number(b.id),
           branchName,
           hostelName,
-          name:
-            branchName && branchName !== hostelName
-              ? `${hostelName} - ${branchName}`
-              : hostelName,
+          name: branchName || hostelName,
           location: area,
           city: b.district || b.location || base.city,
           address:
             [b.location, b.district, b.state].filter(Boolean).join(", ") || base.address,
+          phone: b.phone || b.contactNumber || b.mobile || base.phone || base.adminPhone,
         });
       });
 
@@ -316,7 +314,7 @@ export default function HomePage() {
       path: FIND_PATH,
       step: "01 · Stay Discovery",
       title: "Find a Stay",
-      subtitle: "Verified Stays · 0% Brokerage",
+      subtitle: "Verified Stays · Direct Contact",
       image: "/images/dock-marketplace.jpg",
       alt: "Find a Verified Stay on ZayoStays",
     },
@@ -495,22 +493,6 @@ export default function HomePage() {
 
                 {heroSlides.length > 1 && (
                   <>
-                    {/* Slide indicator dots */}
-                    <div className="absolute top-4 left-4 z-20 flex items-center gap-1.5 bg-white/85 backdrop-blur-xs px-2.5 py-1.5 rounded-full shadow-xs">
-                      {heroSlides.map((_, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => setHeroSlideIndex(idx)}
-                          aria-label={`View featured stay ${idx + 1}`}
-                          className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                            idx === safeHeroSlideIndex
-                              ? "w-5 bg-[#00AEEF]"
-                              : "w-1.5 bg-[#00AEEF]/35 hover:bg-[#00AEEF]/65"
-                          }`}
-                        />
-                      ))}
-                    </div>
                     <button
                       type="button"
                       onClick={() =>
@@ -561,12 +543,18 @@ export default function HomePage() {
                       type="button"
                       onClick={() =>
                         activeHeroSlide?.hostel
-                          ? handleOpenDetail(activeHeroSlide.hostel)
+                          ? navigate(
+                              `/property/${activeHeroSlide.hostel.id}${
+                                activeHeroSlide.hostel.branchId
+                                  ? `?branch=${activeHeroSlide.hostel.branchId}`
+                                  : ""
+                              }`
+                            )
                           : handleNavClick("rooms")
                       }
                       className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#00AEEF] hover:bg-[#0095CE] text-white text-[11px] font-bold shadow-xs transition-colors cursor-pointer"
                     >
-                      <span>{activeHeroSlide?.hostel ? "Book Visit" : "Explore"}</span>
+                      <span>{activeHeroSlide?.hostel ? "View Details" : "Explore"}</span>
                       <ArrowRight className="w-3 h-3" />
                     </button>
                   </div>
@@ -733,13 +721,13 @@ export default function HomePage() {
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7 items-stretch">
               {filteredHostels.map((hostel, idx) => (
-                <ScrollReveal key={`${hostel.id}-${hostel.branchId ?? "h"}`} delay={(idx % 3) * 90}>
+                <ScrollReveal key={`${hostel.id}-${hostel.branchId ?? "h"}`} delay={(idx % 3) * 90} className="h-full">
                   <PublicHostelCard
                     hostel={hostel}
                     fallbackImage={DEFAULT_IMAGE}
-                    onBookVisit={handleOpenDetail}
+                    onContact={handleOpenDetail}
                     onViewDetails={(h) =>
                       navigate(
                         `/property/${h.id}${(h as Hostel).branchId ? `?branch=${(h as Hostel).branchId}` : ""}`
@@ -759,7 +747,7 @@ export default function HomePage() {
                     Want to compare pricing, room sharing, or area availability?
                   </div>
                   <p className="text-xs text-[#575454] mt-0.5">
-                    Open our full searchable directory to filter all ZayoStays properties and book directly with 0% brokerage.
+                    Open our full searchable directory to filter all ZayoStays properties and connect directly with verified hostel owners.
                   </p>
                 </div>
                 <button

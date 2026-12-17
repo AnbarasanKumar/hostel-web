@@ -15,11 +15,15 @@ export interface PublicHostel {
   branchId?: number | null;
   /** Raw branch/unit name, e.g. "Brindhavanam Hi-Tech Gents Hostel - RPM". */
   branchName?: string;
+  /** Parent hostel brand name when this card represents a branch. */
+  hostelName?: string;
   name: string;
   type?: "GENTS" | "LADIES" | "CO-LIVING";
   location?: string;
   city?: string;
   address?: string;
+  phone?: string;
+  adminPhone?: string;
   startingPrice?: number;
   rating?: number;
   reviewsCount?: number;
@@ -103,6 +107,39 @@ export const getPublicCardKey = (h: PublicHostel): string =>
 /** Details page URL for a card; carries the branch when the card is a branch. */
 export const getPublicPropertyPath = (h: PublicHostel): string =>
   h.branchId ? `/property/${h.id}?branchId=${h.branchId}` : `/property/${h.id}`;
+
+const DEFAULT_SUPPORT_PHONE_DISPLAY = "+91 98848 25258";
+const DEFAULT_SUPPORT_PHONE_DIGITS = "919884825258";
+
+/** Build display phone, tel: href, and WhatsApp enquiry href for a public residence. */
+export function buildHostelContactLinks(opts: {
+  name: string;
+  location?: string | null;
+  phone?: string | null;
+  visitorName?: string | null;
+  visitorPhone?: string | null;
+}): { displayPhone: string; telHref: string; waHref: string } {
+  const rawPhone = (opts.phone || "").trim();
+  const digits = rawPhone.replace(/\D/g, "");
+  const waDigits =
+    digits.length === 10
+      ? `91${digits}`
+      : digits.length >= 10
+        ? digits
+        : DEFAULT_SUPPORT_PHONE_DIGITS;
+
+  const callerIntro = opts.visitorName?.trim()
+    ? `Hi, I'm ${opts.visitorName.trim()}${opts.visitorPhone?.trim() ? ` (${opts.visitorPhone.trim()})` : ""}. I'm`
+    : "Hi, I'm";
+
+  return {
+    displayPhone: rawPhone || DEFAULT_SUPPORT_PHONE_DISPLAY,
+    telHref: `tel:${rawPhone ? rawPhone.replace(/\s+/g, "") : `+${DEFAULT_SUPPORT_PHONE_DIGITS}`}`,
+    waHref: `https://wa.me/${waDigits}?text=${encodeURIComponent(
+      `${callerIntro} interested in ${opts.name}${opts.location ? ` (${opts.location})` : ""}. Please share room availability and details.`
+    )}`,
+  };
+}
 
 /** Fetch all public hostels enriched with category profile, amenities, room types, gallery URLs, and starting prices. */
 export async function fetchPublicHostels(): Promise<PublicHostel[]> {
@@ -254,20 +291,18 @@ export async function fetchPublicBranchHostels(): Promise<PublicHostel[]> {
           const startingPrice = prices.length ? Math.min(...prices) : undefined;
 
           const unitName: string = (b.unitName || b.name || "").trim();
-          // "Hostel - Branch", the same label the home page shows
-          const name =
-            unitName && !unitName.toLowerCase().startsWith(String(h.name).toLowerCase())
-              ? `${h.name} - ${unitName}`
-              : unitName || h.name;
+          const name = unitName || h.name;
 
           return {
             ...h,
             branchId: Number(b.id),
             branchName: unitName,
+            hostelName: h.name,
             name,
             location: b.location || b.area || b.address || h.location,
             city: b.city || h.city,
             address: b.address || h.address,
+            phone: b.phone || b.contactNumber || b.mobile || h.phone || h.adminPhone,
             mapUrl: b.mapUrl || h.mapUrl,
             roomTypes,
             startingPrice,

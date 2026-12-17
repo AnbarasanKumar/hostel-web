@@ -8,20 +8,16 @@ import {
   BedDouble,
   BookOpen,
   Building2,
-  Calendar,
   Cctv,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
   DoorClosed,
   Droplets,
   Dumbbell,
   Fingerprint,
-  Lock,
   Map as MapIcon,
   MapPin,
-  MessageCircle,
   ParkingCircle,
   Phone,
   Refrigerator,
@@ -37,20 +33,20 @@ import {
 } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import PublicFooter from "@/components/PublicFooter";
-import PublicRegisterForm from "@/components/PublicRegistrationForm";
+import ContactLeadForm from "@/components/public/ContactLeadForm";
 import api from "@/lib/api";
 import {
-  publicRegisterTenant,
   getPublicRoomTypesForHostel,
   getHostelImages,
   getBranches,
   fetchAllPages,
 } from "@/lib/store";
-import { FraudCheckResponse } from "@/lib/types";
 import {
   AMENITY_LABEL,
+  buildHostelContactLinks,
   DEFAULT_HOSTEL_IMAGE,
   fetchPublicHostels,
+  getHostelBlurb,
   HOSTEL_TYPE_BADGE_CLASSES,
   HOSTEL_TYPE_LABELS,
   normalizeHostelType,
@@ -102,6 +98,7 @@ interface BranchInfo {
   location?: string;
   district?: string;
   state?: string;
+  phone?: string;
   mapUrl?: string | null;
 }
 
@@ -114,12 +111,13 @@ const toBranchInfo = (b: any): BranchInfo => ({
   location: b.location ?? undefined,
   district: b.district ?? undefined,
   state: b.state ?? undefined,
+  phone: b.phone ?? b.contactNumber ?? b.mobile ?? undefined,
   mapUrl: b.mapUrl ?? null,
 });
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 const joinName = (hostelName: string, branchName: string) =>
-  branchName && branchName !== hostelName ? `${hostelName} - ${branchName}` : hostelName;
+  branchName || hostelName;
 
 interface NearbyItem {
   key: string;
@@ -145,13 +143,6 @@ export default function PropertyDetailPage() {
 
   const [activeImage, setActiveImage] = useState(0);
   const [selectedSharing, setSelectedSharing] = useState<string>("");
-  const [selectedRoom, setSelectedRoom] = useState<RoomType | null>(null);
-  const [sidebarTab, setSidebarTab] = useState<"REGISTER" | "VISIT">("REGISTER");
-
-  const [visitName, setVisitName] = useState("");
-  const [visitPhone, setVisitPhone] = useState("");
-  const [visitDate, setVisitDate] = useState("");
-  const [visitTime, setVisitTime] = useState("10:00 AM");
 
   const branchId = branchParam && !Number.isNaN(Number(branchParam)) ? Number(branchParam) : undefined;
 
@@ -166,7 +157,6 @@ export default function PropertyDetailPage() {
       setLoading(true);
       setNotFound(false);
       setActiveImage(0);
-      setSelectedRoom(null);
       setRoomTypes([]);
       setHostel(null);
       try {
@@ -251,7 +241,6 @@ export default function PropertyDetailPage() {
   useEffect(() => {
     if (hostelId == null || String(hostelId) !== String(id)) return;
     let cancelled = false;
-    setSelectedRoom(null);
 
     // Hostel-level view: show the list's room types immediately (no empty flash),
     // then replace them with the fresh API result.
@@ -318,6 +307,7 @@ export default function PropertyDetailPage() {
       address,
       city: activeBranch?.district || activeBranch?.location || hostel.city,
       location: activeBranch?.location || hostel.location,
+      phone: activeBranch?.phone || hostel.phone || hostel.adminPhone,
       mapUrl: activeBranch?.mapUrl || hostel.mapUrl || null,
     };
   }, [hostel, activeBranch]);
@@ -338,7 +328,7 @@ export default function PropertyDetailPage() {
     const prevDesc = meta.content;
     meta.content = (
       hostel?.description ||
-      `${view.name}${view.location ? " in " + view.location : ""} — view photos, room types and prices, and pre-register online.`
+      `${view.name}${view.location ? " in " + view.location : ""} — view photos, room types and prices, and contact the residence directly.`
     ).slice(0, 155);
 
     return () => {
@@ -371,11 +361,6 @@ export default function PropertyDetailPage() {
   const roomsForSharing = useMemo(
     () => roomTypes.filter((r) => r.sharing === selectedSharing),
     [roomTypes, selectedSharing]
-  );
-
-  const totalOpenBeds = useMemo(
-    () => roomTypes.reduce((sum, rt) => sum + Math.max(0, rt.availableBeds || 0), 0),
-    [roomTypes]
   );
 
   const displayStartingPrice = useMemo(() => {
@@ -425,46 +410,6 @@ export default function PropertyDetailPage() {
 
   const mapLink =
     view?.mapUrl && /^https?:\/\//i.test(view.mapUrl) ? view.mapUrl : null;
-
-  const handleRegisterSubmit = async (formData: FormData) => {
-    try {
-      // Tell the backend which branch the applicant picked (adjust the field name to your API)
-      if (activeBranch && !formData.has("unitId")) {
-        formData.append("unitId", String(activeBranch.id));
-      }
-      const newTenant = await publicRegisterTenant(formData);
-      const fraudCheck: FraudCheckResponse | null =
-        (newTenant as { fraudCheck?: FraudCheckResponse | null })?.fraudCheck ?? null;
-
-      if (fraudCheck?.fraud) {
-        toast.warning(
-          "Application received. Our admin team will verify previous record history during document review."
-        );
-      } else {
-        toast.success(
-          `Application submitted for ${view?.name}! Your registration is now PENDING approval.`
-        );
-      }
-    } catch (e: unknown) {
-      const err = e as { response?: { data?: { message?: string } }; message?: string };
-      toast.error(
-        err?.response?.data?.message ||
-          err?.message ||
-          "Application submission failed. Please try again."
-      );
-      throw e;
-    }
-  };
-
-  const handleVisitSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    toast.success(
-      `Guided visit scheduled for ${view?.name} on ${visitDate} at ${visitTime}!`
-    );
-    setVisitName("");
-    setVisitPhone("");
-    setVisitDate("");
-  };
 
   if (loading) {
     return (
@@ -518,25 +463,7 @@ export default function PropertyDetailPage() {
 
       {/* ── Clean Property Header Strip ── */}
       <section className="bg-gradient-to-b from-[#EAF8FF] via-[#F5FBFF] to-white border-b border-[#DEF4FC] pt-5 sm:pt-7 pb-7 px-4 sm:px-8">
-        <div className="max-w-7xl mx-auto space-y-4">
-          {/* Breadcrumb */}
-          <nav
-            aria-label="Breadcrumb"
-            className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#575454]"
-          >
-            <Link to="/" className="hover:text-[#00AEEF] transition-colors">
-              Home
-            </Link>
-            <span className="text-[#808080]" aria-hidden="true">/</span>
-            <Link to="/find-a-stay" className="hover:text-[#00AEEF] transition-colors">
-              Find a Stay
-            </Link>
-            <span className="text-[#808080]" aria-hidden="true">/</span>
-            <span className="text-[#343434] font-bold" aria-current="page">
-              {view.name}
-            </span>
-          </nav>
-
+        <div className="max-w-7xl mx-auto">
           {/* Title + Badges + Starting Price */}
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
             <div className="space-y-2.5">
@@ -551,15 +478,9 @@ export default function PropertyDetailPage() {
                     {HOSTEL_TYPE_LABELS[hostel.type] || hostel.type}
                   </span>
                 )}
-                {totalOpenBeds > 0 && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold uppercase tracking-wider">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                    {totalOpenBeds} {totalOpenBeds === 1 ? "Bed" : "Beds"} Available
-                  </span>
-                )}
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white border border-[#CAF1FF] text-[#0095CE] text-[10px] font-bold uppercase tracking-wider">
                   <ShieldCheck className="w-3 h-3" />
-                  0% Brokerage
+                  Direct Contact
                 </span>
               </div>
 
@@ -604,14 +525,14 @@ export default function PropertyDetailPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setSidebarTab("VISIT");
                     document
                       .getElementById("booking-sidebar")
                       ?.scrollIntoView({ behavior: "smooth" });
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-[#00AEEF] hover:bg-[#0095CE] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#00AEEF] hover:bg-[#0095CE] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
                 >
-                  Book Visit
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>Contact</span>
                 </button>
               </div>
             ) : null}
@@ -743,8 +664,12 @@ export default function PropertyDetailPage() {
                 About {view.name}
               </h2>
               <p className="text-sm text-[#575454] leading-relaxed">
-                {hostel.description ||
-                  "A clean, safe, and well-managed residence equipped with essential amenities, daily housekeeping, high-speed Wi-Fi, and transparent monthly tariffs."}
+                {getHostelBlurb({
+                  ...hostel,
+                  name: view.name,
+                  location: view.location,
+                  city: view.city,
+                })}
               </p>
             </section>
 
@@ -772,10 +697,6 @@ export default function PropertyDetailPage() {
                   {sharingTypes.map((sharing) => {
                     const matching = roomTypes.filter((r) => r.sharing === sharing);
                     const cheapest = Math.min(...matching.map((r) => r.price));
-                    const bedsOpen = matching.reduce(
-                      (sum, r) => sum + Math.max(0, r.availableBeds || 0),
-                      0
-                    );
                     const isSelected = selectedSharing === sharing;
 
                     return (
@@ -783,10 +704,7 @@ export default function PropertyDetailPage() {
                         key={sharing}
                         type="button"
                         aria-pressed={isSelected}
-                        onClick={() => {
-                          setSelectedSharing(sharing);
-                          setSelectedRoom(null);
-                        }}
+                        onClick={() => setSelectedSharing(sharing)}
                         className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
                           isSelected
                             ? "border-[#00AEEF] bg-[#F2FBFF] shadow-2xs"
@@ -795,11 +713,6 @@ export default function PropertyDetailPage() {
                       >
                         <div className="flex items-center justify-between gap-1">
                           <p className="text-xs font-extrabold text-[#343434]">{sharing}</p>
-                          {bedsOpen > 0 && (
-                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                              {bedsOpen} open
-                            </span>
-                          )}
                         </div>
                         <p className="text-[11px] text-[#575454] mt-2">Starting from</p>
                         <p className="text-base font-extrabold text-[#0095CE]">
@@ -961,9 +874,9 @@ export default function PropertyDetailPage() {
                 <div className="p-5 border-b border-[#F1F1F1] bg-white">
                   <div className="flex items-center justify-between mb-3">
                     <h2 className="text-[11px] font-extrabold tracking-wider uppercase text-[#343434]">
-                      Select Sharing Tier
+                      Room Tariffs
                     </h2>
-                    <span className="text-[11px] font-bold text-[#0095CE]">0% Brokerage</span>
+                    <span className="text-[11px] font-bold text-[#0095CE]">Transparent Tariff</span>
                   </div>
 
                   <div className="flex gap-2 mb-4 flex-wrap">
@@ -972,10 +885,7 @@ export default function PropertyDetailPage() {
                         key={s}
                         type="button"
                         aria-pressed={selectedSharing === s}
-                        onClick={() => {
-                          setSelectedSharing(s);
-                          setSelectedRoom(null);
-                        }}
+                        onClick={() => setSelectedSharing(s)}
                         className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
                           selectedSharing === s
                             ? "bg-[#00AEEF] text-white border-[#00AEEF] shadow-2xs"
@@ -989,170 +899,66 @@ export default function PropertyDetailPage() {
 
                   <div className="space-y-2">
                     {roomsForSharing.map((room, i) => (
-                      <label
+                      <div
                         key={i}
-                        className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border cursor-pointer transition-all ${
-                          selectedRoom === room
-                            ? "border-[#00AEEF] bg-[#F2FBFF]"
-                            : "border-slate-200/80 hover:border-[#CAF1FF]"
-                        }`}
+                        className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-slate-200/80 bg-[#F7F7F7]/40"
                       >
-                        <span className="flex items-center gap-3">
-                          <input
-                            type="checkbox"
-                            checked={selectedRoom === room}
-                            onChange={() => setSelectedRoom(selectedRoom === room ? null : room)}
-                            className="w-4 h-4 accent-[#00AEEF]"
-                          />
-                          <span className="text-xs font-bold text-[#343434]">
-                            {room.sharing}
+                        <span className="text-xs font-bold text-[#343434]">
+                          {room.sharing}
+                          {room.label && room.label !== room.sharing && (
                             <span className="block text-[10px] font-semibold text-[#575454]">
-                              {room.availableBeds} beds available
+                              {room.label}
                             </span>
-                          </span>
+                          )}
                         </span>
                         <span className="text-xs font-extrabold text-[#0095CE]">
                           ₹{room.price.toLocaleString()}/month
                         </span>
-                      </label>
+                      </div>
                     ))}
                   </div>
                 </div>
               )}
 
-              {/* Sidebar Mode Tabs: Pre-Register vs Guided Visit */}
-              <div className="flex border-b border-[#F1F1F1] px-5 pt-3 bg-[#F5FBFF]">
-                <button
-                  type="button"
-                  onClick={() => setSidebarTab("REGISTER")}
-                  className={`flex items-center gap-1.5 pb-3 mr-6 text-xs font-extrabold uppercase tracking-wider border-b-2 transition-colors cursor-pointer ${
-                    sidebarTab === "REGISTER"
-                      ? "border-[#00AEEF] text-[#00AEEF]"
-                      : "border-transparent text-[#575454] hover:text-[#343434]"
-                  }`}
-                >
-                  <ClipboardList className="w-3.5 h-3.5" />
-                  <span>Pre-Register Online</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSidebarTab("VISIT")}
-                  className={`flex items-center gap-1.5 pb-3 text-xs font-extrabold uppercase tracking-wider border-b-2 transition-colors cursor-pointer ${
-                    sidebarTab === "VISIT"
-                      ? "border-[#00AEEF] text-[#00AEEF]"
-                      : "border-transparent text-[#575454] hover:text-[#343434]"
-                  }`}
-                >
-                  <Calendar className="w-3.5 h-3.5" />
-                  <span>Schedule Guided Visit</span>
-                </button>
-              </div>
+              {/* Direct Residence Contact */}
+              {(() => {
+                const { displayPhone, telHref, waHref } = buildHostelContactLinks({
+                  name: view.name,
+                  location: view.location,
+                  phone: view.phone,
+                });
 
-              {sidebarTab === "REGISTER" ? (
-                <div className="p-4 sm:p-5">
-                  <PublicRegisterForm
-                    variant="light"
-                    hostelName={view.name}
-                    roomTypes={roomTypes}
-                    onSubmit={handleRegisterSubmit}
-                  />
-                </div>
-              ) : (
-                <form onSubmit={handleVisitSubmit} className="p-5 sm:p-6 space-y-4">
-                  <div>
-                    <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
-                      Full Name
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={visitName}
-                      onChange={(e) => setVisitName(e.target.value)}
-                      placeholder="Your full name"
-                      className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
+                return (
+                  <div className="p-5 sm:p-6 space-y-4">
+                    <ContactLeadForm
+                      hostelId={hostel.id}
+                      hostelName={view.hostelName}
+                      branchId={activeBranch?.id ?? branchId ?? null}
+                      branchName={view.branchName || view.hostelName}
+                      displayName={view.name}
+                      location={view.location}
+                      displayPhone={displayPhone}
+                      telHref={telHref}
+                      waHref={waHref}
+                      accent="sky"
                     />
+
+                    <button
+                      type="button"
+                      onClick={() => navigate("/contact")}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#F7F7F7] hover:bg-slate-100 text-[#343434] border border-slate-200 text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+                    >
+                      <span>Open Help &amp; Contact Desk</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-[#00AEEF]" />
+                    </button>
                   </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
-                      Contact Number
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={visitPhone}
-                      onChange={(e) => setVisitPhone(e.target.value)}
-                      placeholder="+91 98848 25258"
-                      className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
-                        Visit Date
-                      </label>
-                      <input
-                        type="date"
-                        required
-                        value={visitDate}
-                        onChange={(e) => setVisitDate(e.target.value)}
-                        className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
-                        Time Slot
-                      </label>
-                      <select
-                        value={visitTime}
-                        onChange={(e) => setVisitTime(e.target.value)}
-                        className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors cursor-pointer"
-                      >
-                        <option>10:00 AM</option>
-                        <option>01:00 PM</option>
-                        <option>04:00 PM</option>
-                        <option>06:00 PM</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full bg-[#00AEEF] hover:bg-[#0095CE] text-white font-bold text-xs sm:text-sm py-3.5 rounded-xl transition-colors shadow-xs cursor-pointer"
-                  >
-                    Confirm Tour Reservation
-                  </button>
-                </form>
-              )}
-
-              {/* Direct Call / WhatsApp Help Strip */}
-              <div className="px-5 py-3.5 bg-[#F7F7F7] border-t border-[#F1F1F1] flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-[#575454]">Need instant room info?</span>
-                <div className="flex items-center gap-2">
-                  <a
-                    href="tel:+919884825258"
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-[#CAF1FF] text-[#0095CE] font-bold hover:bg-[#F2FBFF] transition-colors"
-                  >
-                    <Phone className="w-3 h-3 text-[#00AEEF]" />
-                    <span>Call</span>
-                  </a>
-                  <a
-                    href="https://wa.me/919884825258"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] font-bold hover:bg-[#FEF3C7] transition-colors"
-                  >
-                    <MessageCircle className="w-3 h-3 text-[#D97706]" />
-                    <span>WhatsApp</span>
-                  </a>
-                </div>
-              </div>
+                );
+              })()}
             </div>
 
             <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#575454] text-center">
-              <Lock className="h-3 w-3 shrink-0 text-[#00AEEF]" aria-hidden="true" />
-              All submitted data is encrypted and managed directly via ZayoStays.
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#00AEEF]" aria-hidden="true" />
+              Verified Residence · Direct Owner Connect via ZayoStays.
             </p>
           </aside>
         </div>

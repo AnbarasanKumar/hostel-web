@@ -34,7 +34,6 @@ import { getPublicRoomTypesForHostel } from "@/lib/store";
 import {
   DEFAULT_HOSTEL_IMAGE,
   fetchPublicBranchHostels,
-  getHostelBlurb,
   getPublicCardKey,
   getPublicPropertyPath,
   HOSTEL_TYPE_BADGE_CLASSES,
@@ -110,7 +109,7 @@ const BOOKING_STEPS = [
     step: "03",
     title: "Pre-Register Online",
     description:
-      "Reserve your bed with transparent monthly pricing, 0% brokerage, and fast confirmation from the residence team.",
+      "Reserve your room with transparent monthly pricing, direct owner contact, and fast confirmation from the residence team.",
     card: "bg-white border-slate-200",
     badge: "bg-[#0F172A]",
   },
@@ -164,9 +163,6 @@ const CATEGORY_SHOWCASE_META: {
 
 const normalize = (v?: string) => (v || "").toLowerCase().trim();
 
-const countOpenBeds = (h: PublicHostel) =>
-  (h.roomTypes ?? []).reduce((sum, rt) => sum + Math.max(0, rt.availableBeds || 0), 0);
-
 export default function FindAStayPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -183,7 +179,6 @@ export default function FindAStayPage() {
   const [selectedLocation, setSelectedLocation] = useState<string>("ALL");
   const [budgetRange, setBudgetRange] = useState<BudgetRange>("ALL");
   const [selectedSharing, setSelectedSharing] = useState<string>("ALL");
-  const [onlyAvailableBeds, setOnlyAvailableBeds] = useState<boolean>(false);
   const [sortMode, setSortMode] = useState<SortMode>("FEATURED");
   const [viewMode, setViewMode] = useState<ViewMode>("GRID");
   const [selectedHostel, setSelectedHostel] = useState<PublicHostel | null>(null);
@@ -245,11 +240,11 @@ export default function FindAStayPage() {
   const categoryStats = useMemo(() => {
     const map: Record<
       "LADIES" | "GENTS" | "CO-LIVING",
-      { count: number; openBeds: number; minPrice: number | null; names: string[] }
+      { count: number; minPrice: number | null; names: string[] }
     > = {
-      LADIES: { count: 0, openBeds: 0, minPrice: null, names: [] },
-      GENTS: { count: 0, openBeds: 0, minPrice: null, names: [] },
-      "CO-LIVING": { count: 0, openBeds: 0, minPrice: null, names: [] },
+      LADIES: { count: 0, minPrice: null, names: [] },
+      GENTS: { count: 0, minPrice: null, names: [] },
+      "CO-LIVING": { count: 0, minPrice: null, names: [] },
     };
 
     hostels.forEach((h) => {
@@ -257,7 +252,6 @@ export default function FindAStayPage() {
       const entry = map[h.type];
       entry.count += 1;
       entry.names.push(h.name);
-      entry.openBeds += countOpenBeds(h);
       if (typeof h.startingPrice === "number" && h.startingPrice > 0) {
         entry.minPrice =
           entry.minPrice == null
@@ -287,8 +281,6 @@ export default function FindAStayPage() {
         );
         if (!hasSharing) return false;
       }
-
-      if (onlyAvailableBeds && countOpenBeds(h) <= 0) return false;
 
       if (budgetRange !== "ALL") {
         const price = h.startingPrice;
@@ -333,22 +325,15 @@ export default function FindAStayPage() {
     selectedTypeFilter,
     selectedLocation,
     selectedSharing,
-    onlyAvailableBeds,
     budgetRange,
     sortMode,
   ]);
-
-  const totalOpenBedsFiltered = useMemo(
-    () => filteredHostels.reduce((total, h) => total + countOpenBeds(h), 0),
-    [filteredHostels]
-  );
 
   const hasActiveFilters =
     Boolean(searchQuery.trim()) ||
     selectedTypeFilter !== "ALL" ||
     selectedLocation !== "ALL" ||
     selectedSharing !== "ALL" ||
-    onlyAvailableBeds ||
     budgetRange !== "ALL";
 
   const clearAllFilters = () => {
@@ -356,7 +341,6 @@ export default function FindAStayPage() {
     setSelectedTypeFilter("ALL");
     setSelectedLocation("ALL");
     setSelectedSharing("ALL");
-    setOnlyAvailableBeds(false);
     setBudgetRange("ALL");
     setSortMode("FEATURED");
   };
@@ -424,7 +408,7 @@ export default function FindAStayPage() {
                 </h1>
 
                 <p className="text-sm sm:text-base text-slate-600 font-medium leading-relaxed mt-3 max-w-2xl">
-                  Compare verified Ladies, Gents, and Co-Living residences across prime neighborhoods — inspect real photos, transparent monthly pricing, and book a guided tour directly with 0% brokerage.
+                  Compare verified Ladies, Gents, and Co-Living residences across prime neighborhoods — inspect real photos, transparent monthly pricing, and connect directly with the residence team.
                 </p>
               </div>
 
@@ -464,10 +448,10 @@ export default function FindAStayPage() {
                   </span>
                   <div className="min-w-0">
                     <div className="text-base sm:text-xl font-extrabold text-[#4F46E5] tabular-nums leading-none">
-                      <AnimatedCounter target={0} suffix="%" />
+                      <AnimatedCounter target={100} suffix="%" />
                     </div>
                     <div className="text-[10.5px] sm:text-[11px] font-semibold text-slate-500 mt-1">
-                      Brokerage
+                      Verified Stays
                     </div>
                   </div>
                 </div>
@@ -671,21 +655,6 @@ export default function FindAStayPage() {
               </div>
 
               <div className="flex items-center gap-3 ml-auto">
-                <button
-                  type="button"
-                  onClick={() => setOnlyAvailableBeds((v) => !v)}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${onlyAvailableBeds
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-300"
-                    : "bg-[#F8FAFC] text-slate-600 border-slate-200/80 hover:text-emerald-700 hover:border-emerald-200"
-                    }`}
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${onlyAvailableBeds ? "bg-emerald-500" : "bg-slate-400"
-                      }`}
-                  />
-                  <span>Beds Open</span>
-                </button>
-
                 {hasActiveFilters && (
                   <button
                     type="button"
@@ -752,18 +721,9 @@ export default function FindAStayPage() {
                     : "Directory Results"}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Direct owner-managed pricing with guided tours and 0% brokerage
+                  Direct owner-managed pricing with verified photos and transparent tariffs
                 </p>
               </div>
-              {totalOpenBedsFiltered > 0 && (
-                <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>
-                    {totalOpenBedsFiltered}{" "}
-                    {totalOpenBedsFiltered === 1 ? "bed" : "beds"} open across results
-                  </span>
-                </div>
-              )}
             </ScrollReveal>
           )}
           {loading ? (
@@ -806,16 +766,16 @@ export default function FindAStayPage() {
               </button>
             </div>
           ) : viewMode === "GRID" ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
               {filteredHostels.map((hostel, idx) => (
-                <ScrollReveal key={getPublicCardKey(hostel)} delay={(idx % 3) * 80}>
+                <ScrollReveal key={getPublicCardKey(hostel)} delay={(idx % 3) * 80} className="h-full">
                   <PublicHostelCard
                     hostel={hostel}
                     fallbackImage={DEFAULT_HOSTEL_IMAGE}
                     showAmenities
                     accent="indigo"
                     compact
-                    onBookVisit={handleOpenDetail}
+                    onContact={handleOpenDetail}
                     onViewDetails={goToDetails}
                   />
                 </ScrollReveal>
@@ -891,10 +851,6 @@ export default function FindAStayPage() {
                             </div>
                           </div>
 
-                          <p className="text-xs sm:text-[13px] text-slate-600 mt-2 leading-relaxed line-clamp-2">
-                            {getHostelBlurb(hostel)}
-                          </p>
-
                           {hostel.roomTypes && hostel.roomTypes.length > 0 && (
                             <div className="flex flex-wrap gap-1.5 mt-3">
                               {hostel.roomTypes.slice(0, 4).map((rt) => (
@@ -906,11 +862,6 @@ export default function FindAStayPage() {
                                   <span>
                                     {rt.sharing}: ₹{rt.price.toLocaleString()}
                                   </span>
-                                  {rt.availableBeds > 0 && (
-                                    <span className="text-emerald-700">
-                                      · {rt.availableBeds} open
-                                    </span>
-                                  )}
                                 </span>
                               ))}
                             </div>
@@ -933,7 +884,7 @@ export default function FindAStayPage() {
                           <div className="flex flex-wrap items-center gap-3">
                             <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1.5">
                               <Building2 className="w-3.5 h-3.5 text-[#4F46E5]" />
-                              <span>0% Brokerage · Direct Tour Booking</span>
+                              <span>Verified Listing · Direct Residence Contact</span>
                             </span>
                             {hostel.mapUrl && (
                               <a
@@ -954,7 +905,7 @@ export default function FindAStayPage() {
                               onClick={() => handleOpenDetail(hostel)}
                               className="px-4 py-2 text-xs font-semibold text-[#0F172A] hover:text-[#4F46E5] border border-slate-200 hover:border-indigo-300 rounded-xl transition-colors cursor-pointer"
                             >
-                              Book Visit
+                              Contact
                             </button>
                             <button
                               type="button"
@@ -989,7 +940,7 @@ export default function FindAStayPage() {
                 Find the Right Environment for Your Stay
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 mt-1.5 max-w-2xl">
-                Compare dedicated Ladies, Gents, and Co-Living hostels with live hostel counts, open beds, and starting monthly tariffs.
+                Compare dedicated Ladies, Gents, and Co-Living hostels with live hostel counts, sharing tiers, and starting monthly tariffs.
               </p>
             </div>
             {selectedTypeFilter !== "ALL" && (
@@ -1050,13 +1001,10 @@ export default function FindAStayPage() {
                           </div>
                           <div className="border-l border-slate-200/70 pl-3">
                             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                              Beds Open
+                              Sharing Options
                             </div>
-                            <div
-                              className={`text-sm font-extrabold mt-0.5 ${stat.openBeds > 0 ? "text-emerald-600" : "text-slate-500"
-                                }`}
-                            >
-                              {loading ? "—" : stat.openBeds > 0 ? `${stat.openBeds} beds` : "Check live"}
+                            <div className="text-sm font-extrabold text-[#4F46E5] mt-0.5">
+                              1–8 Sharing
                             </div>
                           </div>
                         </div>

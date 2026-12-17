@@ -60,7 +60,7 @@ const WORKBENCH_TABS: Array<{
       "Add properties by district, assign scoped warden permissions, and track rooms, 1–8 sharing beds, and live vacancies in real time.",
     bullets: [
       "Switch branches in one click from the portal header",
-      "Monitor occupied vs open beds across AC & Non-AC rooms",
+      "Organize AC & Non-AC sharing tiers cleanly per branch",
       "Assign strict module-level access per warden account",
     ],
     ctaLabel: "Open Owner Console",
@@ -70,28 +70,28 @@ const WORKBENCH_TABS: Array<{
     badgeText: "Live Branch Sync",
     metrics: [
       { label: "Branches Setup", value: "3 Active", note: "Velachery · OMR · Guindy" },
-      { label: "Live Open Beds", value: "18 Beds", note: "Updated automatically" },
+      { label: "Warden Access", value: "Role-Based", note: "Per-branch permissions" },
     ],
   },
   {
     key: "LEADS",
     step: "02",
-    tabLabel: "0% Brokerage Leads",
+    tabLabel: "Direct Admission Leads",
     eyebrow: "Find a Stay Storefront",
     title: "Convert Enquiries",
-    highlight: "With 0% Brokerage",
+    highlight: "Directly With Residents",
     description:
-      "Publish up to 10 room photos, sharing tariffs, amenities, and Google Maps link inside My Hostel to receive direct guided visits.",
+      "Publish up to 10 room photos, sharing tariffs, amenities, and Google Maps link inside My Hostel to receive direct resident enquiries.",
     bullets: [
       "Featured directly on Find a Stay & Property Detail pages",
-      "Approve online pre-registrations straight into open beds",
+      "Approve online pre-registrations directly in your portal",
       "Built-in absconded tenant screening during onboarding",
     ],
     ctaLabel: "View Find a Stay",
     ctaPath: "/find-a-stay",
     image: "/images/dock-marketplace.jpg",
     imageAlt: "ZayoStays Hostel Room Storefront",
-    badgeText: "0% Lead Commission",
+    badgeText: "Direct Owner Connect",
     metrics: [
       { label: "Guided Tours", value: "6 Scheduled", note: "Direct visit calendar" },
       { label: "Pre-Registrations", value: "4 Pending", note: "Ready for approval" },
@@ -187,7 +187,7 @@ const OWNER_FAQS = [
   },
   {
     q: "How do tenant leads reach my portal?",
-    a: "Once My Hostel is published with photos, tariffs, and map link, your stay appears on Home and Find a Stay with 0% brokerage.",
+    a: "Once My Hostel is published with photos, tariffs, and map link, your stay appears on Home and Find a Stay to bring you direct resident enquiries.",
   },
   {
     q: "Can I restrict what wardens can view or edit?",
@@ -268,7 +268,7 @@ export default function ManagementOwnersPage() {
             </h1>
 
             <p className="text-sm sm:text-base text-slate-600 font-medium leading-[1.7]">
-              Modern multi-branch software for hostel management owners—automate rent, EB meter splits, warden access, and zero-brokerage admissions.
+              Modern multi-branch software for hostel management owners—automate rent, EB meter splits, warden access, and direct online admissions.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -302,10 +302,10 @@ export default function ManagementOwnersPage() {
               </div>
               <div className="border-l border-slate-200 pl-4">
                 <div className="text-xl sm:text-2xl font-extrabold text-[#00AEEF] tabular-nums leading-none">
-                  <AnimatedCounter target={0} suffix="%" />
+                  <AnimatedCounter target={100} suffix="%" />
                 </div>
                 <div className="text-[11px] font-semibold text-slate-500 mt-1.5">
-                  Lead Commission
+                  Direct Leads
                 </div>
               </div>
               <div className="border-l border-slate-200 pl-4">

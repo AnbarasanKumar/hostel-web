@@ -1,11 +1,9 @@
-import { useState } from "react";
-import { Lock, X } from "lucide-react";
-import { toast } from "sonner";
+import { useNavigate } from "react-router-dom";
+import { ExternalLink, MapPin, ShieldCheck, X } from "lucide-react";
 import HostelCardImage from "@/components/HostelCardImage";
-import PublicRegisterForm from "@/components/PublicRegistrationForm";
-import { publicRegisterTenant } from "@/lib/store";
-import { FraudCheckResponse } from "@/lib/types";
+import ContactLeadForm from "@/components/public/ContactLeadForm";
 import {
+  buildHostelContactLinks,
   DEFAULT_HOSTEL_IMAGE,
   getHostelBlurb,
   HOSTEL_TYPE_LABELS,
@@ -19,68 +17,17 @@ interface HostelBookingModalProps {
   onClose: () => void;
 }
 
-/** Shared Schedule Visit & Pre-Register modal used on public hostel discovery pages. */
+/** Shared Contact modal used on public hostel discovery cards. */
 export default function HostelBookingModal({
   hostel,
   fallbackImage = DEFAULT_HOSTEL_IMAGE,
   accent = "sky",
   onClose,
 }: HostelBookingModalProps) {
+  const navigate = useNavigate();
   const isIndigo = accent === "indigo";
-  const [activeTab, setActiveTab] = useState<"VISIT" | "REGISTER">("VISIT");
-  const [visitDate, setVisitDate] = useState("");
-  const [visitTime, setVisitTime] = useState("10:00 AM");
-  const [fullName, setFullName] = useState("");
-  const [phone, setPhone] = useState("");
 
   if (!hostel) return null;
-
-  const handleVisitSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    // hostel.name already reads "Hostel - Branch" for branch cards
-    toast.success(`Visit scheduled for ${hostel.name} on ${visitDate} at ${visitTime}!`);
-    setVisitDate("");
-    setFullName("");
-    setPhone("");
-    onClose();
-  };
-
-  const handleRegisterSubmit = async (formData: FormData) => {
-    try {
-      // Tie the registration to the branch (unit) the visitor picked.
-      // Only added when the form hasn't already set them.
-      if (hostel.id != null && !formData.has("hostelId")) {
-        formData.append("hostelId", String(hostel.id));
-      }
-      if (hostel.branchId) {
-        if (!formData.has("unitId")) formData.append("unitId", String(hostel.branchId));
-        if (!formData.has("branchId")) formData.append("branchId", String(hostel.branchId));
-      }
-
-      const newTenant = await publicRegisterTenant(formData);
-      const fraudCheck: FraudCheckResponse | null =
-        (newTenant as { fraudCheck?: FraudCheckResponse | null })?.fraudCheck ?? null;
-
-      if (fraudCheck?.fraud) {
-        toast.warning(
-          "Reservation received. Our support team will verify credentials during review."
-        );
-      } else {
-        toast.success(
-          `Reservation submitted for ${hostel.name}! Your booking is now PENDING review.`
-        );
-      }
-      onClose();
-    } catch (e: unknown) {
-      const err = e as { response?: { data?: { message?: string } }; message?: string };
-      toast.error(
-        err?.response?.data?.message ||
-        err?.message ||
-        "Reservation submission failed. Please try again."
-      );
-      throw e;
-    }
-  };
 
   const images =
     hostel.gallery && hostel.gallery.length > 0
@@ -93,9 +40,16 @@ export default function HostelBookingModal({
     .filter(Boolean)
     .join(", ");
 
+  const { displayPhone, telHref, waHref } = buildHostelContactLinks({
+    name: hostel.name,
+    location: place,
+    phone: hostel.phone || hostel.adminPhone,
+  });
+  const validMapUrl = hostel.mapUrl && /^https?:\/\//i.test(hostel.mapUrl) ? hostel.mapUrl : null;
+
   return (
     <div className="fixed inset-0 z-50 bg-[#343434]/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl max-w-5xl w-full max-h-[90vh] sm:max-h-[85vh] h-full flex flex-col shadow-2xl border border-[#F1F1F1] overflow-hidden relative text-[#343434]">
+      <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-[#F1F1F1] overflow-hidden relative text-[#343434]">
         {/* Modal Header */}
         <div
           className={`text-white px-6 sm:px-8 py-5 flex items-center justify-between shrink-0 ${
@@ -158,134 +112,65 @@ export default function HostelBookingModal({
 
           {/* Right Column */}
           <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between">
-            <div>
-              <div className="flex border-b border-[#F1F1F1] pb-3 mb-6 gap-6">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("VISIT")}
-                  className={`text-xs font-bold uppercase tracking-wider transition-all pb-1 relative cursor-pointer ${
-                    activeTab === "VISIT"
-                      ? isIndigo
-                        ? "text-[#4F46E5]"
-                        : "text-[#00AEEF]"
-                      : "text-[#808080] hover:text-[#343434]"
-                  }`}
-                >
-                  Book Tour
-                  {activeTab === "VISIT" && (
-                    <span
-                      className={`absolute bottom-[-13px] left-0 right-0 h-0.5 ${
-                        isIndigo ? "bg-[#4F46E5]" : "bg-[#00AEEF]"
+            <div className="space-y-4">
+              <ContactLeadForm
+                hostelId={hostel.id}
+                hostelName={hostel.hostelName || hostel.name}
+                branchId={hostel.branchId ?? null}
+                branchName={hostel.branchName || hostel.name}
+                displayName={hostel.name}
+                location={place}
+                displayPhone={displayPhone}
+                telHref={telHref}
+                waHref={waHref}
+                accent={accent}
+              />
+
+              {place && (
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-2 text-xs text-[#575454] min-w-0">
+                    <MapPin
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        isIndigo ? "text-[#4F46E5]" : "text-[#00AEEF]"
                       }`}
                     />
+                    <span className="font-medium text-[#343434] truncate">
+                      {hostel.address || place}
+                    </span>
+                  </div>
+                  {validMapUrl && (
+                    <a
+                      href={validMapUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`shrink-0 inline-flex items-center gap-1 text-xs font-bold hover:underline ${
+                        isIndigo ? "text-[#4F46E5]" : "text-[#00AEEF]"
+                      }`}
+                    >
+                      <span>Directions</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
                   )}
-                </button>
+                </div>
+              )}
+
+              <div className="pt-1">
                 <button
                   type="button"
-                  onClick={() => setActiveTab("REGISTER")}
-                  className={`text-xs font-bold uppercase tracking-wider transition-all pb-1 relative cursor-pointer ${
-                    activeTab === "REGISTER"
-                      ? isIndigo
-                        ? "text-[#4F46E5]"
-                        : "text-[#00AEEF]"
-                      : "text-[#808080] hover:text-[#343434]"
-                  }`}
+                  onClick={() => {
+                    onClose();
+                    navigate("/contact");
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#575454] hover:text-[#343434] underline underline-offset-2 cursor-pointer"
                 >
-                  Pre-Register
-                  {activeTab === "REGISTER" && (
-                    <span
-                      className={`absolute bottom-[-13px] left-0 right-0 h-0.5 ${
-                        isIndigo ? "bg-[#4F46E5]" : "bg-[#00AEEF]"
-                      }`}
-                    />
-                  )}
+                  <span>Open Full Contact &amp; Help Desk</span>
                 </button>
               </div>
-
-              {activeTab === "VISIT" ? (
-                <form onSubmit={handleVisitSubmit} className="space-y-4">
-                  <div>
-                    <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
-                      Full Name
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Your full name"
-                      className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
-                      Contact Number
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+91 98848 25258"
-                      className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
-                        Visit Date
-                      </label>
-                      <input
-                        type="date"
-                        required
-                        value={visitDate}
-                        onChange={(e) => setVisitDate(e.target.value)}
-                        className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold tracking-wider uppercase text-[#575454] mb-1.5">
-                        Time Slot
-                      </label>
-                      <select
-                        value={visitTime}
-                        onChange={(e) => setVisitTime(e.target.value)}
-                        className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
-                      >
-                        <option>10:00 AM</option>
-                        <option>01:00 PM</option>
-                        <option>04:00 PM</option>
-                        <option>06:00 PM</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className={`w-full mt-2 text-white font-semibold text-xs sm:text-sm tracking-wide py-3.5 rounded-xl transition-all active:scale-[0.99] shadow-sm cursor-pointer ${
-                      isIndigo
-                        ? "bg-[#4F46E5] hover:bg-[#4338CA]"
-                        : "bg-[#00AEEF] hover:bg-[#0095CE]"
-                    }`}
-                  >
-                    Confirm Tour Reservation
-                  </button>
-                </form>
-              ) : (
-                <PublicRegisterForm
-                  hostelName={hostel.name}
-                  roomTypes={hostel.roomTypes}
-                  onSubmit={handleRegisterSubmit}
-                  onCancel={onClose}
-                />
-              )}
             </div>
 
             <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#808080] text-center mt-6">
-              <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
-              Encrypted and managed directly via ZayoStays Managed Residences.
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#00AEEF]" aria-hidden="true" />
+              Verified Residence · Direct Owner Connect via ZayoStays.
             </p>
           </div>
         </div>
