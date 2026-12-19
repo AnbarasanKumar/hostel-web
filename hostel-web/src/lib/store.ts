@@ -2441,7 +2441,7 @@ const leadBase = (): string => {
 
 export const fetchLeads = async (params: {
   page?: number; size?: number; status?: string; search?: string;
-  from?: string; to?: string; hostelId?: number;
+  from?: string; to?: string; hostelId?: number; branchId?: number;
 }): Promise<LeadPage> => {
   const clean = Object.fromEntries(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== "")
@@ -2451,3 +2451,4 @@ export const fetchLeads = async (params: {
 
 export const updateLeadStatus = async (id: number, status: LeadStatus): Promise<Lead> =>
   d(await api.put(`${leadBase()}/${id}/status`, { status }));
+

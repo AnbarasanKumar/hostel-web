@@ -3,6 +3,7 @@ import { CheckCircle2, MessageCircle, Phone, User, X } from "lucide-react";
 import { toast } from "sonner";
 import { ContactChannel, submitContactEnquiry } from "@/lib/contactEnquiries";
 import { buildHostelContactLinks } from "@/lib/publicHostels";
+import { createLead } from "@/lib/store";
 
 interface ContactLeadFormProps {
   hostelId: number | string;
@@ -17,9 +18,23 @@ interface ContactLeadFormProps {
   accent?: "sky" | "indigo";
 }
 
+const PHONE_RE = /^[6-9]\d{9}$/;
+const NAME_RE = /^[\p{L}][\p{L} .'-]*$/u;
+
+/** Keeps only digits, drops a +91 / 0 prefix, forces the first digit to 6-9, max 10 digits. */
+const cleanMobile = (raw: string): string => {
+  let d = raw.replace(/\D/g, "");
+  if (d.length === 12 && d.startsWith("91")) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
+  d = d.slice(0, 10);
+  if (d.length > 0 && !/[6-9]/.test(d[0])) d = d.slice(1);
+  return d;
+};
+
 /**
  * Displays direct Call / WhatsApp buttons initially and opens a popup form
  * collecting the visitor's Name and Mobile Number on button click before proceeding.
+ * The form is emptied every time the popup closes or is submitted.
  */
 export default function ContactLeadForm({
   hostelId,
@@ -39,43 +54,43 @@ export default function ContactLeadForm({
   const [mobileNumber, setMobileNumber] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [completed, setCompleted] = useState(false);
+  const [completedWaHref, setCompletedWaHref] = useState<string | null>(null);
+
+  /** Empties the form fields and any error. */
+  const clearForm = () => {
+    setUserName("");
+    setMobileNumber("");
+    setErrorMsg("");
+  };
+
+  /** Closes the popup and empties the form, so reopening starts blank. */
+  const closePopup = () => {
+    setPendingChannel(null);
+    clearForm();
+  };
 
   // Reset state when switching between branches/hostels
   useEffect(() => {
     setPendingChannel(null);
     setCompleted(false);
-    setErrorMsg("");
+    setCompletedWaHref(null);
+    clearForm();
   }, [hostelId, branchId]);
 
   // Close popup on Escape key
   useEffect(() => {
     if (!pendingChannel) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setPendingChannel(null);
-        setErrorMsg("");
-      }
+      if (e.key === "Escape") closePopup();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [pendingChannel]);
 
-  const trimmedName = userName.trim();
-  const digits = mobileNumber.replace(/\D/g, "");
-  const cleanPhone = digits.length === 10 ? digits : mobileNumber.trim();
-
-  // Build personalized WhatsApp link targeting this specific branch phone number
-  const { waHref: branchWaHref } = buildHostelContactLinks({
-    name: displayName,
-    location,
-    phone: displayPhone,
-    visitorName: trimmedName || undefined,
-    visitorPhone: cleanPhone || undefined,
-  });
-  const effectiveWaHref = trimmedName ? branchWaHref : waHref;
+  const trimmedName = userName.trim().replace(/\s+/g, " ");
 
   const openPopup = (channel: ContactChannel) => {
-    setErrorMsg("");
+    clearForm();                 // always open empty
     setPendingChannel(channel);
   };
 
@@ -83,32 +98,47 @@ export default function ContactLeadForm({
     e.preventDefault();
     if (!pendingChannel) return;
 
-    if (trimmedName.length < 2) {
-      setErrorMsg("Please enter your full name.");
+    if (trimmedName.length < 2 || !NAME_RE.test(trimmedName)) {
+      setErrorMsg("Please enter your full name (letters only).");
       return;
     }
-    if (digits.length < 10) {
-      setErrorMsg("Please enter a valid 10-digit mobile number.");
+    if (!PHONE_RE.test(mobileNumber)) {
+      setErrorMsg("Enter a 10-digit mobile number starting with 6, 7, 8 or 9.");
       return;
     }
 
+    // take copies first, because the form is cleared below
     const channel = pendingChannel;
-    setErrorMsg("");
-    setPendingChannel(null);
-    setCompleted(true);
+    const name = trimmedName;
+    const phone = mobileNumber;
+
+    // Build the personalised WhatsApp link for this branch's number
+    const { waHref: branchWaHref } = buildHostelContactLinks({
+      name: displayName,
+      location,
+      phone: displayPhone,
+      visitorName: name,
+      visitorPhone: phone,
+    });
 
     // Trigger WhatsApp / Call synchronously on submit so browsers don't block the popup
     if (channel === "WHATSAPP") {
-      window.open(effectiveWaHref, "_blank", "noopener,noreferrer");
+      window.open(branchWaHref, "_blank", "noopener,noreferrer");
     } else {
       window.location.href = telHref;
     }
 
+    // close + empty the form, so the next time it opens it is blank
+    setCompletedWaHref(branchWaHref);
+    setCompleted(true);
+    closePopup();
+
     toast.success(`Your contact details have been shared with ${displayName}.`);
 
+    // existing enquiry log
     void submitContactEnquiry({
-      userName: trimmedName,
-      mobileNumber: cleanPhone,
+      userName: name,
+      mobileNumber: phone,
       channel,
       hostelId,
       hostelName,
@@ -116,7 +146,21 @@ export default function ContactLeadForm({
       branchName: branchName || displayName,
       location,
     });
+
+    // Save the lead for the admin / warden / super admin Leads page.
+    // A failure here must never stop the visitor from reaching the hostel.
+    void createLead({
+      hostelId: Number(hostelId),
+      branchId: branchId ?? null,
+      name,
+      phone,
+      leadType: channel === "WHATSAPP" ? "WEBSITE_WHATSAPP_ENQUIRY" : "WEBSITE_CALL_ENQUIRY",
+    }).catch((err) => {
+      console.warn("Lead not saved:", err?.response?.data?.message ?? err?.message);
+    });
   };
+
+  const effectiveWaHref = completedWaHref ?? waHref;
 
   return (
     <>
@@ -217,10 +261,7 @@ export default function ContactLeadForm({
           role="dialog"
           aria-modal="true"
           aria-labelledby="contact-lead-popup-title"
-          onClick={() => {
-            setPendingChannel(null);
-            setErrorMsg("");
-          }}
+          onClick={closePopup}
         >
           <div
             className="bg-white rounded-2xl w-full max-w-md border border-slate-200 shadow-2xl overflow-hidden text-[#343434]"
@@ -244,10 +285,7 @@ export default function ContactLeadForm({
 
               <button
                 type="button"
-                onClick={() => {
-                  setPendingChannel(null);
-                  setErrorMsg("");
-                }}
+                onClick={closePopup}
                 aria-label="Close popup"
                 className="w-8 h-8 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center text-white transition-colors cursor-pointer"
               >
@@ -272,8 +310,10 @@ export default function ContactLeadForm({
                       type="text"
                       autoFocus
                       value={userName}
+                      maxLength={100}
+                      autoComplete="name"
                       onChange={(e) => {
-                        setUserName(e.target.value);
+                        setUserName(e.target.value.replace(/[^\p{L} .'-]/gu, ""));
                         if (errorMsg) setErrorMsg("");
                       }}
                       placeholder="Enter your full name"
@@ -290,16 +330,20 @@ export default function ContactLeadForm({
                     <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="tel"
-                      inputMode="tel"
-                      maxLength={15}
+                      inputMode="numeric"
+                      autoComplete="tel-national"
+                      maxLength={10}
                       value={mobileNumber}
                       onChange={(e) => {
-                        setMobileNumber(e.target.value);
+                        setMobileNumber(cleanMobile(e.target.value));
                         if (errorMsg) setErrorMsg("");
                       }}
                       placeholder="10-digit mobile number"
-                      className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl pl-9 pr-3.5 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
+                      className="w-full bg-[#F7F7F7] border border-slate-200 rounded-xl pl-9 pr-14 py-2.5 text-xs sm:text-sm text-[#343434] outline-none focus:border-[#00AEEF] focus:bg-white transition-colors"
                     />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] tabular-nums text-slate-400">
+                      {mobileNumber.length}/10
+                    </span>
                   </div>
                 </div>
 
@@ -313,10 +357,7 @@ export default function ContactLeadForm({
               <div className="flex items-center justify-end gap-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setPendingChannel(null);
-                    setErrorMsg("");
-                  }}
+                  onClick={closePopup}
                   className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-[#575454] hover:bg-slate-50 transition-colors cursor-pointer"
                 >
                   Cancel

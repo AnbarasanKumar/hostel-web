@@ -1017,9 +1017,10 @@ export interface PublicRoomTypeSummary {
 }
 
 
-export type LeadStatus = "NEW" | "CONTACTED" | "VISIT_DONE" | "CONVERTED" | "CANCELLED";
-export type LeadType = "BOOK_TOUR" | "PRE_REGISTER";
-export const LEAD_STATUSES: LeadStatus[] = ["NEW", "CONTACTED", "VISIT_DONE", "CONVERTED", "CANCELLED"];
+export type LeadStatus = "NEW" | "CONTACTED" | "CANCELLED";
+
+export type LeadType = "WEBSITE_CALL_ENQUIRY" | "WEBSITE_WHATSAPP_ENQUIRY";
+export const LEAD_STATUSES: LeadStatus[] = ["NEW", "CONTACTED", "CANCELLED"];
 
 export interface CreateLeadRequest {
   hostelId: number;
