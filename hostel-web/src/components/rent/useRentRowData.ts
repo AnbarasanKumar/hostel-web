@@ -179,9 +179,8 @@ export function useRentRowData(context: Record<string, any>): RentRow[] {
 
       // Advance + registration: taken from the generated record, or previewed
       // from the tenant while the rent is not generated yet.
-      const previewFees = showFullCheckInPending
-        ? getCheckInFees(tenant)
-        : { advance: 0, regFees: 0 };
+      // Advance + registration fee are not added to the Total.
+      const previewFees = { advance: 0, regFees: 0 };
       const recordAdvance = rentRecord
         ? Math.round(Number(rentRecord.advanceAmount || 0))
         : previewFees.advance;
@@ -632,7 +631,7 @@ export function useRentRowData(context: Record<string, any>): RentRow[] {
         const dueAmt = Math.round(due.dueAmount);
 
         const showFullCheckInPending = isCheckInMonth(t.checkInDate, month, year);
-        const fees = showFullCheckInPending ? getCheckInFees(t) : { advance: 0, regFees: 0 };
+        const fees = { advance: 0, regFees: 0 }; // not added to the Total
         const charges = showFullCheckInPending ? fees.advance + fees.regFees + rent : 0;
 
         const { extraPending, rentCredit } = showFullCheckInPending

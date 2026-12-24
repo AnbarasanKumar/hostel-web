@@ -393,11 +393,13 @@ export default function TenantForm({
         </div>
       </div>
 
-      {!editTenant && isMonthly && (
+      {isMonthly && (
         <RentCycleField
           branchId={form.branchId}
           value={form.rentBillingMode}
           onChange={set("rentBillingMode")}
+          isEdit={!!editTenant}
+          savedMode={editTenant?.rentBillingMode}
         />
       )}
 

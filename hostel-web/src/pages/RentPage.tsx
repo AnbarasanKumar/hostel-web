@@ -545,7 +545,7 @@ const RentPage = () => {
   const resolveTenantName = (tenantId: number): string =>
     tenantNameMap.get(tenantId) ?? `Tenant ${tenantId}`;
 
-  const getCyclePreview = (
+    const getCyclePreview = (
     tenantId: number,
     room?: Room,
     forMonth = month,
@@ -553,7 +553,16 @@ const RentPage = () => {
   ) => {
     const tenant = tenantMap.get(Number(tenantId));
     if (!tenant || isDailyTenant(tenant) || !tenant.checkInDate) return null;
-    const cfg = dueConfigByBranch.get(String(room?.unitId)) as unknown as BranchRentConfig | undefined;
+
+    const branchCfg = dueConfigByBranch.get(String(room?.unitId)) as unknown as
+      | BranchRentConfig
+      | undefined;
+      
+    const cfg =
+      branchCfg && tenant.rentBillingMode
+        ? ({ ...branchCfg, rentBillingMode: tenant.rentBillingMode } as BranchRentConfig)
+        : branchCfg;
+
     const tenantRent = tenantRentMap.get(Number(tenantId));
     const flatRent = tenantRent != null ? tenantRent : (room?.rentPerBed ?? 0);
     return previewCycleRent({
