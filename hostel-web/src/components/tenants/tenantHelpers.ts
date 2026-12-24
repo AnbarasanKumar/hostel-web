@@ -268,6 +268,7 @@ export type FormState = {
   currentReading: string;
   acJoinReading: string;
   checkInDate: string;
+  rentBillingMode: "CALENDAR_MONTH" | "JOINING_DATE_CYCLE" | "";
   idProofDoc: File | null;
   tenantPhoto: File | null;
 };
@@ -292,6 +293,7 @@ export const EMPTY_FORM: FormState = {
   currentReading: "",
   acJoinReading: "",
   checkInDate: "",
+  rentBillingMode: "",
   idProofDoc: null,
   tenantPhoto: null,
 };

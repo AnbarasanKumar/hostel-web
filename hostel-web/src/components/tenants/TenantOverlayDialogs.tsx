@@ -3,9 +3,10 @@ import {
   ApproveAllocateDialog, ChangeAbscondedStatusDialog, ConfirmActionDialog, ExcelImportConfirmDialog,
   MarkAbscondedDialog, TransferHistoryDialog, TransferRoomDialog, ViewTenantDialog,
 } from "@/components/tenants/TenantDialogs";
+import RentCycleChoiceDialog from "@/components/tenants/RentCycleChoiceDialog";
 
 export default function TenantOverlayDialogs(props: Record<string, any>) {
-  const { addOpen, setAddOpen, editOpen, setEditOpen, dispatch, setLiveFraud, setAddResultFraud, addResultFraud, form, liveFraud, rooms, beds, formBranches, isWarden, formErrors, setFormErrors, clearFormError, bedsLoading, showAcReadings, handleAdd, editTenant, handleEdit, viewOpen, setViewOpen, viewTenant, allRooms, branchName, roomNo, bedNo, statusLabel, stayLabel, abscondOpen, setAbscondOpen, abscondTarget, setAbscondTarget, abscondReason, setAbscondReason, handleMarkAbsconded, resolveOpen, setResolveOpen, resolveTarget, setResolveTarget, resolveStatus, setResolveStatus, resolveNote, setResolveNote, resolving, handleResolveAbsconded, approveOpen, setApproveOpen, approveTarget, setApproveTarget, approveForm, setApproveForm, EMPTY_APPROVE_FORM, roomHasFreeBed, approveRoomHostelType, handleApprove, transferOpen, setTransferOpen, transferTarget, setTransferTarget, transferForm, setTransferForm, EMPTY_TRANSFER_FORM, transferErrors, setTransferErrors, transferRoomSearch, setTransferRoomSearch, transferRoomOptions, transferRoomHostelType, transferSubmitting, handleTransfer, historyOpen, setHistoryOpen, historyTarget, setHistoryTarget, historyList, setHistoryList, historyLoading, importDupOpen, importDupList, cancelExcelImport, confirmExcelImport, confirmState, setConfirmState } = props;
+  const { addOpen, setAddOpen, editOpen, setEditOpen, dispatch, setLiveFraud, setAddResultFraud, addResultFraud, form, liveFraud, rooms, beds, formBranches, isWarden, formErrors, setFormErrors, clearFormError, bedsLoading, showAcReadings, handleAdd, editTenant, handleEdit, viewOpen, setViewOpen, viewTenant, allRooms, branchName, roomNo, bedNo, statusLabel, stayLabel, abscondOpen, setAbscondOpen, abscondTarget, setAbscondTarget, abscondReason, setAbscondReason, handleMarkAbsconded, resolveOpen, setResolveOpen, resolveTarget, setResolveTarget, resolveStatus, setResolveStatus, resolveNote, setResolveNote, resolving, handleResolveAbsconded, approveOpen, setApproveOpen, approveTarget, setApproveTarget, approveForm, setApproveForm, EMPTY_APPROVE_FORM, roomHasFreeBed, approveRoomHostelType, handleApprove, transferOpen, setTransferOpen, transferTarget, setTransferTarget, transferForm, setTransferForm, EMPTY_TRANSFER_FORM, transferErrors, setTransferErrors, transferRoomSearch, setTransferRoomSearch, transferRoomOptions, transferRoomHostelType, transferSubmitting, handleTransfer, historyOpen, setHistoryOpen, historyTarget, setHistoryTarget, historyList, setHistoryList, historyLoading, importDupOpen, importDupList, cancelExcelImport, confirmExcelImport, confirmState, setConfirmState, cycleChoiceOpen, cancelCycleChoice, confirmCycleChoice } = props;
   return (
     <>
       <TenantFormDialogs
@@ -15,6 +16,13 @@ export default function TenantOverlayDialogs(props: Record<string, any>) {
           formBranches, isWarden, formErrors, setFormErrors, clearFormError,
           bedsLoading, showAcReadings, handleAdd, editTenant, handleEdit,
         }}
+      />
+
+      <RentCycleChoiceDialog
+        open={cycleChoiceOpen}
+        tenantName={form.name}
+        onCancel={cancelCycleChoice}
+        onConfirm={confirmCycleChoice}
       />
 
       <ViewTenantDialog
@@ -128,7 +136,8 @@ export default function TenantOverlayDialogs(props: Record<string, any>) {
       <ConfirmActionDialog
         state={confirmState}
         onClose={() => setConfirmState(null)}
-      />
+      />
+
     </>
   );
 }

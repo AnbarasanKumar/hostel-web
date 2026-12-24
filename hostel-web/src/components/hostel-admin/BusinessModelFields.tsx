@@ -9,7 +9,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import BusinessModelRentBilling, { RENT_CYCLE_OPTIONS } from "@/components/BusinessModelRentBilling";
-import type { RentBillingMode } from "@/lib/rentCycle";
+import type { HostelRentBillingMode, RentBillingMode } from "@/lib/rentCycle";
 import { EbCalculationMode, PropertyType, RentDueMode } from "@/lib/types";
 import { BusinessModelForm, sanitizeDecimal } from "@/components/hostel-admin/hostelAdminUtils";
 
@@ -127,6 +127,11 @@ const RENT_DUE_OPTIONS: BmSelectOption[] = [
   { value: "FIXED_DUE", label: "Due / Fixed Due", description: "Fixed amount for each overdue day" },
 ];
 
+const HOSTEL_RENT_CYCLE_OPTIONS: BmSelectOption[] = [
+  ...RENT_CYCLE_OPTIONS.filter((o) => String(o.value) !== "BOTH"),
+  { value: "BOTH", label: "Both", description: "Choose the cycle for each tenant at check-in" },
+];
+
 /** Business Model configuration card shared between Add and Edit Hostel dialogs. */
 export default function BusinessModelFields({
   idPrefix,
@@ -151,6 +156,12 @@ export default function BusinessModelFields({
   const needsFlatFixed = isFlat && value.flatEbMode === "FIXED";
   const needsEbInput = needsRoomRate || needsRoomFixed || needsFlatRate || needsFlatFixed;
   const needsDueInput = value.rentDueMode === "FIXED_DUE";
+  const billingPreviews: RentBillingMode[] =
+    value.rentBillingMode === "BOTH"
+      ? ["CALENDAR_MONTH", "JOINING_DATE_CYCLE"]
+      : value.rentBillingMode
+        ? [value.rentBillingMode]
+        : [];
 
   return (
     <div className="h-form-card h-form-card-compact h-bm-card">
@@ -186,8 +197,8 @@ export default function BusinessModelFields({
           id={`${idPrefix}-rent-cycle`}
           label="Tenant Rent Cycle"
           value={value.rentBillingMode}
-          onValueChange={(v) => set({ rentBillingMode: v as RentBillingMode })}
-          options={RENT_CYCLE_OPTIONS}
+          onValueChange={(v) => set({ rentBillingMode: v as HostelRentBillingMode })}
+          options={HOSTEL_RENT_CYCLE_OPTIONS}
           disabled={disabled}
         />
 
@@ -290,7 +301,9 @@ export default function BusinessModelFields({
                 hint={
                   value.rentBillingMode === "JOINING_DATE_CYCLE"
                     ? "Not used in Joining-date cycle — rent falls due on each cycle's start date"
-                    : "Day of the month rent falls due"
+                    : value.rentBillingMode === "BOTH"
+                      ? "Applies to Calendar month tenants only"
+                      : "Day of the month rent falls due"
                 }
                 placeholder="1"
                 inputMode="numeric"
@@ -304,9 +317,9 @@ export default function BusinessModelFields({
         </div>
       )}
 
-      {value.rentBillingMode && (
-        <BusinessModelRentBilling idPrefix={`${idPrefix}-billing`} value={value.rentBillingMode} />
-      )}
+      {billingPreviews.map((mode) => (
+        <BusinessModelRentBilling key={mode} idPrefix={`${idPrefix}-billing-${mode}`} value={mode} />
+      ))}
     </div>
   );
 }

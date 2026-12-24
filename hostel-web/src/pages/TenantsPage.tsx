@@ -644,6 +644,9 @@ const TenantsPage = () => {
     // Pending Amount (â‚¹) applies to both stay types; blank is stored as 0.
     fd.append("pendingAmount", form.pendingAmount.trim() || "0");
 
+    if (form.tenantStay === "MONTHLY" && form.rentBillingMode) {
+      fd.append("rentBillingMode", form.rentBillingMode);
+    }
     if (form.checkInDate)   fd.append("checkInDate", form.checkInDate);
     if (form.idProofDoc)    fd.append("idProofDocument", form.idProofDoc);
     if (form.tenantPhoto)   fd.append("tenantPhoto", form.tenantPhoto);

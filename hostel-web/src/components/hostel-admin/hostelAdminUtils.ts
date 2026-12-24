@@ -1,6 +1,6 @@
 import { Ban, CheckCircle2, PauseCircle } from "lucide-react";
 import api from "@/lib/api";
-import type { RentBillingMode } from "@/lib/rentCycle";
+import type { HostelRentBillingMode } from "@/lib/rentCycle";
 import {
   BusinessModel,
   BusinessModelRequest,
@@ -40,7 +40,7 @@ export interface BusinessModelForm {
   rentDueMode: RentDueMode | "";
   dueAmount: string;
   dueDay: string;
-  rentBillingMode: RentBillingMode | "";
+  rentBillingMode: HostelRentBillingMode | "";
 }
 
 export const EMPTY_BM: BusinessModelForm = {
@@ -57,8 +57,6 @@ export const EMPTY_BM: BusinessModelForm = {
   rentBillingMode: "",
 };
 
-type BusinessModelWithBilling = BusinessModel & { rentBillingMode?: RentBillingMode | null };
-
 const normalizeEbMode = (v?: string | null): EbCalculationMode => {
   const s = String(v ?? "").trim().toUpperCase();
   if (s === "APPROXIMATE") return "APPROXIMATE";
@@ -70,7 +68,6 @@ const numStr = (v?: number | null): string => (v != null && Number(v) > 0 ? Stri
 
 export const toBmForm = (m?: BusinessModel | null): BusinessModelForm => {
   if (!m) return { ...EMPTY_BM };
-  const saved = m as BusinessModelWithBilling;
   const roomEbMode = normalizeEbMode(m.roomEbMode);
   let flatEbMode = normalizeEbMode(m.flatEbMode);
 
@@ -97,7 +94,7 @@ export const toBmForm = (m?: BusinessModel | null): BusinessModelForm => {
     rentDueMode: m.rentDueMode ?? "NO_DUE",
     dueAmount: m.fixedDuePerDay != null ? String(m.fixedDuePerDay) : "",
     dueDay: String(m.rentDueDay ?? 1),
-    rentBillingMode: saved.rentBillingMode ?? "CALENDAR_MONTH",
+    rentBillingMode: m.rentBillingMode ?? "CALENDAR_MONTH",
   };
 };
 

@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select";
 import type { Bed, Branch, FraudCheckResponse, Room, Tenant, TenantStay } from "@/lib/types";
 import FraudCard from "@/components/tenants/TenantFraudCard";
+import RentCycleField from "@/components/tenants/RentCycleField";
 import {
   IdProofUploadField,
   TenantPhotoUploadField,
@@ -355,6 +356,7 @@ export default function TenantForm({
               set("branchId")(Number(v));
               set("roomId")("");
               set("bedId")("");
+              set("rentBillingMode")("");
               setRoomSearch("");
             }}
           >
@@ -390,6 +392,14 @@ export default function TenantForm({
           <FieldError field="tenantStay" />
         </div>
       </div>
+
+      {!editTenant && isMonthly && (
+        <RentCycleField
+          branchId={form.branchId}
+          value={form.rentBillingMode}
+          onChange={set("rentBillingMode")}
+        />
+      )}
 
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-1.5">
