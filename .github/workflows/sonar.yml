@@ -12,5 +12,11 @@ jobs:
         with:
           fetch-depth: 0
       - uses: SonarSource/sonarqube-scan-action@v8
+        with:
+          projectBaseDir: hostel-web
+          args: >
+            -Dsonar.projectKey=AnbarasanKumar_hostel-web
+            -Dsonar.organization=anbarasankumar
+            -Dsonar.sources=src
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
