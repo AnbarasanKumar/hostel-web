@@ -49,7 +49,7 @@ const DamagePage = lazy(() => import("@/pages/DamagePage"));
 
 const ForgotPasswordPage = lazy(() => import("@/pages/ForgotPasswordPage"));
 const ResetPasswordPage = lazy(() => import("@/pages/ResetPasswordPage"));
-
+const GatePassPage = lazy(() => import("@/pages/GatePassPage"));
 
 export const router = createBrowserRouter([
 
@@ -347,6 +347,15 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allow={["ADMIN", "TENANT", "WARDEN"]} permission="VIEW_SUNDAY_MEAL">
             <Suspense fallback={null}><SundayMealPage /></Suspense>
+          </ProtectedRoute>
+        ),
+      },
+
+      {
+        path: "/gate-pass",
+        element: (
+          <ProtectedRoute allow={["ADMIN", "WARDEN", "TENANT"]}>
+            <Suspense fallback={null}><GatePassPage /></Suspense>
           </ProtectedRoute>
         ),
       },

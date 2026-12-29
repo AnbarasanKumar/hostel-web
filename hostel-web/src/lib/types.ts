@@ -1063,3 +1063,18 @@ export interface LeadPage {
   content: Lead[]; page: number; size: number; totalElements: number;
   totalPages: number; first: boolean; last: boolean;
 }
+
+export interface GatePassRequest {
+  reason: string;
+  outTime: string;
+  returnTime: string;
+}
+
+export interface GatePass extends GatePassRequest {
+  id: number;
+  tenantName: string;
+  roomNumber: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  remarks?: string;
+  decidedBy?: string;
+}

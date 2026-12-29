@@ -171,6 +171,7 @@ const navGroups: NavGroup[] = [
       { to: "/complaints", label: "Complaints", icon: MessageSquareWarning, color: "text-red-400", allow: ["ADMIN", "TENANT", "WARDEN"], permission: "MANAGE_COMPLAINTS" },
       { to: "/maintenance", label: "Maintenance", icon: Wrench, color: "text-slate-400", allow: ["ADMIN", "WARDEN"], anyOf: ["MANAGE_MAINTENANCE", "VIEW_MAINTENANCE"], staffOnly: true },
       { to: "/visitor", label: "Visitor Log", icon: Users, color: "text-teal-400", allow: ["ADMIN", "WARDEN", "TENANT"], permission: "MANAGE_VISITORS", staffOnly: true },
+      { to: "/gate-pass", label: "Gate Pass", icon: ClipboardCheck, color: "text-lime-400", allow: ["ADMIN", "WARDEN", "TENANT"] },
     ]
   },
 

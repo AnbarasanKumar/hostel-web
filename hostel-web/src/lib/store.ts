@@ -20,7 +20,7 @@ import {
   HostelImageDTO,PublicRoomTypeSummary,
   RentCalculation,
   BusinessModel, BusinessModelRequest, RentDueConfig,OcrExtractResult,
-  IdProofType,Lead, LeadPage, LeadStatus, CreateLeadRequest,
+  IdProofType,Lead, LeadPage, LeadStatus, CreateLeadRequest,GatePass, GatePassRequest,
 } from "./types";
 
 
@@ -2452,3 +2452,24 @@ export const fetchLeads = async (params: {
 export const updateLeadStatus = async (id: number, status: LeadStatus): Promise<Lead> =>
   d(await api.put(`${leadBase()}/${id}/status`, { status }));
 
+
+
+export const fetchGatePasses = async (
+  own: boolean, pg = 0, size = 10
+): Promise<{ content: GatePass[]; totalElements: number }> =>
+  page(await api.get(own ? "/gate-passes/my" : "/gate-passes", { params: { page: pg, size } }));
+
+export const createGatePass = async (data: GatePassRequest): Promise<GatePass> => {
+  guard();
+  return (await api.post("/gate-passes", data)).data;
+};
+
+export const decideGatePass = async (
+  id: number, approve: boolean, remarks?: string
+): Promise<GatePass> => {
+  guard();
+  return (await api.put(`/gate-passes/${id}/decision`, null, { params: { approve, remarks } })).data;
+};
+
+export const downloadGatePass = (id: number) =>
+  downloadFile(`/gate-passes/${id}/pdf`, `gate-pass-${id}.pdf`);
